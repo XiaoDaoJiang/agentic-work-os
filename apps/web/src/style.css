@@ -636,3 +636,37 @@ main {padding-top:22px;}
   .phases {gap:3px;}
   .phases li {padding:6px 2px;}
 }
+fieldset {border:0; padding:0; margin:0; min-width:0;}
+.workspace, .workspace.has-run {display:grid; grid-template-columns:minmax(200px,250px) minmax(0,1fr); gap:16px;}
+.work-content {display:grid; min-width:0; gap:12px;}
+.task-list {background:#24342e; color:#f2f6f3; grid-column:auto;}
+.task-list label,.task-list h2,.task-list h3,.task-list .link {color:#e0ebe5;}
+.task-list .closed-capabilities {color:#b6c7bf; border-color:#50665a;}
+.task-list .task-card {background:#30443a; color:#eff4f1; border-color:#506459;}
+.task-list .task-card small,.task-list .task-card code {color:#c1d2c8;}
+.task-list .task-card.selected {background:#e1eee6!important; color:#193a2a;}
+.task-list .task-card.selected small,.task-list .task-card.selected code {color:#445d50;}
+.task-list .task-card:hover {background:#415d4d;}
+.task-list .task-card {width:100%; display:flex;}
+.task-list input,.task-list select {margin-top:4px;}
+.task-list label:last-of-type {margin-bottom:12px;}
+.task-heading code {color:#56685b;}
+.task-heading h2 {margin:4px 0 12px;}
+.attempt-select {margin:0 0 16px;}
+.phases li small {display:block;}
+dialog {max-width:min(420px,94vw); border:1px solid #bccac0; border-radius:12px; padding:24px; color:#25362c;}
+dialog::backdrop {background:rgb(24 39 31 / 45%);}
+.draft-actions {display:flex; flex-wrap:wrap; gap:8px;}
+@media(min-width:800px) {
+  .run-control {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:4px 12px; align-items:end;}
+  .run-control h3,.run-control .task-state,.run-control .verification-choice,.run-control .hint {grid-column:1/-1; margin:3px 0;}
+  .run-control .identity {display:none;}
+  .run-control label[for=execution-mode] {grid-column:1;grid-row:3;}
+  .run-control label[for=scenario] {grid-column:2;grid-row:3;}
+  .run-control select {grid-row:4;}
+  .run-control .primary {grid-column:3; margin:0;}
+}
+@media(max-width:680px) {
+  .workspace,.workspace.has-run {display:block;}
+  .workspace .task-list {margin-bottom:12px;}
+}
