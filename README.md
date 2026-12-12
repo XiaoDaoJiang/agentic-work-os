@@ -71,6 +71,7 @@ Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测�
 
 | 入口 | 内容 |
 |---|---|
+| [项目旗帜与产品工程审美](docs/project-principles.md) | 长期目标、产品与工程取舍、参考项目借鉴方向，以及与当前 MVP 的区别 |
 | [MVP 开工入口](docs/mvp/README.md) | 当前顺序、第一切片计划和可直接交给 Codex 的提示 |
 | [Founder MVP 范围与能力开放规则](docs/mvp/00-founder-mvp-scope.md) | 什么现在可以开发，真实执行和 Accept 何时才可开放 |
 | [六个 WWA 开发切片](docs/pm/70-mvp-wwa-backlog.md) | Why / What / Acceptance、依赖与当前状态 |
