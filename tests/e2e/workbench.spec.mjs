@@ -69,6 +69,258 @@ async function runningFixture(page) {
   return fixtureState;
 }
 
+const evidenceNav = page => page.getByRole('navigation', {name: '证据导航', exact: true});
+const stageButton = (page, label) => page.getByLabel('运行步骤', {exact: true}).getByRole('button', {name: label, exact: true});
+const stagePanel = page => page.getByRole('region', {name: '阶段检查', exact: true});
+const verificationPanel = page => page.getByRole('region', {name: '验证证据', exact: true});
+const frozenRun = (run, command, state = 'running', phase = 'test') => ({
+  ...run, execution_mode: 'real', state, phase, terminal_reason: null,
+  input_snapshot: {...run.input_snapshot, execution_mode: 'real', verification: {requested_command: command}},
+});
+
+test('W2: a running verification waits for a result in both the evidence card and the stage inspection', async ({page}) => {
+  const f = await fixture(page);
+  f.state.runs[0] = frozenRun(seededRuns[0], 'check-frozen-pending');
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-new`);
+    await expect(page.getByTestId('current-phase')).toContainText('验证');
+    await stageButton(page, '验证').click({timeout: 5000});
+    const stage = stagePanel(page);
+    await expect(stage).toContainText('check-frozen-pending');
+    await expect(stage).toContainText(/等.*验证结果|验证结果尚未形成/);
+    const success = /退出码\s*[:：·]?\s*0|exit\s*0|passed|命令通过|验证前后捕获版本一致/i;
+    await expect(stage).not.toContainText(success);
+    await evidenceNav(page).getByRole('button', {name: '验证', exact: true}).click();
+    const card = verificationPanel(page);
+    await expect(card).toContainText('check-frozen-pending');
+    await expect(card).toContainText(/等.*验证结果|验证结果尚未形成/);
+    await expect(card).not.toContainText(success);
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W2: late evidence never appears under the next Run even for one poll', async ({page}) => {
+  const f = await fixture(page);
+  f.state.runs[0] = frozenRun(seededRuns[0], 'verify-new-run');
+  f.state.runs[1] = frozenRun(seededRuns[1], 'verify-old-run', 'failed');
+  f.state.evidence['alpha-old'] = {...emptyEvidence, verification: {outcome: 'failed', exit_code: 73, version_match: 'changed'}};
+  const oldPending = Promise.withResolvers();
+  const releaseOld = Promise.withResolvers();
+  const newPending = Promise.withResolvers();
+  const releaseNew = Promise.withResolvers();
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
+    const result = page.getByRole('region', {name: '运行结果', exact: true});
+    await expect(result).toContainText('命令失败', {useInnerText: true});
+    await page.route('**/runs/alpha-old/evidence', async route => {
+      oldPending.resolve(); await releaseOld.promise;
+      await route.fulfill({json: {...emptyEvidence, verification: {outcome: 'timeout', exit_code: null, version_match: 'unknown'}}});
+    });
+    await page.route('**/runs/alpha-new/evidence', async route => {
+      newPending.resolve(); await releaseNew.promise; await route.fulfill({json: emptyEvidence});
+    });
+    await oldPending.promise;
+    const mixed = await page.evaluateHandle(() => {
+      const samples = [];
+      const observer = new MutationObserver(() => {
+        const identity = document.querySelector('[data-testid="run-id"]');
+        if (identity?.textContent !== 'alpha-new') return;
+        const visible = identity.closest('section').innerText;
+        if (/命令失败|已确认超时|退出码\s*73|命令通过|捕获版本一致/.test(visible)) samples.push(visible);
+      });
+      observer.observe(document.body, {childList: true, characterData: true, subtree: true});
+      return {samples, observer};
+    });
+    await page.getByLabel('运行尝试', {exact: true}).selectOption('alpha-new');
+    await newPending.promise;
+    await expect(page.getByTestId('run-id')).toHaveText('alpha-new');
+    await expect(result).toContainText('正在读取');
+    releaseNew.resolve();
+    await expect(result).toContainText(/等.*验证结果|验证结果尚未形成/);
+    const late = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/alpha-old/evidence'));
+    releaseOld.resolve();
+    expect((await (await late).json()).verification.outcome).toBe('timeout');
+    await page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/alpha-new/evidence'));
+    await expect(result).toContainText(/等.*验证结果|验证结果尚未形成/);
+    expect(await mixed.evaluate(({samples, observer}) => {observer.disconnect(); return samples;})).toEqual([]);
+    expect(f.state.writes).toEqual([]);
+  } finally {releaseOld.resolve(); releaseNew.resolve(); await f.close();}
+});
+
+for (const [outcome, code, relation, resultText, versionText] of [
+  ['passed', 0, 'match', '命令通过', /验证前后捕获版本一致/],
+  ['failed', 17, 'match', '命令失败', /验证前后捕获版本一致/],
+  ['passed', 0, 'changed', '命令通过', /版本发生变化|版本已变化|最终版本未被同一/],
+]) test(`W2: verification reports ${outcome}, exit ${code} and ${relation} as separate facts`, async ({page}) => {
+  const f = await fixture(page);
+  const command = 'frozen-command --revision=1';
+  f.state.runs[1] = frozenRun(seededRuns[1], command, outcome === 'passed' && relation === 'match' ? 'succeeded' : 'failed');
+  const proof = {...emptyEvidence, verification: {outcome, exit_code: code, version_match: relation, reason: 'fixture'}, output: [
+    {sequence: 1, stage: 'agent', stream: 'stdout', text: 'agent-only message'},
+    {sequence: 2, stage: 'verification', stream: 'stdout', text: 'verified standard output'},
+    {sequence: 3, stage: 'verification', stream: 'stderr', text: 'verified standard error'},
+  ]};
+  const requestStarted = Promise.withResolvers();
+  const releaseEvidence = Promise.withResolvers();
+  try {
+    await page.route('**/runs/alpha-old/evidence', async route => {
+      requestStarted.resolve(); await releaseEvidence.promise; await route.fulfill({json: proof});
+    });
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
+    await requestStarted.promise;
+    const badge = page.getByTestId('run-state');
+    await expect(badge).toBeVisible();
+    await expect(badge).not.toContainText(/命令通过|版本一致/);
+    releaseEvidence.resolve();
+    await evidenceNav(page).getByRole('button', {name: '验证', exact: true}).click({timeout: 5000});
+    const card = verificationPanel(page);
+    await expect(card).toContainText(command);
+    await expect(card).toContainText(resultText);
+    await expect(card).toContainText(new RegExp(`退出码[\\s·：:]*${code}\\b`));
+    await expect(card).toContainText(versionText);
+    if (relation === 'changed') await expect(card).not.toContainText('验证前后捕获版本一致');
+    if (outcome === 'failed') {
+      for (const [stream, saved] of [['stdout', 'verified standard output'], ['stderr', 'verified standard error']]) {
+        await card.getByText(`验证 ${stream}`, {exact: true}).click();
+        await expect(card.getByText(saved, {exact: true})).toBeVisible();
+      }
+      await expect(card).not.toContainText('agent-only message');
+    }
+    expect(f.state.writes).toEqual([]);
+  } finally {releaseEvidence.resolve(); await f.close();}
+});
+
+test('W2: stages use frozen inputs and keep the selected evidence view through polling without a write', async ({page}) => {
+  const f = await fixture(page);
+  f.state.runs[1] = frozenRun(seededRuns[1], 'inspect-old-frozen-command');
+  f.state.evidence['alpha-old'] = {...emptyEvidence,
+    stages: [{stage: 'agent', facts: {exit_code: 0, trigger: 'natural_exit'}}],
+    output: [{sequence: 1, stage: 'agent', stream: 'stdout', text: 'agent output from this attempt'}],
+  };
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
+    const current = page.getByTestId('current-phase');
+    for (const phase of ['准备', '执行', '验证', '人工审核', '交付']) {
+      const button = stageButton(page, phase);
+      await button.click({timeout: 5000});
+      await expect(button).toHaveAttribute('aria-current', /^(true|step|location|page)$/);
+      await expect(stagePanel(page)).toBeVisible();
+      await expect(current).toContainText('验证');
+      if (phase === '准备') {
+        await expect(stagePanel(page)).toContainText('Alpha first frozen goal');
+        await expect(stagePanel(page)).toContainText(alpha.repository_path);
+        await expect(stagePanel(page)).not.toContainText('snapshot current task');
+      }
+      if (phase === '执行') {
+        await stagePanel(page).getByText('agent · 已记录阶段事实', {exact: true}).click();
+        await expect(stagePanel(page)).toContainText('natural_exit', {useInnerText: true});
+      }
+    }
+    const tabs = evidenceNav(page);
+    for (const name of ['概览', '变更', '验证', '输出', '交付']) {
+      await tabs.getByRole('button', {name, exact: true}).click();
+      await expect(tabs.getByRole('button', {name, exact: true})).toHaveAttribute('aria-current', /^(true|location|page)$/);
+    }
+    const verify = tabs.getByRole('button', {name: '验证', exact: true});
+    await verify.click();
+    f.state.evidence['alpha-old'] = {...f.state.evidence['alpha-old'], verification: {outcome: 'failed', exit_code: 4, version_match: 'unknown'}};
+    await expect(verificationPanel(page)).toContainText('命令失败');
+    await expect(verify).toHaveAttribute('aria-current', /^(true|location|page)$/);
+    expect(selection(page).get('run')).toBe('alpha-old');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W2: captured file entries and raw diffs stay distinct from the sealed review diff', async ({page}, testInfo) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[1], 'verify-review-candidate', 'waiting_review', 'review');
+  run.input_snapshot.execution = {review_identity: 'fixture-profile'};
+  f.state.runs[1] = run;
+  const unusualPath = '源目录/odd "quote" & <tag>.txt';
+  const rawDiff = 'GIT binary patch\nliteral 4\nz9=fixture <opaque>&@@\n';
+  const sealed = 'sealed review content independent of the current workspace\n<opaque hunk>\n';
+  const version = {baseRevision: 'a'.repeat(40), headRevision: 'b'.repeat(40), objectFormat: 'sha1', manifestSha256: 'c'.repeat(64), ignoredPolicy: 'fixture'};
+  f.state.evidence[run.id] = {...emptyEvidence, captures: [
+    {point: 'before', version: {...version, resultTreeHash: '1'.repeat(40), entries: [{op: 'delete', path: unusualPath}], diff: rawDiff}},
+    {point: 'after', version: {...version, resultTreeHash: '2'.repeat(40), entries: [], diff: ''}},
+  ]};
+  const artifact = {run_id: run.id, id: 'sealed-alpha-package', type: 'change_package', sha256: 'd'.repeat(64)};
+  f.state.reviews[run.id] = {package: artifact, artifacts: [{artifact, status: 'healthy'}], blockers: [], decision: null, diff: sealed, last_check: null, delivery_integrity: null};
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    await evidenceNav(page).getByRole('button', {name: '变更', exact: true}).click({timeout: 5000});
+    const finalDiff = page.getByTestId('review-diff');
+    await expect(finalDiff).toBeVisible();
+    expect(await finalDiff.textContent()).toBe(sealed);
+    await expect(page.getByRole('region', {name: '交付物审核'})).toContainText(artifact.id);
+    await expect(page.getByRole('region', {name: '交付物审核'})).toContainText(artifact.sha256);
+    for (const [label, hash] of [['验证前捕获', '1'.repeat(40)], ['验证后捕获', '2'.repeat(40)]]) {
+      const summary = page.locator('summary').filter({hasText: label});
+      const capture = page.locator('details').filter({has: summary}).last();
+      if (await capture.getAttribute('open') === null) await summary.click();
+      await expect(capture.getByText(hash, {exact: true})).toBeVisible();
+      for (const id of [version.baseRevision, version.headRevision, version.manifestSha256]) {
+        await expect(capture.getByText(id, {exact: true})).toBeVisible();
+      }
+      if (label === '验证前捕获') {
+        await expect(capture.getByText(unusualPath, {exact: true})).toBeVisible();
+        expect(await capture.locator('pre').filter({hasText: 'GIT binary patch'}).textContent()).toBe(rawDiff);
+      } else await expect(capture).toContainText(/没有文件变更|无文件变更|无变更/);
+    }
+    await page.setViewportSize({width: 1440, height: 1000});
+    await page.screenshot({path: testInfo.outputPath('w2-sealed-and-captured-diffs.png'), fullPage: true});
+    f.state.reviews[run.id] = {...f.state.reviews[run.id], diff: null, artifacts: [{artifact, status: 'missing'}]};
+    await expect(finalDiff).toHaveCount(0);
+    await expect(page.getByText(/封存变更尚不可读取|封存变更不可读|封存 Diff 不可读/).first()).toBeVisible();
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W2: delivery inspection preserves acceptance and marks integrity unknown when either current read fails', async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[1], 'verify-accepted-candidate', 'completed', 'complete');
+  run.input_snapshot.execution = {review_identity: 'fixture-profile'};
+  f.state.runs[1] = run;
+  const artifact = {run_id: run.id, id: 'accepted-alpha-package', type: 'change_package', sha256: 'a'.repeat(64)};
+  f.state.reviews[run.id] = {
+    package: artifact, artifacts: [{artifact, status: 'healthy'}], diff: 'accepted change', blockers: [], last_check: null,
+    decision: {run_id: run.id, decision: 'accept', decided_at: '2026-11-06T02:00:00Z',
+      change_package_artifact_id: artifact.id, change_package_sha256: artifact.sha256},
+    delivery_integrity: {value: 'healthy', reasonCodes: [], checkedAt: '2026-11-06T02:01:00Z'},
+  };
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    await stageButton(page, '交付').click();
+    const stage = stagePanel(page);
+    const review = page.getByRole('region', {name: '交付物审核', exact: true});
+    const integrity = review.getByTestId('delivery-integrity');
+    const download = review.getByRole('button', {name: '检查并下载交付物', exact: true});
+    await expect(stage).toContainText(artifact.id);
+    await expect(stage).toContainText('已接受交付物');
+    await expect(review.getByTestId('review-decision')).toHaveText('已接受交付物');
+    await expect(stage).toContainText('交付物完整性 · 完整');
+    await expect(integrity).toContainText('当前封存对象完整');
+    for (const path of ['/api/resource-lock', `/api/runs/${run.id}/review`]) {
+      const url = `${f.service.origin}${path}`;
+      const failRead = route => route.request().method() === 'GET'
+        ? route.fulfill({status: 503, json: {message: 'fixture read unavailable'}}) : route.fallback();
+      await page.route(url, failRead);
+      await expect(stage).toContainText('当前交付完整性无法确认');
+      await expect(integrity).toContainText('当前交付完整性无法确认');
+      await expect(stage).not.toContainText('交付物完整性 · 完整');
+      await expect(integrity).not.toContainText('当前封存对象完整');
+      await expect(stage).toContainText('已接受交付物');
+      await expect(review.getByTestId('review-decision')).toHaveText('已接受交付物');
+      await expect(download).toBeDisabled();
+      await page.unroute(url, failRead);
+      await expect(stage).toContainText('交付物完整性 · 完整');
+      await expect(integrity).toContainText('当前封存对象完整');
+      await expect(download).toBeEnabled();
+    }
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
 test('W1: repository and goal filters preserve a persisted historical mock Run across reload', async ({page}, testInfo) => {
   test.setTimeout(60000);
   const directory = mkdtempSync(join(tmpdir(), 'workos-workbench-persisted-'));
@@ -83,7 +335,10 @@ test('W1: repository and goal filters preserve a persisted historical mock Run a
     const other = await write('POST', '/api/tasks', taskInput('Other repository task', 'C:/fixture/beta'));
     const start = async () => {
       const {run} = await write('POST', `/api/tasks/${task.id}/runs`, {execution_mode: 'mock', scenario: 'success', request_id: randomUUID()});
-      await expect.poll(async () => (await (await page.request.get(`${service.origin}/api/runs/${run.id}`)).json()).state).toBe('succeeded');
+      await expect.poll(async () => {
+        const response = await page.request.get(`${service.origin}/api/runs/${run.id}`);
+        return (await response.json()).state;
+      }, {timeout: 15000}).toBe('succeeded');
       return run;
     };
     const first = await start();

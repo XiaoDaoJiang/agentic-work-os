@@ -1,0 +1,124 @@
+import React from 'react';
+import type {Phase, ReviewContext, Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
+
+export const phaseLabels: Record<Phase, string> = {
+  prepare: '准备', agent: '执行', test: '验证', review: '人工审核', complete: '交付',
+};
+export const views = ['概览', '变更', '验证', '输出', '交付'] as const;
+export type EvidenceView = typeof views[number];
+
+export function initialView(run: Run): EvidenceView {
+  if (run.state === 'waiting_review' || run.state === 'completed') return '变更';
+  if (run.execution_mode === 'mock' || run.state === 'running') return '输出';
+  if (run.state !== 'interrupted' && run.input_snapshot.verification) return '验证';
+  return '概览';
+}
+
+const outcomes: Record<VerificationResult['outcome'], string> = {
+  passed: '命令通过', failed: '命令失败', error: '验证执行或捕获错误', timeout: '已确认超时', cancelled: '已取消', interrupted: '资源未知',
+};
+const versions: Record<VerificationResult['version_match'], string> = {
+  match: '验证前后捕获版本一致', changed: '验证期间版本发生变化，最终版本未被同一结果证明', unknown: '最终版本关系尚未确认',
+};
+
+export function VerificationSummary({run, evidence, stale, main}: {
+  run: Run; evidence: RunEvidence | null; stale: boolean; main?: boolean;
+}) {
+  const frozen = run.input_snapshot.verification;
+  if (!frozen) return <p className="hint">{run.execution_mode === 'mock' ? '模拟 Run 没有真实验证结果。' : '本次未选择验证。'}</p>;
+  const result = evidence?.verification;
+  return <>
+    <p className="evidence-input">冻结命令 <code>{frozen.requested_command}</code></p>
+    {stale && <p className="warning">验证证据暂不可更新，当前结果无法确认。</p>}
+    {result ? <dl className="evidence-fields" data-testid={main ? 'verification-result' : undefined}>
+      <dt>命令结果</dt><dd>{outcomes[result.outcome]}</dd>
+      <dt>退出码</dt><dd>{result.exit_code ?? '未取得'}</dd>
+      <dt>版本关系</dt><dd>{versions[result.version_match]}</dd>
+    </dl> : !stale && <p>{!evidence ? '正在读取验证证据…' : run.state === 'running' ? '等待验证结果' : '验证结果尚未形成'}</p>}
+  </>;
+}
+
+export function Captures({evidence}: {evidence: RunEvidence | null}) {
+  if (!evidence) return null;
+  if (!evidence.captures.length) return <p className="hint">本次 Run 尚无版本捕获。</p>;
+  return <>{evidence.captures.map(({point, version}) => {
+    const label = point === 'before' ? '验证前' : '验证后';
+    return <details className="capture" key={point}>
+      <summary>{label}捕获 · {label} Diff · {version.entries.length} 个变更</summary>
+      <dl className="evidence-fields">
+        <dt>基线版本</dt><dd><code>{version.baseRevision}</code></dd>
+        <dt>HEAD</dt><dd><code>{version.headRevision}</code></dd>
+        <dt>树版本</dt><dd><code>{version.resultTreeHash}</code></dd>
+        <dt>清单 SHA-256</dt><dd><code>{version.manifestSha256}</code></dd>
+        <dt>忽略规则</dt><dd>{version.ignoredPolicy}</dd>
+      </dl>
+      <div className="capture-content">
+        <div><h4>捕获文件</h4>{version.entries.length ? <ul className="capture-files">{version.entries.map(entry =>
+          <li key={entry.path}><small>{entry.op === 'delete' ? '删除' : '写入'}</small> <code>{entry.path}</code></li>
+        )}</ul> : <p>文件清单为空</p>}</div>
+        <div><h4>完整原始 Diff</h4><pre className="review-diff">{version.diff || '没有文件变更'}</pre></div>
+      </div>
+    </details>;
+  })}</>;
+}
+
+export function VerificationOutput({evidence, sealed, readable = true}: {
+  evidence: RunEvidence | null; sealed?: boolean; readable?: boolean;
+}) {
+  return <>{(['stdout', 'stderr'] as const).map(stream =>
+    <details key={stream}><summary>{sealed ? '封存验证' : '验证'} {stream}</summary>
+      <pre>{!readable ? '封存证据不可用' : !evidence ? '尚未读取输出' :
+        evidence.output.filter(row => row.stage === 'verification' && row.stream === stream).map(row => row.text).join('') || '尚无输出'}</pre>
+    </details>
+  )}</>;
+}
+
+export function PackageIdentity({context}: {context: ReviewContext | null}) {
+  return context?.package ? <dl className="evidence-fields">
+    <dt>封包 ID</dt><dd><code>{context.package.id}</code></dd>
+    <dt>SHA-256</dt><dd><code>{context.package.sha256}</code></dd>
+  </dl> : <p className="hint">尚未取得封包身份。</p>;
+}
+
+export function OutputFrames({rows, label}: {rows?: RunEvidence['output']; label: string}) {
+  return rows?.length ? <details><summary>{label} · {rows.length} 条</summary>{rows.map(row =>
+    <div key={row.sequence}><small>{row.stage} · {row.stream}</small><pre>{row.text}</pre></div>)}</details> : null;
+}
+
+export function StageInspection({phase, run, evidence, stale, context, reviewUnavailable}: {
+  phase: Phase; run: Run; evidence: RunEvidence | null; stale: boolean; context: ReviewContext | null; reviewUnavailable: boolean;
+}) {
+  const {task, execution} = run.input_snapshot;
+  const inPhase = (stage: RunEvidence['stages'][number]['stage']) =>
+    (phase === 'test' && stage !== 'agent') || (phase === 'agent' && stage === 'agent');
+  const stages = evidence?.stages.filter(row => inPhase(row.stage));
+  const output = evidence?.output.filter(row => inPhase(row.stage));
+  return <section aria-label="阶段检查" className="stage-inspection">
+    <h3>{phaseLabels[phase]} · 阶段检查</h3>
+    {phase === 'prepare' && <>
+      <p>{task.goal}</p><ul>{task.definition_of_done.map((item, i) => <li key={i}>{item}</li>)}</ul>
+      <p className="evidence-input">冻结仓库 <code>{task.repository_path}</code> · 输入版本 v{task.revision}</p>
+      {execution?.base_revision && <p className="evidence-input">基线 <code>{execution.base_revision}</code></p>}
+    </>}
+    {phase === 'agent' && <>
+      <p>{task.goal}</p>
+      {execution && <p className="evidence-input">{execution.model} · 工作副本 <code>{execution.workspace_path}</code></p>}
+      {run.execution_mode === 'mock' ? <p className="hint">本次执行为模拟，过程记录见输出。</p> :
+        !stages?.length && <p className="hint">{stale ? '当前执行证据无法确认。' : evidence ? '尚无 Agent 阶段记录。' : '正在读取执行证据…'}</p>}
+    </>}
+    {phase === 'test' && <>
+      <VerificationSummary run={run} evidence={evidence} stale={stale}/>
+      {!!evidence?.captures.length && <dl className="evidence-fields">{evidence.captures.map(({point, version}) =>
+        <React.Fragment key={point}><dt>{point === 'before' ? '验证前树版本' : '验证后树版本'}</dt><dd><code>{version.resultTreeHash}</code></dd></React.Fragment>)}</dl>}
+    </>}
+    {stages?.map(({stage, facts}) => <details key={stage}><summary>{stage} · 已记录阶段事实</summary><pre>{JSON.stringify(facts, null, 2)}</pre></details>)}
+    <OutputFrames rows={output} label="本阶段输出"/>
+    {(phase === 'review' || phase === 'complete') && <>
+      {context && reviewUnavailable && <p className="warning">以下为上次读取的审核记录，当前状态无法确认。</p>}
+      <PackageIdentity context={context}/>
+      {context ? <p>{context.decision ? context.decision.decision === 'accept' ? '已接受交付物' : '已拒绝本次结果' : '尚无人工决定。'}</p> :
+        <p>{run.state === 'waiting_review' || run.state === 'completed' ? reviewUnavailable ? '当前审核记录无法确认。' : '正在读取审核记录…' : '本次 Run 尚无封存交付物。'}</p>}
+      {phase === 'complete' && context?.delivery_integrity && <p>{reviewUnavailable ? '当前交付完整性无法确认。上次读取结果' : '交付物完整性'} · {({healthy:'完整', missing:'缺失', corrupt:'损坏'})[context.delivery_integrity.value]}</p>}
+    </>}
+  </section>;
+}

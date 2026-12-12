@@ -50,3 +50,43 @@
 本轮已只读执行现有 `readExecutionProfile` / `readReviewProfile`：历史清单 `workos-g1-WyREl3/g1.json` 与 `g2-3931a6e/g2.json` 当前均不匹配。逐项比较结果：执行源码/依赖身份无变化，Node 版本/路径/字节、OS、Helper、验证 Shell 匹配；历史清单绑定的 Codex 可执行文件字节不匹配。因此真实 Agent、Accept、Delivery 当前仍关闭；不能把历史验收或本轮普通 UI 测试当作重新激活依据。
 
 该检查没有调用模型或启动真实 Agent。本轮不增加平台、Agent、外部发布或真实运行权限；若要再次运行 gated 真实 UI 测试，须先按原验证流程为当前 Codex 生成匹配证据，不改旧清单或跳过指纹。
+
+## W2 本地验收（2026-12-12）
+
+在 E 盘现有工作树以 W1 提交 `e62d0a6` 为基线，使用已安装的 Windows Chrome 和临时本地服务。浏览器 fixture 为每个 Run 提供独立的证据响应。
+
+| 首轮用例 | W1 实测 |
+|---|---|
+| 正在验证，结果尚未生成 | 失败。主区已有等待提示，但“运行步骤”中没有可点击的验证按钮，用户无法打开阶段检查。 |
+| 切换 Run 后才收到旧证据 | 通过。先显示旧 Run 的命令失败，切到新 Run 后才释放旧请求的超时结果。持续观察新 Run 的可见内容，未出现旧失败、退出码或超时结论。 |
+
+首轮共 2 项，1 项失败、1 项通过。日志与 Playwright trace 在 `.scratch/mvp-workbench/w2-t4-baseline/`。
+
+补测还复现了另一项缺陷。将已结束 Run 的证据请求挂起，W1 在响应返回前已显示“验证命令通过 · 捕获版本一致”。修复后先显示执行已结束，读到同一 Run 的通过结果与匹配版本后才更新结论。该基线现场保存在 `.scratch/mvp-workbench/w2-t4-matrix-baseline/results/`。该目录的后两个用例已读到 T5 构建，未计入 W1 基线。
+
+W2 的浏览器用例覆盖了以下行为。
+
+- 正在验证且结果为空时，验证卡和阶段检查均显示等待。迟到的旧响应、草稿里的命令都不会替换当前 Run 的证据。
+- 通过且版本一致、失败且版本一致、通过但版本已变三种组合分别核对冻结命令、退出码和版本结论。失败用例另外展开验证 stdout、stderr，检查两条流的内容，并验证其中没有混入 Agent 的输出。
+- 逐一选择五个阶段和五个证据视图，轮询更新结果时保留选择，导航产生的写请求数为零。
+- 使用不同的捕获 Diff 和封包 Diff 核对来源。浏览器检查捕获文件名、完整原始内容、基线、HEAD、树和清单哈希，以及空捕获和封包不可读时的区别。
+- 已接受的 Run 遇到全局资源或审核读取失败时，交付阶段与审核面板同时标记当前完整性无法确认，保留历史接受决定。读取恢复后才重新允许检查并下载。
+
+本地环境为 Node 24.16.0、npm 11.13.0、已安装的 Windows Chrome。命令日志保存在 `.scratch/mvp-workbench/w2-local-acceptance/`。中间合跑 34/36，两项既有 mock 用例在 5 秒等待结束时仍观察到 running。模拟失败与显式取消用例随后按原断言连续独立复跑 2/2 通过。日志分别为 `browser-first.log` 和 `mock-terminal-repeat.log`。
+
+加入交付阶段读取失败用例后，合跑 36/37，8 项 W2 均通过。剩余失败位于 W1 历史记录的准备步骤，浏览器尚未操作工作台，用例在轮询临时服务时再次遇到 5 秒超时。成功场景需要经过六次 650 ms 的模拟调度及持久化。该用例将准备阶段的等待上限调为 15 秒，仍要求两次 Run 各自达到 `succeeded`，再检查历史恢复和不可变输入。详见 `browser.log`。
+
+随后的合跑中，W1 历史恢复已通过，FMVP-01 再次在 5 秒时看到“模拟运行中”，结果为 36/37。错误现场已看到第二条模拟 Agent 日志，尚未看到终态。对该用例的模拟失败、模拟取消两项终态断言采用同样的 15 秒上限，显式取消与日志断言照常执行。详见 `browser-final.log`。这两处调整只涉及测试等待。
+
+### 最终结果
+
+| 检查 | 结果 | 本地日志 |
+|---|---|---|
+| `npm run build` | 通过，退出码 0 | `build.log` |
+| `npm run typecheck` | 通过，退出码 0 | `typecheck.log` |
+| `npm test` | 59/59 通过，0 跳过，退出码 0 | `server.log` |
+| `node tools/test-e2e.mjs workbench.spec fmvp-01.spec fmvp-05.spec session-readiness --workers=2` | 37/37 通过，退出码 0。包括 W2 的 8 项、W1 的 10 项、既有普通 UI 的 19 项 | `acceptance.log` |
+
+浏览器使用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向本机 Chrome，最终报告和用例输出分别保存在验收目录的 `acceptance-html/` 和 `acceptance-results/`。其中 `workbench-W2-captured-file-63bcf-from-the-sealed-review-diff/w2-sealed-and-captured-diffs.png` 展示同一 Run 的封包身份、封存 Diff 与前后捕获。截图使用注入数据。
+
+本轮交付本地只读证据导航与阶段检查。真实 Codex、Accept、Delivery 继续按原有 G1/G2 与服务端检查开放。未重新核验本机 G1/G2，未执行 `fmvp-02/03/04` 三项 gated 浏览器规格。W3 和 V1 留待各自切片。
