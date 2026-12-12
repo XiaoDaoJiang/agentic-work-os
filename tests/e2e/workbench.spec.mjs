@@ -321,6 +321,215 @@ test('W2: delivery inspection preserves acceptance and marks integrity unknown w
   } finally {await f.close();}
 });
 
+for (const [phase, stage, reason, output, view] of [
+  ['test', 'verification', 'verification_command_exit', 'Expected 2 tests, received 1', '验证'],
+  ['agent', 'agent', 'agent_not_successful', 'Agent transport failed during checkout', '输出'],
+]) test(`W3: a failed ${stage} opens its recorded diagnostic without another click`, async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[1], 'check-only-this-revision', 'failed', phase);
+  run.terminal_reason = reason;
+  f.state.runs[1] = run;
+  f.state.evidence[run.id] = {...emptyEvidence,
+    verification: stage === 'verification'
+      ? {outcome: 'failed', exit_code: 17, version_match: 'match', reason}
+      : {outcome: 'error', exit_code: null, version_match: 'unknown', reason},
+    stages: [{stage, facts: {trigger: 'exited', exit_code: 17}}],
+    output: [{sequence: 1, stage, stream: 'stderr', text: output}],
+  };
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    const result = page.getByRole('region', {name: '运行结果', exact: true});
+    await expect(result).toContainText(reason, {useInnerText: true});
+    await expect(evidenceNav(page).getByRole('button', {name: view, exact: true})).toHaveAttribute('aria-current', 'page');
+    await expect(result).toContainText(output, {useInnerText: true});
+    await expect(result).not.toContainText('命令通过', {useInnerText: true});
+    await expect(page.getByTestId('next-step')).toBeVisible();
+    await evidenceNav(page).getByRole('button', {name: '概览', exact: true}).click();
+    await page.waitForResponse(response => new URL(response.url()).pathname === `/api/runs/${run.id}/evidence`);
+    await expect(evidenceNav(page).getByRole('button', {name: '概览', exact: true})).toHaveAttribute('aria-current', 'page');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W3: a failed package replay preserves the successful verification result for its captured version', async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[1], 'verify-before-seal', 'failed', 'test');
+  run.terminal_reason = 'package_check_failed';
+  run.input_snapshot.execution = {review_identity: 'fixture-profile'};
+  f.state.runs[1] = run;
+  f.state.evidence[run.id] = {...emptyEvidence,
+    verification: {outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'verification_command_exit'},
+  };
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    const result = page.getByRole('region', {name: '运行结果', exact: true});
+    await expect(result).toContainText(/封(?:包|存).{0,12}(?:检查|重放).{0,8}(?:失败|未通过)/, {useInnerText: true});
+    await expect(result).toContainText('package_check_failed', {useInnerText: true});
+    const card = verificationPanel(page);
+    await expect(card).toContainText('verify-before-seal');
+    await expect(card).toContainText('命令通过');
+    await expect(card).toContainText(/退出码\s*0/);
+    await expect(card).toContainText('验证前后捕获版本一致');
+    await expect(result).not.toContainText(/命令失败|验证命令未通过/, {useInnerText: true});
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+function sealedReview(run, accepted = false) {
+  const artifact = {run_id: run.id, id: `package-${run.id}`, type: 'change_package', sha256: 'c'.repeat(64)};
+  return {package: artifact, artifacts: [{artifact, status: 'healthy'}], diff: `sealed diff for ${run.id}`,
+    last_check: {drift: 'clear'}, blockers: [],
+    decision: accepted ? {decision: 'accept', run_id: run.id, decided_at: '2026-11-06T01:30:00Z', change_package_artifact_id: artifact.id, change_package_sha256: artifact.sha256} : null,
+    delivery_integrity: accepted ? {value: 'healthy', reasonCodes: []} : null,
+  };
+}
+
+async function interruptGlobalRead(page) {
+  const url = '**/api/resource-lock';
+  const fail = route => route.fulfill({status: 503, json: {message: 'Resource inventory unavailable'}});
+  await page.route(url, fail);
+  await expect(page.getByTestId('current-resource')).toContainText('无法确认');
+  return async () => {
+    const nextRead = page.waitForResponse(r => new URL(r.url()).pathname === '/api/resource-lock' && r.ok());
+    await page.unroute(url, fail);
+    await nextRead;
+    await expect(page.getByTestId('current-resource')).not.toContainText('无法确认');
+  };
+}
+
+test('W3: stale global reads block Start across tasks and history while explicit Cancel stays reachable', async ({page}) => {
+  const f = await fixture(page);
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-new`);
+    const start = page.getByRole('button', {name: '启动 mock Run', exact: true});
+    const history = page.getByLabel('运行尝试', {exact: true});
+    await expect(start).toBeEnabled();
+    const restore = await interruptGlobalRead(page);
+    await taskButton(page, beta.goal).click();
+    await expect(start).toBeDisabled();
+    await taskButton(page, alpha.goal).click();
+    await history.selectOption('alpha-old');
+    await expect(page.getByTestId('frozen-goal')).toHaveText('Alpha first frozen goal');
+    await expect(start).toBeDisabled();
+    await restore();
+    await expect(start).toBeEnabled();
+    expect(f.state.writes).toEqual([]);
+
+    f.state.runs[2] = {...seededRuns[2], execution_mode: 'real', state: 'running', phase: 'agent', terminal_reason: null};
+    f.state.lock = {run_id: 'beta-old', task_id: beta.id, facts: {resource_state: 'unknown'}};
+    await expect(page.getByTestId('current-resource')).toContainText('beta-old');
+    await interruptGlobalRead(page);
+    await taskButton(page, beta.goal).click();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    const cancel = page.getByRole('button', {name: '请求取消 Codex', exact: true});
+    await expect(cancel).toBeEnabled();
+    await expect(start).toBeDisabled();
+    await cancel.click();
+    await expect(page.getByTestId('cancel-status')).toContainText('停止未确认');
+    expect(f.state.writes.map(({method, path}) => [method, path])).toEqual([['POST', '/api/runs/beta-old/cancel']]);
+  } finally {await f.close();}
+});
+
+test('W3: freshly loaded review records cannot reopen decisions or delivery during global read loss', async ({page}) => {
+  const f = await fixture(page);
+  const candidate = frozenRun(seededRuns[0], 'verify-candidate', 'waiting_review', 'review');
+  const accepted = frozenRun(seededRuns[1], 'verify-delivered', 'completed', 'complete');
+  f.state.runs = [candidate, accepted, seededRuns[2]];
+  f.state.reviews[candidate.id] = sealedReview(candidate);
+  f.state.reviews[accepted.id] = sealedReview(accepted, true);
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${candidate.id}`);
+    const accept = page.getByRole('button', {name: '接受交付物', exact: true});
+    const reject = page.getByRole('button', {name: '拒绝本次结果', exact: true});
+    const download = page.getByRole('button', {name: '检查并下载交付物', exact: true});
+    const history = page.getByLabel('运行尝试', {exact: true});
+    await expect(accept).toBeEnabled();
+    await expect(reject).toBeEnabled();
+    const restore = await interruptGlobalRead(page);
+    await taskButton(page, beta.goal).click();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await taskButton(page, alpha.goal).click();
+    await history.selectOption(candidate.id);
+    await expect(page.getByTestId('review-diff')).toHaveText(`sealed diff for ${candidate.id}`);
+    await expect(accept).toBeDisabled();
+    await expect(reject).toBeDisabled();
+    await history.selectOption(accepted.id);
+    await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
+    await expect(download).toBeDisabled();
+    await expect(page.getByTestId('delivery-integrity')).toContainText('无法确认');
+    await restore();
+    await expect(download).toBeEnabled();
+    await history.selectOption(candidate.id);
+    await expect(accept).toBeEnabled();
+    await expect(reject).toBeEnabled();
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W3: a different Run holds the lock while an accepted history stays readable, including later damage', async ({page}) => {
+  const f = await fixture(page);
+  const accepted = frozenRun(seededRuns[1], 'verify-frozen-after-lock', 'completed', 'complete');
+  f.state.runs[1] = accepted;
+  f.state.runs[2] = {...seededRuns[2], execution_mode: 'real', state: 'interrupted', phase: 'agent', terminal_reason: 'resource_unknown'};
+  f.state.reviews[accepted.id] = sealedReview(accepted, true);
+  f.state.lock = {run_id: 'beta-old', task_id: beta.id, facts: {resource_state: 'unknown'}};
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${accepted.id}`);
+    const download = page.getByRole('button', {name: '检查并下载交付物', exact: true});
+    await expect(page.getByTestId('current-resource')).toContainText('beta-old');
+    await expect(page.getByTestId('historical-resource')).toContainText('当时已确认安全');
+    await expect(page.getByTestId('review-diff')).toHaveText(`sealed diff for ${accepted.id}`);
+    await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
+    await expect(download).toBeDisabled();
+    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+    f.state.reviews[accepted.id] = {...f.state.reviews[accepted.id], delivery_integrity: {value: 'corrupt', reasonCodes: ['HASH_MISMATCH']}};
+    await expect(page.getByTestId('delivery-integrity')).toContainText('当前交付物损坏');
+    await expect(stagePanel(page)).toContainText('损坏');
+    await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
+    await expect(download).toBeDisabled();
+    await page.getByRole('button', {name: '查看阻塞 Run', exact: true}).click();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('W3: rechecking previous drift, rejecting changed versions and blocking unreadable packages honor distinct rules', async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[0], 'verify-candidate', 'waiting_review', 'review');
+  f.state.runs[0] = run;
+  const drift = '上次检查存在漂移或无法确认，接受或下载前将重新检查';
+  const changed = '验证前后版本不一致，拒绝后创建新的执行';
+  const oldGate = '当前 G2 未开放；已封存历史只读';
+  const review = {...sealedReview(run), blockers: [drift], last_check: {drift: 'detected'}};
+  f.state.reviews[run.id] = review;
+  f.state.evidence[run.id] = {...emptyEvidence, verification: {outcome: 'passed', exit_code: 0, version_match: 'match'}};
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    const panel = page.getByRole('region', {name: '交付物审核'});
+    const accept = panel.getByRole('button', {name: '重新检查并接受', exact: true});
+    const reject = panel.getByRole('button', {name: '拒绝本次结果', exact: true});
+    await expect(panel).toContainText(drift);
+    await expect(accept).toBeEnabled();
+    await expect(reject).toBeEnabled();
+    f.state.evidence[run.id].verification.version_match = 'changed';
+    f.state.reviews[run.id] = {...review, blockers: [drift, changed]};
+    await expect(panel).toContainText(changed);
+    await expect(accept).toBeDisabled();
+    await expect(reject).toBeEnabled();
+    f.state.reviews[run.id] = {...review, blockers: [oldGate, drift, changed]};
+    await expect(panel).toContainText(oldGate);
+    await expect(accept).toBeDisabled();
+    await expect(reject).toBeDisabled();
+    f.state.reviews[run.id] = {...review, blockers: ['封存对象校验失败', drift, changed], diff: null,
+      artifacts: [{artifact: review.package, status: 'corrupt'}]};
+    await expect(panel).toContainText('change_package 损坏');
+    await expect(accept).toBeDisabled();
+    await expect(reject).toBeDisabled();
+    await expect(page.getByTestId('review-diff')).toHaveCount(0);
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
 test('W1: repository and goal filters preserve a persisted historical mock Run across reload', async ({page}, testInfo) => {
   test.setTimeout(60000);
   const directory = mkdtempSync(join(tmpdir(), 'workos-workbench-persisted-'));

@@ -27,6 +27,11 @@ button {
 button:hover:not(:disabled) {
   background:#edf5f1;
 }
+@media (prefers-reduced-motion:reduce) {
+  button {transition:none;}
+}
+.delivery-preview {width:min(720px,92vw); max-height:85vh; overflow:auto;}
+.delivery-preview code {overflow-wrap:anywhere;}
 button:disabled {
   opacity:.5;
   cursor:not-allowed;

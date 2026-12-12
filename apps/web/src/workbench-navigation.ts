@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 
-type Selection = {taskId: string; runId: string};
+export type Selection = {taskId: string; runId: string};
 type Destination = {selection: Selection; index?: number} | 'close-editor';
 
 function readSelection(): Selection {
@@ -15,7 +15,7 @@ function hashFor({taskId, runId}: Selection) {
   return '#' + query;
 }
 
-export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEditor: () => void) {
+export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEditor: (destination: Selection) => void) {
   const [selection, setSelection] = useState(readSelection);
   const [pending, setPending] = useState<Destination | null>(null);
   const index = useRef<number>(history.state?.workbenchIndex ?? 0);
@@ -78,14 +78,17 @@ export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEdi
     const destination = {selection: {taskId, runId}};
     if (!saved && (saving || dirty && (taskId !== selection.taskId || runId !== selection.runId))) {
       if (!saving) setPending(destination);
-    } else commit(destination);
+      return false;
+    }
+    commit(destination);
+    return true;
   }
   function proceed() {
     if (!pending) return;
-    resetEditor();
+    resetEditor(pending === 'close-editor' ? selection : pending.selection);
     commit(pending);
     setPending(null);
   }
   return {selection, navigate, pending, proceed, stay: () => setPending(null),
-    closeEditor: () => dirty ? setPending('close-editor') : resetEditor()};
+    closeEditor: () => dirty ? setPending('close-editor') : resetEditor(selection)};
 }

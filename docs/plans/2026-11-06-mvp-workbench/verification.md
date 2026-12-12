@@ -90,3 +90,31 @@ W2 的浏览器用例覆盖了以下行为。
 浏览器使用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向本机 Chrome，最终报告和用例输出分别保存在验收目录的 `acceptance-html/` 和 `acceptance-results/`。其中 `workbench-W2-captured-file-63bcf-from-the-sealed-review-diff/w2-sealed-and-captured-diffs.png` 展示同一 Run 的封包身份、封存 Diff 与前后捕获。截图使用注入数据。
 
 本轮交付本地只读证据导航与阶段检查。真实 Codex、Accept、Delivery 继续按原有 G1/G2 与服务端检查开放。未重新核验本机 G1/G2，未执行 `fmvp-02/03/04` 三项 gated 浏览器规格。W3 和 V1 留待各自切片。
+
+## W3 本地验收（2026-12-12）
+
+W3 从 E 盘现有分支的 W2 本地提交 `353429c` 开始。所有浏览器测试均使用本地 mock 服务或注入响应。
+
+| W2 基线上的浏览器观察 | 证据 |
+|---|---|
+| 验证失败时，保存的标准错误藏在折叠区。Agent 先失败且冻结输入含验证命令时，默认打开验证页。 | `.scratch/mvp-workbench/w3-matrix/failure-red.log` |
+| 验证已通过且捕获版本一致，随后封包重放检查失败。W2 展示机器原因码和笼统的失败状态，不能直接读出失败环节。 | `.scratch/mvp-workbench/w3-matrix/package-red.log` |
+| 打开编辑器后首字段没有获得焦点。保存后编辑器仍展开，没有返回编辑入口。 | `.scratch/mvp-workbench/w3-accessibility/red-165156/results.log` |
+| 已接受的历史 Run 没有交付预览入口。 | 同一键盘基线日志 |
+| 375px 下长路径、Diff 局部滚动和错误文本已有覆盖并通过。系统请求减少动效时，按钮仍有背景过渡。 | 同一窄屏基线日志 |
+
+四组保护在 W2 基线上已通过，W3 将它们固定为回归用例。全局读取失败后，切换任务或历史 Run 仍限制启动、审核和下载，运行中的 Run 仍能显式请求取消。查看已接受的历史记录时，另一个 Run 的锁仍可定位，交付物后来损坏也保留原决定。上次漂移允许显式重检；当前验证版本不匹配时只能拒绝；旧 G2 身份或不可读的封包关闭审核操作。记录在 `.scratch/mvp-workbench/w3-matrix/rules.log`。
+
+首版实现的 11 项 W3 专项检查通过，既有 37 项浏览器回归也通过。复查又发现显式新建和草稿确认后的导航需要按目的 Task/Run 恢复焦点，补测的基线记录在 `.scratch/mvp-workbench/w3-accessibility/navigation-red-165815/results.log`。首次加载页面应保留原焦点，仅用户操作触发定位。
+
+### W3 最终结果
+
+| 检查 | 实测结果 |
+|---|---|
+| `npm run build`、`npm run typecheck` | 均通过，退出码 0 |
+| `npm test` | 59/59 通过，0 跳过，退出码 0 |
+| `node tools/test-e2e.mjs workbench.spec fmvp-01.spec fmvp-05.spec session-readiness --workers=2` | Windows Chrome 合跑 52/52 通过，退出码 0。包括既有 37 项及 W3 新增的 7 项状态与证据检查、8 项键盘与布局检查 |
+
+日志与 HTML 报告在 `.scratch/mvp-workbench/w3-acceptance/`，其中 `browser.log` 对应最终合跑。三种宽度（375、1024、1440px）的截图位于该目录 `results/` 下的 `w3-evidence-*.png`。已验证长 Diff 容器可局部横向滚动，三种宽度的整页都未超出视口。
+
+此轮新增本地只读预览和失败诊断，审核决定及下载继续通过原服务端检查。未重新核验本机 G1/G2，未运行 `fmvp-02/03/04` 的真实 Codex 浏览器规格。V1 的集成验收留待后续切片。

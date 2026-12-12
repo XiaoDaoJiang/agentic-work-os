@@ -1,5 +1,5 @@
 import React from 'react';
-import type {Phase, ReviewContext, Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
+import type {ExecutionStage, Phase, ReviewContext, Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
 
 export const phaseLabels: Record<Phase, string> = {
   prepare: '准备', agent: '执行', test: '验证', review: '人工审核', complete: '交付',
@@ -10,6 +10,7 @@ export type EvidenceView = typeof views[number];
 export function initialView(run: Run): EvidenceView {
   if (run.state === 'waiting_review' || run.state === 'completed') return '变更';
   if (run.execution_mode === 'mock' || run.state === 'running') return '输出';
+  if (run.state === 'failed' && (run.phase === 'agent' || !run.input_snapshot.verification)) return '输出';
   if (run.state !== 'interrupted' && run.input_snapshot.verification) return '验证';
   return '概览';
 }
@@ -21,6 +22,32 @@ const versions: Record<VerificationResult['version_match'], string> = {
   match: '验证前后捕获版本一致', changed: '验证期间版本发生变化，最终版本未被同一结果证明', unknown: '最终版本关系尚未确认',
 };
 
+const failureReasons: Partial<Record<string, {title: string; stage?: ExecutionStage}>> = {
+  agent_not_successful: {title: 'Agent 执行未成功', stage: 'agent'},
+  agent_nonzero: {title: 'Agent 返回非零退出码', stage: 'agent'},
+  agent_timeout: {title: 'Agent 执行超时', stage: 'agent'},
+  workspace_drift: {title: '工作副本或源仓库基线检查未通过'},
+  package_check_failed: {title: '封包重放检查未通过'},
+  initial_capture_error: {title: '验证前版本捕获失败', stage: 'capture-before'},
+  final_capture_error: {title: '验证后版本捕获失败', stage: 'capture-after'},
+};
+
+export function FailureEvidence({run, evidence, stale}: {run: Run; evidence: RunEvidence | null; stale: boolean}) {
+  const reason = run.terminal_reason;
+  const failure = reason ? failureReasons[reason] : undefined;
+  const result = evidence?.verification;
+  const commandExit = reason === 'verification_command_exit';
+  const stage = commandExit ? 'verification' : failure?.stage;
+  const rows = stage ? evidence?.output.filter(row => row.stage === stage) : undefined;
+  const stream = rows?.some(row => row.stream === 'stderr' && row.text) ? 'stderr' : 'stdout';
+  const output = rows?.filter(row => row.stream === stream).map(row => row.text).join('');
+  return <section className="failure-evidence error" aria-label="失败原因">
+    <h3>{failure?.title ?? (commandExit && result ? result.outcome !== 'passed' ? outcomes[result.outcome] : versions[result.version_match] : '本次运行失败')}</h3>
+    <p>运行结束原因 · <code>{reason ?? '未记录'}</code></p>
+    {output && <><small>{stale ? '上次读取的相关输出' : '相关阶段输出'} · {stage} {stream}</small><pre>{output}</pre></>}
+  </section>;
+}
+
 export function VerificationSummary({run, evidence, stale, main}: {
   run: Run; evidence: RunEvidence | null; stale: boolean; main?: boolean;
 }) {
@@ -31,7 +58,7 @@ export function VerificationSummary({run, evidence, stale, main}: {
     <p className="evidence-input">冻结命令 <code>{frozen.requested_command}</code></p>
     {stale && <p className="warning">验证证据暂不可更新，当前结果无法确认。</p>}
     {result ? <dl className="evidence-fields" data-testid={main ? 'verification-result' : undefined}>
-      <dt>命令结果</dt><dd>{outcomes[result.outcome]}</dd>
+      <dt>命令结果</dt><dd>{result.reason === 'agent_not_successful' || result.reason === 'initial_capture_error' ? '验证命令未启动' : outcomes[result.outcome]}</dd>
       <dt>退出码</dt><dd>{result.exit_code ?? '未取得'}</dd>
       <dt>版本关系</dt><dd>{versions[result.version_match]}</dd>
     </dl> : !stale && <p>{!evidence ? '正在读取验证证据…' : run.state === 'running' ? '等待验证结果' : '验证结果尚未形成'}</p>}

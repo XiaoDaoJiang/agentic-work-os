@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
 import { ApiError, agentTimeoutMs, parseTaskInput, type Task, type TaskInput, type Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
-import {useWorkbenchNavigation} from './workbench-navigation';
-import {Captures, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
+import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
+import {Captures, FailureEvidence, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import './style.css';
 
 let sessionToken = '';
@@ -30,17 +30,18 @@ async function api<T>(path: string, method = 'GET', value?: unknown): Promise<T>
 }
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请刷新并查看持久化状态';
 const states: Record<Run['state'], string> = { waiting_review:'待审核', completed:'审核完成', running: '模拟运行中', succeeded: '模拟成功', failed: '模拟失败', cancelled: '模拟取消', interrupted: '模拟中断' };
-const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'执行或验证未通过',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: 'Agent 执行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
+const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'运行失败',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: '运行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
 const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
 type TaskFormProps = {
   task?: Task;
+  goalRef: React.Ref<HTMLTextAreaElement>;
   onSaved: (task: Task) => void;
   onDirty: (dirty: boolean) => void;
   onSaving: (saving: boolean) => void;
   onFailure: () => void;
 };
-function TaskForm({task, onSaved, onDirty, onSaving, onFailure}: TaskFormProps) {
+function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFormProps) {
   const [goal, setGoal] = useState(task?.goal ?? '');
   const [dod, setDod] = useState(task?.definition_of_done.join('\n') ?? '');
   const [repository, setRepository] = useState(task?.repository_path ?? '');
@@ -67,7 +68,7 @@ function TaskForm({task, onSaved, onDirty, onSaving, onFailure}: TaskFormProps) 
     <p className="hint">保存时仅记录输入；启动真实执行时将检查仓库并创建独立工作副本。验证草稿仅保存，运行时另行选择才执行。请勿填写密钥或生产凭据。</p>
     {error && <div role="alert" className="error">{error}</div>}
     <label htmlFor="goal">目标</label>
-    <textarea id="goal" value={goal} onChange={e => setGoal(e.target.value)} required maxLength={4000} rows={3} aria-invalid={!!fields.goal} aria-describedby="error-goal" placeholder="这次工作需要解决什么？" />{fieldError('goal')}
+    <textarea ref={goalRef} id="goal" value={goal} onChange={e => setGoal(e.target.value)} required maxLength={4000} rows={3} aria-invalid={!!fields.goal} aria-describedby="error-goal" placeholder="这次工作需要解决什么？" />{fieldError('goal')}
     <label htmlFor="dod">DoD（每行一条）</label>
     <textarea id="dod" value={dod} onChange={e => setDod(e.target.value)} required rows={3} aria-invalid={!!fields.definition_of_done} aria-describedby="error-definition_of_done" placeholder="描述可观察的完成标准" />{fieldError('definition_of_done')}
     <label htmlFor="repository">仓库绝对路径</label>
@@ -94,6 +95,10 @@ function useReview(run?: Run) {
 function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
   const {context,setContext,readError}=review;
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const preview = useRef<HTMLDialogElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const [previewOpen,setPreviewOpen] = useState(false);
+  useEffect(()=>{if(previewOpen) preview.current?.showModal();},[previewOpen]);
   const pending=useRef<{decision:'accept'|'reject';request_id:string}|null>(null);
   async function decide(decision:'accept'|'reject') {
     if(!context?.package||!resourcesReady||readError||busy||(decision==='accept'&&!!resourceLock))return;setBusy(true);setError('');
@@ -130,7 +135,19 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     {context?.decision?<div className="review-decision"><strong data-testid="review-decision">{context.decision.decision==='accept'?'已接受交付物':'已拒绝本次结果'}</strong><p className="hint">{new Date(context.decision.decided_at).toLocaleString('zh-CN')} · 历史决定保持不变</p>
       <p data-testid="review-next-step" className="notice">下一步 · {!currentRead?'等待读取恢复，当前审核与资源状态无法确认。':context.decision.decision==='reject'?'保留拒绝决定，调整任务后显式发起下一次尝试。':resourceLock?'先检查当前全局持锁对象，暂停交付物下载。':context.delivery_integrity?.value!=='healthy'?'当前交付物不可下载，保留接受记录并检查本地封存对象。':'查看当前完整性，检查并下载交付物。'}</p>
       {context.delivery_integrity&&<p data-testid="delivery-integrity" className={!currentRead?'warning':context.delivery_integrity.value==='healthy'?'notice':'error'}>{!currentRead?'当前交付完整性无法确认。上次读取结果 · ':''}{(currentRead?{healthy:'当前封存对象完整',missing:'当前交付物缺失',corrupt:'当前交付物损坏'}:{healthy:'封存对象完整',missing:'交付物缺失',corrupt:'交付物损坏'})[context.delivery_integrity.value]}。接受记录不会因此改写。</p>}
-      {context.decision.decision==='accept'&&<button type="button" className="primary" disabled={busy||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>}
+      {context.decision.decision==='accept'&&<div className="review-actions">
+        {context.package && <button type="button" ref={previewButton} onClick={()=>setPreviewOpen(true)}>预览交付物</button>}
+        <button type="button" className="primary" disabled={busy||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
+        {previewOpen && <dialog className="delivery-preview" ref={preview} aria-label="交付物预览" onClose={()=>{setPreviewOpen(false);previewButton.current?.focus();}}>
+          <h3>交付物预览</h3>
+          <p>本次审核已接受的封包 · <code>{run.id}</code></p>
+          <PackageIdentity context={context}/>
+          {!currentRead && <p className="warning">当前完整性无法确认，以下为上次读取的记录。</p>}
+          {context.diff === null ? <p className="warning">封存变更尚不可读取。</p> :
+            <pre className="review-diff">{context.diff || '没有文件变更'}</pre>}
+          <button type="button" onClick={()=>preview.current?.close()}>关闭预览</button>
+        </dialog>}
+      </div>}
     </div>:<div className="review-actions"><button type="button" className="primary" disabled={busy||acceptBlocked||run.state!=='waiting_review'} onClick={()=>void decide('accept')}>{busy?'检查与提交中…':context?.last_check?.drift==='clear'?'接受交付物':'重新检查并接受'}</button><button type="button" className="danger" disabled={busy||!currentRead||gateClosed||!packageReadable||run.state!=='waiting_review'} onClick={()=>void decide('reject')}>拒绝本次结果</button></div>}
     <p className="hint">接受表示获得同一 Run 的可重放交付物，不会 merge、push 或发布。资源状态未知时继续阻止新运行。</p>
     {error&&<p role="alert" className="error">{error}</p>}
@@ -168,11 +185,12 @@ function RunDetail({ run, onCancel, busy, cancelStatus, onChanged, resourcesRead
     <section aria-label="本次冻结目标"><h3>本次冻结目标</h3><code>{run.input_snapshot.task.repository_path}</code><p className="frozen-goal" data-testid="frozen-goal">{run.input_snapshot.task.goal}</p><ul className="dod-list">{run.input_snapshot.task.definition_of_done.map((item,index)=><li key={index}>{item}</li>)}</ul></section>
     <p data-testid="historical-resource" className="hint">本次历史执行 · {run.execution_mode==='mock'?'mock 没有 OS 资源证据':error?'历史执行事实无法确认，执行证据暂不可更新':!loaded?'正在读取执行事实':facts&&typeof facts==='object'&&'resource_state' in facts?facts.resource_state==='safe'?'当时已确认安全':`当时资源状态 ${String(facts.resource_state)}，不代表当前安全`:'未记录资源事实'}</p>
     {run.execution_mode==='real'&&run.state==='failed'&&loaded&&!error&&!!facts&&typeof facts==='object'&&'trigger' in facts&&facts.trigger==='timeout'&&<p data-testid="execution-timeout" className="warning">{run.terminal_reason==='initial_capture_error'?'验证前版本捕获超时，未启动验证命令。':run.phase==='agent'?'Agent 执行超时，未进入后续验证或审核。':'本次受控进程超时，请查看验证与捕获证据。'}</p>}
+    {run.execution_mode === 'real' && run.state === 'failed' && <FailureEvidence run={run} evidence={evidence} stale={!!error}/>}
     {run.state!=='completed'&&<p data-testid="next-step" className="notice">下一步 · {!resourcesReady?'等待本地服务恢复读取，当前资源状态无法确认。':resourceLock?'先检查当前持锁对象与受控进程，保留本次记录。':run.state==='running'?'观察执行，或请求取消并等待停止确认。':run.state==='waiting_review'?'查看冻结目标、变更与验证，再作出人工决定。':run.execution_mode==='mock'?'本次是模拟结果，没有真实交付；可编辑任务后显式发起下一次尝试。':run.state==='interrupted'?'停止事实未知，保留历史并核对受控进程，不要自动重试。':'保留证据，调整任务后显式发起下一次尝试。'}</p>}
     {run.state === 'running' && cancelStatus && <p role="status" data-testid="cancel-status">{cancelStatus}</p>}
     {run.state === 'running' && <button type="button" className="danger" onClick={onCancel} disabled={busy}>{run.execution_mode === 'mock' ? '取消 mock Run' : run.input_snapshot.verification ? '请求取消 Run' : '请求取消 Codex'}</button>}
     {run.execution_mode === 'mock' && run.state === 'interrupted' && <p className="warning">服务重启时未完成的 mock 已标为 interrupted，不会自动续跑或补写成功。可保留历史并发起新的尝试。</p>}
-    {!['running','waiting_review','completed'].includes(run.state) && <p className="terminal-reason">{run.terminal_reason}<br />{run.execution_mode === 'mock' ? '这不是代码交付或 OS 进程终止证据。' : run.input_snapshot.verification ? '验证仅为命令与捕获版本证据，不代表全部 DoD。Review / Delivery 仍关闭。' : '仅为 Agent 阶段结果；未执行 Verification，尚无 Review 或交付。资源未知时禁止新运行。'}</p>}
+    {!['running','waiting_review','completed'].includes(run.state) && !(run.execution_mode === 'real' && run.state === 'failed') && <p className="terminal-reason">{run.terminal_reason}<br />{run.execution_mode === 'mock' ? '这不是代码交付或 OS 进程终止证据。' : run.input_snapshot.verification ? '验证仅为命令与捕获版本证据，不代表全部 DoD。Review / Delivery 仍关闭。' : '仅为 Agent 阶段结果；未执行 Verification，尚无 Review 或交付。资源未知时禁止新运行。'}</p>}
     <nav className="phase-nav" aria-label="运行步骤">{phases.map(phase =>
       <button type="button" key={phase} aria-label={phaseLabels[phase]} aria-current={selectedPhase === phase ? 'step' : undefined}
         onClick={() => setPhase(phase)}>{phaseLabels[phase]}{!enabledPhases.includes(phase) && <small>未启用</small>}</button>)}</nav>
@@ -217,7 +235,11 @@ function App() {
   const [editorVersion, setEditorVersion] = useState(0);
   const [cancelFeedback, setCancelFeedback] = useState<{id: string; text: string} | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const navigation = useWorkbenchNavigation(dirty, saving, () => {
+  const editButton = useRef<HTMLButtonElement>(null);
+  const goalField = useRef<HTMLTextAreaElement>(null);
+  const focusAfter = useRef<{selection: Selection; target: 'edit' | 'goal'} | null>(null);
+  const navigation = useWorkbenchNavigation(dirty, saving, destination => {
+    focusAfter.current = {selection: destination, target: destination.taskId ? 'edit' : 'goal'};
     setDirty(false);
     setEditorOpen(false);
     setEditorVersion(v => v + 1);
@@ -227,6 +249,25 @@ function App() {
     if (navigation.pending && !dialog.current?.open) dialog.current?.showModal();
     if (!navigation.pending && dialog.current?.open) dialog.current.close();
   }, [navigation.pending]);
+  useEffect(() => {
+    if (editorOpen) goalField.current?.focus();
+  }, [editorOpen]);
+  useEffect(() => {
+    const requested = focusAfter.current;
+    if (!requested || saving || navigation.pending ||
+        requested.selection.taskId !== selection.taskId || requested.selection.runId !== selection.runId) return;
+    const target = requested.target === 'edit' ? editButton.current : goalField.current;
+    target?.focus();
+    focusAfter.current = null;
+  });
+  function keepDraft() {
+    if (navigation.pending) focusAfter.current = {selection, target: 'goal'};
+    navigation.stay();
+  }
+  function newTask() {
+    if (navigate('')) focusAfter.current = {selection: {taskId: '', runId: ''}, target: 'goal'};
+    setNotice('');
+  }
   const [verificationChoice,setVerificationChoice]=useState<{taskId:string;revision:number;command:string;timeout:number}|null>(null);
   const [mode, setMode] = useState<'mock' | 'real'>('mock');
   const [capabilities, setCapabilities] = useState<Capabilities>({ real_execution: false, accept:false, codex_profile: { reason: '正在读取当前能力' } });
@@ -314,7 +355,7 @@ function App() {
       {loaded && selection.taskId && !task && <p className="warning">所选任务不存在，请从任务列表重新选择。</p>}
       {active && <div className="active-strip">全局已有一个活动 Run。<button type="button" className="link" onClick={() => navigate(active.task_id, active.id)}>查看活动运行</button></div>}
       <div className={`workspace ${run?'has-run':''}`}>
-        <aside className="panel task-list"><div className="section-heading"><h2>任务</h2><button className="link" type="button" disabled={busy} onClick={() => { navigate(''); setNotice(''); }}>＋ 新建 Task</button></div>
+        <aside className="panel task-list"><div className="section-heading"><h2>任务</h2><button className="link" type="button" disabled={busy} onClick={newTask}>＋ 新建 Task</button></div>
           <label htmlFor="repo-filter">仓库筛选</label><select id="repo-filter" value={repositoryFilter} onChange={e => setRepositoryFilter(e.target.value)}>
             <option value="">全部仓库</option>{repositories.map(path => <option key={path} value={path}>{path}</option>)}</select>
           <label>搜索任务<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
@@ -326,17 +367,19 @@ function App() {
         </aside>
         <div className="work-content">
         {!invalidSelection && <div className="panel task-panel">
-          {task && <div className="task-heading"><code>{task.repository_path}</code><h2>{task.goal}</h2></div>}
+          {task && <div className="task-heading"><code>{task.repository_path}</code><h2>{task.goal}</h2>{run && !editorOpen && <span className="badge muted">v{task.revision}</span>}</div>}
           {!selectedLoading && <>
-            {run && <button type="button" aria-label="编辑输入" aria-expanded={editorOpen} aria-controls="task-editor"
-              disabled={saving} onClick={() => editorOpen ? navigation.closeEditor() : setEditorOpen(true)}>编辑下一次运行的任务输入</button>}
+            {task && <button ref={editButton} type="button" aria-label="编辑输入" aria-expanded={run ? editorOpen : undefined} aria-controls="task-editor"
+              disabled={saving} onClick={() => !run ? goalField.current?.focus() : editorOpen ? navigation.closeEditor() : setEditorOpen(true)}>编辑下一次运行的任务输入</button>}
             <div id="task-editor" hidden={!!run && !editorOpen}>
-              <TaskForm key={`${task?.id ?? 'new'}-${editorVersion}`} task={task} onDirty={setDirty} onSaving={setSaving} onFailure={navigation.stay} onSaved={saved => {
+              {(!run || editorOpen) && <TaskForm key={`${task?.id ?? 'new'}-${editorVersion}`} task={task} goalRef={goalField} onDirty={setDirty} onSaving={setSaving} onFailure={keepDraft} onSaved={saved => {
                 setTasks(old => [saved, ...old.filter(t => t.id !== saved.id)]);
+                focusAfter.current = {selection: {taskId: saved.id, runId: run?.id ?? ''}, target: 'edit'};
+                setEditorOpen(false);
                 if (navigation.pending) navigation.proceed();
                 else if (saved.id !== task?.id) navigate(saved.id, '', true);
                 setNotice('Task 已保存');
-              }}/>
+              }}/>}
             </div>
           </>}
 
@@ -359,11 +402,11 @@ function App() {
           </section>}
         </div>
       </div>
-      <dialog ref={dialog} aria-labelledby="draft-title" onCancel={e => {e.preventDefault(); if (!saving) navigation.stay();}}>
+      <dialog ref={dialog} aria-labelledby="draft-title" onCancel={e => {e.preventDefault(); if (!saving) keepDraft();}}>
         <h2 id="draft-title">保留这次输入修改？</h2>
         <p>保存后可在下次运行使用这些输入。</p>
         <div className="draft-actions">
-          <button disabled={saving} onClick={navigation.stay}>留在当前任务</button>
+          <button disabled={saving} onClick={keepDraft}>留在当前任务</button>
           <button disabled={saving} onClick={navigation.proceed}>放弃修改</button>
           <button disabled={saving} className="primary" type="submit" form="task-input">{saving ? '保存中…' : '保存并继续'}</button>
         </div>
