@@ -3,18 +3,19 @@
 > 日期：2026-09-07  
 > 开工依据：[FMVP-ADR-001](../mvp/00-founder-mvp-scope.md)  
 > 方法：仓库内 `.agents/skills/wwas/SKILL.md` 的 Why / What / Acceptance  
-> 状态：BACKLOG READY；实现未开始；不是原联合 Gate PASS
+> 更新：2026-10-19。FMVP-01 至 FMVP-06 已按本切片边界完成Windows本机实现与验收；真实任务waiting_review，尚无人类接受或独立复用。不是原联合 Gate PASS
+> 执行层维护：2026-10-30 迁移 AI SDK + Codex App Server，新 profile 单独验证 G1/G2；六切片历史结论和原 Gate 不改写，见[迁移记录](../mvp/07-ai-sdk-migration.md)。
 
 当前以六个可交付切片推进。切片可以在 mock 边界上独立编写测试/界面，但真实端到端能力存在明确依赖；不为了声称完全独立而隐藏依赖。
 
 | ID | 切片 | 状态 | 依赖 / 开放条件 |
 |---|---|---|---|
-| FMVP-01 | 可持久化 Task + mock Run 控制面 | READY | 仅 G0；立即开始 |
-| FMVP-02 | 首个 profile 的真实 Codex 执行、观察与取消 | PLANNED | 产品接线依赖 01；真实开放要求 G1 |
-| FMVP-03 | 单一 Verification 与版本明确的结果查看 | PLANNED | 接入真实链路依赖 02；相关执行也受 G1 约束 |
-| FMVP-04 | 不可变交付物与 Human Review | PLANNED | 依赖 03 产物；真实 Accept/Delivery 要求 G2 |
-| FMVP-05 | 重开恢复、异常阻塞与历史解释 | PLANNED | 基础异常保护随 02/04 实现；本项整合 UX 和回归 |
-| FMVP-06 | Founder 真实任务使用与摩擦修正 | PLANNED | 真实使用依赖已开放能力；不等待外部人数 |
+| FMVP-01 | 可持久化 Task + mock Run 控制面 | DONE（Windows 本机 mock） | 见 [实际验收](../mvp/01-fmvp-01-implementation.md)；不外推其他平台 |
+| FMVP-02 | 首个 profile 的真实 Codex 执行、观察与取消 | DONE（当前 Windows profile） | [实施与证据](../mvp/02-fmvp-02-implementation.md)；G1 当前 profile 通过，默认关闭，匹配本机记录才开放 |
+| FMVP-03 | 单一 Verification 与版本明确的结果查看 | DONE（当前 Windows profile） | [实施与证据](../mvp/03-fmvp-03-implementation.md)；18 项 G1、真实链路与浏览器通过，逐次明确选择验证 |
+| FMVP-04 | 不可变交付物与 Human Review | DONE（限定已验收Windows profile） | [实际验收](../mvp/04-fmvp-04-implementation.md)；当前G1/G2同时匹配才开放Accept/Delivery |
+| FMVP-05 | 重开恢复、异常阻塞与历史解释 | DONE（限定已验收Windows profile） | [实际验收](../mvp/05-fmvp-05-implementation.md)；18项UI回归及真实执行、审核、恢复、损坏回归通过 |
+| FMVP-06 | Founder 真实任务使用与摩擦修正 | DONE（Founder选题、助理代操作到可审核候选） | [实际记录](../mvp/06-fmvp-06-implementation.md)；匹配G1/G2、冻结4项验证与封包重放通过；尚无人类接受、原仓应用或下一项独立任务 |
 
 ## FMVP-01 — 可持久化 Task + mock Run 控制面
 
@@ -114,6 +115,6 @@
 
 ## 共同完成定义
 
-每项实现 PR 写明修改范围、Acceptance 对照、实际命令/退出结果、code SHA、未运行项、能力是否仍关闭。只把确有代码与验证的项改为 DONE。当前六项都未完成。
+每项实现 PR 写明修改范围、Acceptance 对照、实际命令/退出结果、code SHA、未运行项、能力是否仍关闭。只把确有代码与验证的项改为 DONE。FMVP-01至06已取得所记录Windows profile及本切片要求的证据；06按可审核交付验收，不能改称人类已经接受或Task done。其他平台、外部验证与复用未验收。
 
-先交付 FMVP-01；02 的实验收尾与 03/04 的局部测试可以并行，但不得以并行名义提前激活未验收能力。无需在本文件之前再增加一轮全面 PM 文档。
+后续为人工审核本次真实候选，再从下一项真实工作观察摩擦。没有第二项任务就记录没有，不增加全面PM文档或假设满意度。

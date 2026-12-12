@@ -1,9 +1,10 @@
 # Founder MVP — 开工入口
 
-> 日期：2026-09-07  
+> 更新：2026-10-30
 > 授权：FOUNDER_MVP_DEVELOPMENT_ALLOWED  
-> 实现状态：NOT_STARTED；本次只准备分支与前置文档  
-> 首项：FMVP-01；不等待外部用户招募或完整技术 Gate
+> 实现状态：FMVP-01 至 FMVP-06 DONE，限定已验收 Windows 本机 profile
+> 后续：人工审核本次真实候选，再由下一项真实工作决定迭代；真实 Accept / Delivery 仅当前 G1/G2 同时匹配时开放
+> 执行栈：已迁移 AI SDK + Codex App Server；新 profile 的验收、启动与旧候选只读边界见[迁移记录](./07-ai-sdk-migration.md)。
 
 ## 最少阅读
 
@@ -11,14 +12,21 @@
 
 本分支已接受“允许有限开工、按能力验收后开放”的规则，不需要再生成一份是否可以开始的研究报告。旧 Product / Technical Gate 保持原结论。
 
+产品取舍、界面设计、工程抽象与参考项目借鉴遵循[项目旗帜与产品工程审美](../project-principles.md)。其中的长期目标不自动扩展本切片范围，也不增加新的开工或能力开放条件。
+
 ## 当前能力状态
 
 | 项目 | 状态 |
 |---|---|
 | 写产品 UI / 本地可迁移模型 / WWA / 切片实施计划 | ALLOWED |
-| 产品实现 | NOT_STARTED |
-| 对用户开放真实 Agent 执行 | DISABLED；等待所选 profile 的 G1 |
-| 对用户开放真实 Accept / Accepted Delivery | DISABLED；等待 G2 |
+| Task + mock Run 产品实现 | DONE；启动方式见根 README，证据见 FMVP-01 验收记录 |
+| 真实 Codex 产品接入 | DONE；当前 Windows profile 的 G1 与应用/真实 UI 已验收，见 [FMVP-02](./02-fmvp-02-implementation.md) |
+| 单次 Verification 与版本明确的 Diff | DONE；真实命令、前后捕获、异常与重开读取已验收，见 [FMVP-03](./03-fmvp-03-implementation.md) |
+| 对用户开放真实 Agent / Verification | GATED；默认关闭，仅匹配当前本地 G1 manifest 时开放当前 profile，验证还需逐次明确选择 |
+| 封存交付物与 Human Review | DONE；[FMVP-04](./04-fmvp-04-implementation.md)含完整G2与真实浏览器证据 |
+| 对用户开放真实 Accept / Accepted Delivery | GATED；默认关闭，当前G1/G2同时匹配才开放；不外推其他平台 |
+| 重开恢复与历史解释 | DONE；[FMVP-05](./05-fmvp-05-implementation.md)包含18项UI回归、真实恢复及交付损坏检查 |
+| Founder 真实任务与摩擦修正 | DONE；[FMVP-06](./06-fmvp-06-implementation.md)包含真实四次尝试、最终4项验证与可审核封包，尚无人类接受或第二项任务 |
 | 外部发布 | NOT_AUTHORIZED；不是本次分支准备范围 |
 
 G1/G2 是范围修订中的能力开放条件，不是新增的“任何代码都必须先等待”的阶段。
@@ -29,9 +37,9 @@ G1/G2 是范围修订中的能力开放条件，不是新增的“任何代码�
 
 若执行环境不兼容某个默认，只修改受影响选择并在实现 PR 说明；不要回到全面选型。已有 M0 测试曾使用 Node 22.16.0 / Rust 1.88.0，但这不是新 UI 依赖版本兼容性保证；新应用必须实际验证并锁定依赖。
 
-建议的新增目录是 `apps/web`、`apps/server`，共享类型仅在实际需要时加入 `packages/`。这些目录尚未创建。不要把 `experiments/` 改名或搬空来伪装产品已经完成。
+产品代码已位于 `apps/web`、`apps/server`，共享类型仅在实际需要时加入 `packages/`。`experiments/` 保留原实验与候选，不把继承代码自动计为已开放产品能力。
 
-## FMVP-01 的实施顺序
+## FMVP-01 已完成的实施顺序
 
 1. 读取当前分支、AGENTS 与 WWA，确认没有未提交用户改动；从 MVP 基线切小功能分支。
 2. 用最少测试固定 Task 与 mock Run 的可观察行为，以及完整输入快照、唯一 ID、持久化和重开恢复。
@@ -51,7 +59,7 @@ FMVP-01 不需要完整 A/B/C、P01、6 类真实异常或三平台进程矩阵�
 
 接入时先核对源文件、测试、版本和使用边界。研究分支后续修复只做经过 review 的定向合入；不得将整个不稳定实验分支盲目合并，也不要在新代码里复制第二份含义相同的状态机。
 
-## 直接交给 Codex 的提示
+## FMVP-01 原实施提示
 
 ```text
 在当前 Agentic Work OS Founder MVP 基线上执行 FMVP-01。
