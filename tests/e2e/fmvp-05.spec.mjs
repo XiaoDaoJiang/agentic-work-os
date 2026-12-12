@@ -69,6 +69,64 @@ async function tabTo(page,target){
  await expect(target).toBeFocused();
 }
 
+test('V1 journey: 需处理包含最新失败或中断，恢复后的任务不受旧失败影响', async ({page}) => {
+ const {service, state} = await fixture(page);
+ const failed = {...runs[0], execution_mode: 'real', state: 'failed', phase: 'agent', terminal_reason: 'agent_nonzero'};
+ state.runs = [failed];
+ try {
+  await page.goto(`${service.origin}/#task=${task.id}&run=${failed.id}`);
+  const card = page.getByRole('button', {name: `查看 Task ${task.goal}`, exact: true});
+  await expect(card).toBeVisible();
+  await page.getByLabel('任务状态', {exact: true}).selectOption({label: '需处理'});
+  await expect(card).toBeVisible();
+  await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
+  state.runs = [runs[1], failed];
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('run-id')).toHaveText(failed.id);
+  const interrupted = {...runs[1], execution_mode: 'real', state: 'interrupted', phase: 'agent', terminal_reason: 'resource_unknown'};
+  state.runs = [interrupted, failed];
+  await expect(card).toBeVisible();
+  await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
+  expect(state.writes).toBe(0);
+ } finally {await page.close(); await service.stop();}
+});
+
+for (const timing of ['离开前收到', '切走后迟到']) test(`V1 journey: ${timing}的取消回执都不会带回重新打开的 Run`, async ({page}) => {
+ const {service, state} = await fixture(page);
+ const running = {...runs[0], execution_mode: 'real', state: 'running', phase: 'agent', terminal_reason: null};
+ state.runs = [running, runs[1]];
+ const ack = Promise.withResolvers();
+ let attempts = 0;
+ try {
+  await page.route('**/runs/run-first/cancel', async route => {
+   attempts++;
+   if (timing === '切走后迟到') await ack.promise;
+   await route.fulfill({json: running});
+  });
+  await page.goto(`${service.origin}/#task=${task.id}&run=${running.id}`);
+  const cancel = page.getByRole('button', {name: '请求取消 Codex', exact: true});
+  const feedback = page.getByTestId('cancel-status');
+  await cancel.click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(feedback).toContainText(timing === '离开前收到' ? '停止未确认' : '取消请求中');
+  const history = page.getByLabel('运行尝试', {exact: true});
+  await history.selectOption(runs[1].id);
+  await expect(page.getByTestId('run-id')).toHaveText(runs[1].id);
+  await history.selectOption(running.id);
+  await expect(page.getByTestId('run-id')).toHaveText(running.id);
+  if (timing === '切走后迟到') {
+   const returned = page.waitForResponse(response => response.url().endsWith('/run-first/cancel'));
+   ack.resolve();
+   expect((await (await returned).json()).state).toBe('running');
+  }
+  await expect(cancel).toBeEnabled();
+  await expect(feedback).toHaveCount(0);
+  await expect(page.getByTestId('run-state')).toHaveText('Codex 执行中');
+  expect(attempts).toBe(1);
+  expect(state.writes).toBe(0);
+ } finally {ack.resolve(); await page.close(); await service.stop();}
+});
+
 for (const action of ['保存', '放弃']) test(`W3 accessibility: ${action}后键盘焦点回到当前 Run 的编辑入口`, async ({page}) => {
  const {service, state} = await fixture(page);
  try {

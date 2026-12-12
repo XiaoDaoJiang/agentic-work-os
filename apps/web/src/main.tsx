@@ -33,6 +33,8 @@ const states: Record<Run['state'], string> = { waiting_review:'待审核', compl
 const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'运行失败',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: '运行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
 const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
+type VerificationChoice = {taskId: string; runId: string; revision: number; command: string; timeout: number};
+type StartAttempt = {taskId: string; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
 type TaskFormProps = {
   task?: Task;
   goalRef: React.Ref<HTMLTextAreaElement>;
@@ -154,12 +156,17 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     <details><summary>封存身份与上次重放检查</summary><p className="hint">普通刷新只检查封存对象。接受和下载会重新检查当前漂移并重放。</p><pre>{JSON.stringify({package:context?.package,last_check:context?.last_check},null,2)}</pre></details>
   </section>;
 }
-function RunDetail({ run, onCancel, busy, cancelStatus, onChanged, resourcesReady, resourceLock }: { run?: Run; cancelStatus: string; onCancel: () => void; busy: boolean; onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock }) {
+function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLock }: { run?: Run; onCancel: () => Promise<string>; busy: boolean; onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock }) {
+  const [cancelStatus, setCancelStatus] = useState('');
   const [logs, setLogs] = useState<RunLog[]>([]); const [evidence,setEvidence]=useState<RunEvidence|null>(null); const [error, setError] = useState('');
   const [facts,setFacts]=useState<unknown>(null),[loaded,setLoaded]=useState(false);
   const [chosenPhase, setPhase] = useState<Run['phase'] | null>(null);
   const [chosenView, setView] = useState<EvidenceView | null>(null);
   const review = useReview(run);
+  async function requestCancel() {
+    setCancelStatus('取消请求中…');
+    setCancelStatus(await onCancel());
+  }
   useEffect(() => {
     setLogs([]); setEvidence(null); setFacts(null);setLoaded(false);setError(''); if (!run) return;
     let stopped = false; let timer: ReturnType<typeof setTimeout>;
@@ -188,7 +195,7 @@ function RunDetail({ run, onCancel, busy, cancelStatus, onChanged, resourcesRead
     {run.execution_mode === 'real' && run.state === 'failed' && <FailureEvidence run={run} evidence={evidence} stale={!!error}/>}
     {run.state!=='completed'&&<p data-testid="next-step" className="notice">下一步 · {!resourcesReady?'等待本地服务恢复读取，当前资源状态无法确认。':resourceLock?'先检查当前持锁对象与受控进程，保留本次记录。':run.state==='running'?'观察执行，或请求取消并等待停止确认。':run.state==='waiting_review'?'查看冻结目标、变更与验证，再作出人工决定。':run.execution_mode==='mock'?'本次是模拟结果，没有真实交付；可编辑任务后显式发起下一次尝试。':run.state==='interrupted'?'停止事实未知，保留历史并核对受控进程，不要自动重试。':'保留证据，调整任务后显式发起下一次尝试。'}</p>}
     {run.state === 'running' && cancelStatus && <p role="status" data-testid="cancel-status">{cancelStatus}</p>}
-    {run.state === 'running' && <button type="button" className="danger" onClick={onCancel} disabled={busy}>{run.execution_mode === 'mock' ? '取消 mock Run' : run.input_snapshot.verification ? '请求取消 Run' : '请求取消 Codex'}</button>}
+    {run.state === 'running' && <button type="button" className="danger" onClick={requestCancel} disabled={busy}>{run.execution_mode === 'mock' ? '取消 mock Run' : run.input_snapshot.verification ? '请求取消 Run' : '请求取消 Codex'}</button>}
     {run.execution_mode === 'mock' && run.state === 'interrupted' && <p className="warning">服务重启时未完成的 mock 已标为 interrupted，不会自动续跑或补写成功。可保留历史并发起新的尝试。</p>}
     {!['running','waiting_review','completed'].includes(run.state) && !(run.execution_mode === 'real' && run.state === 'failed') && <p className="terminal-reason">{run.terminal_reason}<br />{run.execution_mode === 'mock' ? '这不是代码交付或 OS 进程终止证据。' : run.input_snapshot.verification ? '验证仅为命令与捕获版本证据，不代表全部 DoD。Review / Delivery 仍关闭。' : '仅为 Agent 阶段结果；未执行 Verification，尚无 Review 或交付。资源未知时禁止新运行。'}</p>}
     <nav className="phase-nav" aria-label="运行步骤">{phases.map(phase =>
@@ -233,7 +240,6 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
-  const [cancelFeedback, setCancelFeedback] = useState<{id: string; text: string} | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const goalField = useRef<HTMLTextAreaElement>(null);
@@ -268,17 +274,16 @@ function App() {
     if (navigate('')) focusAfter.current = {selection: {taskId: '', runId: ''}, target: 'goal'};
     setNotice('');
   }
-  const [verificationChoice,setVerificationChoice]=useState<{taskId:string;revision:number;command:string;timeout:number}|null>(null);
-  const [mode, setMode] = useState<'mock' | 'real'>('mock');
+  const [verificationChoice,setVerificationChoice]=useState<VerificationChoice | null>(null);
+  const [nextMode, setMode] = useState<Run['execution_mode']>('mock');
   const [capabilities, setCapabilities] = useState<Capabilities>({ real_execution: false, accept:false, codex_profile: { reason: '正在读取当前能力' } });
   const [resourceLock, setResourceLock] = useState<ResourceLock>(null);
   const [loaded,setLoaded]=useState(false);
-  const [scenario, setScenario] = useState<Scenario>('success');
+  const [nextScenario, setScenario] = useState<Scenario>('success');
   const [notice, setNotice] = useState(''); const [error, setError] = useState('');
   const [connectionError, setConnectionError] = useState(''); const [busy, setBusy] = useState(false);
-  const attempt = useRef<{ taskId: string; scenario: Scenario; mode: 'mock' | 'real'; id: string; revision?:number } | null>(null);
+  const attempts = useRef(new Map<string, StartAttempt>());
   useEffect(() => {
-    attempt.current = null;
     setError('');
     setEditorOpen(false);
     setDirty(false);
@@ -304,40 +309,62 @@ function App() {
     void refresh(true); return () => { stopped = true; clearTimeout(timer); };
   }, []);
   const task = tasks.find(t => t.id === selection.taskId);
+  useEffect(() => {setVerificationChoice(null);}, [selection.taskId, selection.runId, task?.revision]);
+  const pendingStart = attempts.current.get(selection.taskId);
+  const mode = pendingStart?.mode ?? nextMode;
+  const scenario = pendingStart?.scenario ?? nextScenario;
+  const currentChoice = verificationChoice && mode === 'real' && verificationChoice.taskId === task?.id &&
+    verificationChoice.revision === task.revision && verificationChoice.runId === selection.runId ? verificationChoice : null;
+  const verification = pendingStart ? pendingStart.verification : currentChoice;
   const selectedRun = runs.find(r => r.id === selection.runId);
   const wrongOwner = !!selectedRun && (!task || selectedRun.task_id !== task.id);
   const invalidSelection = loaded && (wrongOwner || !!selection.taskId && !task || !!selection.runId && !selectedRun);
   const run = wrongOwner ? undefined : selectedRun;
   const repositories = [...new Set(tasks.map(item => item.repository_path))].sort();
+  const latestRunByTask = new Map<string, Run>();
+  for (const candidate of runs) {
+    if (!latestRunByTask.has(candidate.task_id)) latestRunByTask.set(candidate.task_id, candidate);
+  }
   const visibleTasks = tasks.filter(item => (!repositoryFilter || item.repository_path === repositoryFilter)
     && item.goal.toLowerCase().includes(search.trim().toLowerCase())
-    && (!statusFilter || item.state === statusFilter));
+    && (!statusFilter || item.state === statusFilter || (statusFilter === 'blocked'
+      && ['failed', 'interrupted'].includes(latestRunByTask.get(item.id)?.state ?? ''))));
 
   const active = runs.find(r => r.state === 'running'||r.state==='waiting_review');
   const resourcesReady=loaded&&!connectionError;
   const selectedLoading=!loaded&&!!(selection.taskId||selection.runId);
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : runs;
   async function start() {
-    if (dirty||saving||invalidSelection||!task||!resourcesReady||resourceLock||active||busy) return; setBusy(true); setError(''); setNotice('');
-    attempt.current ??= { taskId: task.id, scenario, mode, id: crypto.randomUUID(), ...(mode==='real'&&verificationChoice?.taskId===task.id ? {revision:verificationChoice.revision}: {}) };
-    const request = attempt.current;
+    if (dirty||saving||invalidSelection||!task||!resourcesReady||resourceLock||active||busy||(mode==='real'&&!capabilities.real_execution)) return; setBusy(true); setError(''); setNotice('');
+    const unresolved = attempts.current.get(task.id);
+    const request = unresolved ?? {taskId: task.id, scenario, mode, id: crypto.randomUUID(), verification};
+    attempts.current.set(task.id, request);
     try {
       const result = await api<{ run: Run; replay: boolean }>(`/api/tasks/${request.taskId}/runs`, 'POST',
-        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.revision ? {verify:true,expected_task_revision:request.revision}: {}) });
+        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) });
       setRuns(old => [result.run, ...old.filter(r => r.id !== result.run.id)]);
-      attempt.current = null; navigate(result.run.task_id, result.run.id);
+      attempts.current.delete(request.taskId);
+      setVerificationChoice(null);
+      navigate(result.run.task_id, result.run.id);
       setNotice(result.replay ? '已恢复同一请求的 Run，没有创建重复运行' : result.run.execution_mode === 'mock' ? 'mock Run 已创建；没有启动真实 Agent' : 'Codex Run 已创建；结果尚未验证');
-    } catch (err) { if(err instanceof ApiError && err.code==='TASK_CHANGED'){attempt.current=null;setVerificationChoice(null);setError(`${message(err)}。请重新选择当前保存的验证命令。`);} else setError(`${message(err)}。再次点击将重试同一个请求，不覆盖历史。`); }
+    } catch (err) {
+      const firstRejection = !unresolved && err instanceof ApiError && err.status >= 400 && err.status < 500 &&
+        err.status !== 408 && err.code !== 'LOCAL_SESSION_REQUIRED';
+      if (err instanceof ApiError && (err.code === 'TASK_CHANGED' || firstRejection)) {
+        attempts.current.delete(request.taskId);
+        setVerificationChoice(null);
+        setError(err.code === 'TASK_CHANGED' ? `${message(err)}。请重新选择当前保存的验证命令。` : message(err));
+      } else setError(`${message(err)}。再次点击将重试同一个请求，不覆盖历史。`);
+    }
     finally { setBusy(false); }
   }
   async function cancel() {
-    if (!run || busy || run.state !== 'running') return;
+    if (!run || busy || run.state !== 'running') return '';
     setBusy(true); setError('');
-    setCancelFeedback({id: run.id, text: '取消请求中…'});
     try { const result = await api<Run>(`/api/runs/${run.id}/cancel`, 'POST', {}); setRuns(old => old.map(r => r.id === result.id && r.state === 'running' ? result : r));
-      setCancelFeedback({id: run.id, text: '已收到取消请求，停止未确认。'});
+      return '已收到取消请求，停止未确认。';
     } catch (err) {
-      setCancelFeedback({id: run.id, text: '尚未确认收到请求。可重新请求取消。' + message(err)});
+      return '尚未确认收到请求。可重新请求取消。' + message(err);
     } finally { setBusy(false); }
   }
   return <>
@@ -374,6 +401,7 @@ function App() {
             <div id="task-editor" hidden={!!run && !editorOpen}>
               {(!run || editorOpen) && <TaskForm key={`${task?.id ?? 'new'}-${editorVersion}`} task={task} goalRef={goalField} onDirty={setDirty} onSaving={setSaving} onFailure={keepDraft} onSaved={saved => {
                 setTasks(old => [saved, ...old.filter(t => t.id !== saved.id)]);
+                setVerificationChoice(null);
                 focusAfter.current = {selection: {taskId: saved.id, runId: run?.id ?? ''}, target: 'edit'};
                 setEditorOpen(false);
                 if (navigation.pending) navigation.proceed();
@@ -389,15 +417,20 @@ function App() {
             <option value="">选择本任务的 Run</option>
             {taskRuns.map(item => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString('zh-CN')} · {stateLabel(item)} · {item.id}</option>)}
           </select></div>}
-          {!selectedLoading&&!invalidSelection&&<RunDetail cancelStatus={cancelFeedback?.id === run?.id ? cancelFeedback?.text ?? '' : ''} key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={() => void cancel()} busy={busy} onChanged={changed=>setRuns(old=>old.map(item=>item.id===changed.id?changed:item))} />}
+          {!selectedLoading&&!invalidSelection&&<RunDetail key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={changed=>setRuns(old=>old.map(item=>item.id===changed.id?changed:item))} />}
           <section className="history"><div className="section-heading"><h2>运行历史</h2><span className="hint">{taskRuns.length} 次尝试</span></div>
             {!loaded ? <p className="empty-note">正在读取运行历史…</p> : taskRuns.length === 0 ? <p className="empty-note">尚无运行记录。模拟结束也不会把 Task 标记为 done。</p> : taskRuns.map(r => <button type="button" className={`history-item ${r.id === run?.id ? 'selected' : ''}`} key={r.id} onClick={() => navigate(r.task_id, r.id)}><span><strong>{stateLabel(r)}</strong><small>{new Date(r.created_at).toLocaleString('zh-CN')} · {r.execution_mode === 'mock' ? r.scenario : r.input_snapshot.verification ? 'Codex · 单次验证' : 'Codex · Agent 阶段'}</small><code>{r.id}</code></span><span className="badge mock">{r.execution_mode}</span></button>)}
           </section>
         </div>
           {task && !invalidSelection && <section className="panel run-control"><h3>{mode === 'mock' ? '发起一次模拟' : '交给 Codex 执行'}</h3><code className="identity">{task.id}</code><p className="task-state">{{ready:'ready · 待执行',review:'review · 等待审核本次结果',done:'done · 已接受可重放交付物',blocked:'blocked · 已拒绝结果，资源仍待核对'}[task.state]}</p>
-            <label htmlFor="execution-mode">执行方式</label><select id="execution-mode" value={mode} disabled={busy || !!attempt.current} onChange={e => setMode(e.target.value as 'mock' | 'real')}><option value="mock">模拟 · 不读取仓库</option><option value="real" disabled={!capabilities.real_execution}>Codex · 当前 Windows profile</option></select>
-            {mode === 'mock' && <><label htmlFor="scenario">模拟场景</label><select id="scenario" value={scenario} disabled={busy || !!attempt.current} onChange={e => setScenario(e.target.value as Scenario)}><option value="success">成功 · 固定模拟步骤</option><option value="failure">失败 · 模拟 Agent 阶段失败</option><option value="cancel">取消 · 固定模拟取消</option></select></>}
-            {mode==='real' && <div className="verification-choice"><label><input type="checkbox" checked={verificationChoice?.taskId===task.id} disabled={busy||!!attempt.current} onChange={e=>setVerificationChoice(e.target.checked?{taskId:task.id,revision:task.revision,command:task.verification_draft.command,timeout:task.verification_draft.timeout_seconds}:null)} /> 本次执行验证</label><p className="hint">明确选择后，Agent 成功且安全退出才运行下面已保存的命令。表单中未保存的编辑不参与本次运行。</p><pre>{verificationChoice?.taskId===task.id ? verificationChoice.command : task.verification_draft.command}</pre><p className="hint">Task v{verificationChoice?.taskId===task.id?verificationChoice.revision:task.revision} · {verificationChoice?.taskId===task.id?verificationChoice.timeout:task.verification_draft.timeout_seconds} 秒 · Windows PowerShell · 独立工作副本</p></div>}
+            <label htmlFor="execution-mode">执行方式</label><select id="execution-mode" value={mode} disabled={busy || !!pendingStart} onChange={e => {setMode(e.target.value as Run['execution_mode']);setVerificationChoice(null);}}><option value="mock">模拟 · 不读取仓库</option><option value="real" disabled={!capabilities.real_execution}>Codex · 当前 Windows profile</option></select>
+            {mode === 'mock' && <><label htmlFor="scenario">模拟场景</label><select id="scenario" value={scenario} disabled={busy || !!pendingStart} onChange={e => setScenario(e.target.value as Scenario)}><option value="success">成功 · 固定模拟步骤</option><option value="failure">失败 · 模拟 Agent 阶段失败</option><option value="cancel">取消 · 固定模拟取消</option></select></>}
+            {mode==='real' && <div className="verification-choice"><label><input type="checkbox" checked={!!verification} disabled={busy||!!pendingStart}
+              onChange={e=>setVerificationChoice(e.target.checked ? {taskId:task.id,runId:selection.runId,revision:task.revision,command:task.verification_draft.command,timeout:task.verification_draft.timeout_seconds} : null)} /> 本次执行验证</label>
+              <p className="hint">明确选择后，Agent 成功且安全退出才运行下面已保存的命令。表单中未保存的编辑不参与本次运行。</p>
+              <pre>{verification?.command ?? task.verification_draft.command}</pre>
+              <p className="hint">Task v{verification?.revision ?? task.revision} · {verification?.timeout ?? task.verification_draft.timeout_seconds} 秒 · Windows PowerShell · 独立工作副本</p></div>}
+            {pendingStart && !busy && <p className="hint">上次启动结果尚未确认。再次启动会重试同一个请求，沿用当时的配置。</p>}
             <button type="button" className="primary full" disabled={busy || saving || dirty || !resourcesReady || !!active || !!resourceLock || (mode === 'real' && !capabilities.real_execution)} onClick={() => void start()}>{busy ? '操作中…' : mode === 'mock' ? '启动 mock Run' : '启动 Codex Run'}</button><p className="hint">{mode === 'mock' ? '每次新尝试单独保存。取消只停止模拟，不代表 OS 进程树终止。' : `trusted-local，保留 Codex 原生权限限制。只支持干净的普通 Git 仓库；独立工作副本，Agent 最长 ${agentTimeoutMs / 60000} 分钟，验证使用所选超时。取消需等待停止和输出收尾确认。`}</p>
           </section>}
         </div>

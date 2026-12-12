@@ -53,7 +53,9 @@ driver 默认退出码为 1，只有明确成功 turn、无协议警告且关闭
 
 原始诊断保存在本机忽略目录 `verification-output/ai-sdk-migration/`。原六切片验收与旧 G1/G2 保留为历史，不因本次替换自动变为新 profile 证据。
 
-## 当前本机清单与启动
+## 迁移验收时的本机清单与启动
+
+以下路径保留 0.165.0-alpha.1.2 的验收记录。2026-12-12 重新验收的稳定版及其清单见[工作台 Codex 0.177.3 验收](../plans/2026-11-06-mvp-workbench/verification.md#codex-01773-真实验收)。
 
 - G1：`verification-output/fmvp-04/workos-g1-WyREl3/g1.json`
 - G2：`verification-output/ai-sdk-migration/g2-3931a6e/g2.json`

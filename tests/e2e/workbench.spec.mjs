@@ -78,6 +78,121 @@ const frozenRun = (run, command, state = 'running', phase = 'test') => ({
   input_snapshot: {...run.input_snapshot, execution_mode: 'real', verification: {requested_command: command}},
 });
 
+async function startRequestFixture(page, failFirst = false) {
+  const f = await fixture(page);
+  const requests = [];
+  await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    if (failFirst && requests.length === 1) {
+      return route.fulfill({status: 503, json: {message: 'fixture start response unavailable'}});
+    }
+    const task = f.state.tasks.find(item => item.id === alpha.id);
+    const run = makeRun(`fixture-start-${requests.length}`, task, task.goal);
+    run.execution_mode = 'real';
+    run.input_snapshot.task = {...task};
+    if (body.verify) run.input_snapshot.verification = {requested_command: task.verification_draft.command};
+    run.terminal_reason = body.verify ? 'verification_command_exit' : 'agent_exited_unverified';
+    f.state.runs.unshift(run);
+    return route.fulfill({status: 201, json: {run, replay: false}});
+  });
+  await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
+  await page.getByLabel('执行方式', {exact: true}).selectOption('real');
+  return {...f, requests, choice: page.getByRole('checkbox', {name: '本次执行验证'}),
+    start: page.getByRole('button', {name: '启动 Codex Run', exact: true})};
+}
+
+test('V1: two successful starts only verify the explicitly selected attempt', async ({page}) => {
+  const f = await startRequestFixture(page);
+  try {
+    await f.choice.check();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
+    const checkedAfterStart = await f.choice.isChecked();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText('fixture-start-2');
+    const [first, second] = f.requests;
+    expect(first).toEqual({execution_mode: 'real', request_id: expect.any(String), verify: true, expected_task_revision: 2});
+    expect(second.verify ?? false).toBe(false);
+    expect(second).not.toHaveProperty('expected_task_revision');
+    expect(second.request_id).not.toBe(first.request_id);
+    expect(checkedAfterStart).toBe(false);
+    expect(f.requests).toHaveLength(2);
+  } finally {await f.close();}
+});
+
+test('V1: returning to another task cannot reuse its earlier unsubmitted verification choice', async ({page}) => {
+  const f = await startRequestFixture(page);
+  try {
+    await f.choice.check();
+    await taskButton(page, beta.goal).click();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await taskButton(page, alpha.goal).click();
+    await expect(page.getByTestId('run-id')).toHaveText('alpha-new');
+    await page.getByLabel('执行方式', {exact: true}).selectOption('real');
+    const checkedAfterReturn = await f.choice.isChecked();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
+    expect(f.requests[0].verify ?? false).toBe(false);
+    expect(f.requests[0]).not.toHaveProperty('expected_task_revision');
+    expect(checkedAfterReturn).toBe(false);
+    expect(f.requests).toHaveLength(1);
+  } finally {await f.close();}
+});
+
+test('V1: saving a new task revision invalidates the old command choice and reselects the new revision', async ({page}) => {
+  const f = await startRequestFixture(page);
+  try {
+    await f.choice.check();
+    await page.getByRole('button', {name: '编辑输入', exact: true}).click();
+    await page.getByLabel('Verification 草稿（仅保存）', {exact: true}).fill('FIXTURE_ONLY_NEW_COMMAND');
+    await page.getByRole('button', {name: '保存 Task 修改', exact: true}).click();
+    await expect(page.getByText('Task 已保存', {exact: true})).toBeVisible();
+    const checkedAfterSave = await f.choice.isChecked();
+    await f.choice.check();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
+    expect(f.requests[0]).toMatchObject({verify: true, expected_task_revision: 3});
+    expect(checkedAfterSave).toBe(false);
+    expect(f.requests).toHaveLength(1);
+  } finally {await f.close();}
+});
+
+test('V1: an ambiguous start retries explicitly with the original request id and frozen verification payload', async ({page}) => {
+  const f = await startRequestFixture(page, true);
+  try {
+    await f.choice.check();
+    await f.start.click();
+    await expect(page.getByRole('alert').filter({hasText: 'fixture start response unavailable'})).toBeVisible();
+    await expect(f.choice).toBeChecked();
+    await expect(f.choice).toBeDisabled();
+    const reads = f.state.reads;
+    await expect.poll(() => f.state.reads).toBeGreaterThan(reads + 1);
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]).toEqual({execution_mode: 'real', request_id: expect.any(String), verify: true, expected_task_revision: 2});
+    await taskButton(page, beta.goal).click();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await taskButton(page, alpha.goal).click();
+    await expect(f.choice).toBeChecked();
+    await expect(f.choice).toBeDisabled();
+    // A rejected session on retry still leaves the first write's outcome unknown.
+    let rejectedBody;
+    await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
+      rejectedBody = route.request().postDataJSON();
+      await route.fulfill({status: 403, json: {code: 'LOCAL_SESSION_REQUIRED', message: 'fixture session expired'}});
+    }, {times: 1});
+    await f.start.click();
+    await expect(page.getByRole('alert').filter({hasText: 'fixture session expired'})).toBeVisible();
+    expect(rejectedBody).toEqual(f.requests[0]);
+    await expect(f.choice).toBeDisabled();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText('fixture-start-2');
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]).toEqual(f.requests[0]);
+  } finally {await f.close();}
+});
+
 test('W2: a running verification waits for a result in both the evidence card and the stage inspection', async ({page}) => {
   const f = await fixture(page);
   f.state.runs[0] = frozenRun(seededRuns[0], 'check-frozen-pending');

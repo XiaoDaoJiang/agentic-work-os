@@ -118,3 +118,71 @@ W3 从 E 盘现有分支的 W2 本地提交 `353429c` 开始。所有浏览器�
 日志与 HTML 报告在 `.scratch/mvp-workbench/w3-acceptance/`，其中 `browser.log` 对应最终合跑。三种宽度（375、1024、1440px）的截图位于该目录 `results/` 下的 `w3-evidence-*.png`。已验证长 Diff 容器可局部横向滚动，三种宽度的整页都未超出视口。
 
 此轮新增本地只读预览和失败诊断，审核决定及下载继续通过原服务端检查。未重新核验本机 G1/G2，未运行 `fmvp-02/03/04` 的真实 Codex 浏览器规格。V1 的集成验收留待后续切片。
+
+## V1 集成验收（2026-12-12）
+
+本机为 Windows x64 10.0.19045、Node v24.16.0，工作目录为 E 盘现有功能分支。基线为已推送的 W3 提交 `b47bf01`。以下相对文件名位于 `.scratch/mvp-workbench/v1-acceptance/`。
+
+### 离线审计时的本机执行能力（默认 Codex 0.175.0）
+
+| 检查对象 | 结果 |
+|---|---|
+| 验收清单 | 当前进程未配置 G1/G2。用产品读取函数检查 `verification-output` 中的 10 份 G1 清单，匹配数为 0。另将迁移记录指向的 `fmvp-04/workos-g1-WyREl3/g1.json` 与 `ai-sdk-migration/g2-3931a6e/g2.json` 显式交给临时服务核验。 |
+| 匹配的身份项 | 两份清单对应的 Windows、Node 路径及文件哈希、478 项执行依赖与源码指纹、Runner Helper 及验证 Shell 字节一致。完整指纹保存在 `profile.json`。 |
+| 失配项 | 记录中的 Codex 为 `0.165.0-alpha.1.2`，绑定 SHA-256 前缀为 `0c09e45b`。同一路径目前的文件哈希前缀为 `c1ef067d`；当前解析的 Codex 路径也已改变，版本为 `0.175.0`，哈希前缀为 `69d0b858`。 |
+| 服务端实际响应 | `GET /api/capabilities` 返回 G1/G2 都为 `closed`，`real_execution`、`verification_execution`、`accept`、`accepted_delivery` 均为 `false`。 |
+| 未运行项 | `fmvp-02` 的真实执行/取消与 `fmvp-03` 的真实验证都缺少匹配 G1；`fmvp-04` 的真实审核/交付还要求匹配 G2。这三项未运行，本轮未生成新清单。 |
+
+复核命令为 `node .scratch/mvp-workbench/v1-acceptance/check-profile.mjs`，退出码 0。检查只读取本机身份、Codex 版本与临时服务能力，没有启动真实 Agent 任务。
+
+### 浏览器基线与修复
+
+| W3 基线实测 | V1 修改及验证 |
+|---|---|
+| 第二次启动及切走再返回后，未重新勾选仍发送 `verify:true`。Task 从 v2 保存为 v3 后仍提交 v2。 | 验证选择绑定当前 Task、Run 选择与输入修订，成功启动后清除。检查实际 POST 载荷，所有启动都在浏览器 fixture 内截获。 |
+| 首次 POST 返回 503 后，原有显式重试用例通过。 | 继续保留结果不明的请求 ID、执行方式和验证载荷。再次点击才重试，轮询不产生写入。 |
+| Task 仍为 ready、最近一次 Run 却失败或中断时，“需处理”遗漏该任务。 | 根据各 Task 的最近一次 Run 筛选；新尝试恢复后退出该筛选，旧失败仍可从历史查看。 |
+| 打开 Run A 请求取消，再切到 B 并返回 A。回执无论在离开前还是返回后抵达，A 都会重新出现旧的本页提示。 | 取消反馈只属于发起操作的详情实例。返回同一 Run 时由服务端 Run 与资源事实重建视图。 |
+
+验证选择的基线为 3 项失败、1 项通过，详见 `choice-baseline/browser.log`。筛选及取消的 3 项均在基线失败，日志和 trace 在 `.scratch/mvp-workbench/v1-journeys/red-173225/`。实现见 `apps/web/src/main.tsx`，回归见 `tests/e2e/workbench.spec.mjs` 及 `tests/e2e/fmvp-05.spec.mjs`。
+
+### 最终回归
+
+| 命令 | 实测结果 | 本地记录 |
+|---|---|---|
+| `npm run build`、`npm run typecheck` | 均通过，退出码 0 | `build.log`、`typecheck.log` |
+| `npm test` | 服务端 59/59，0 跳过，退出码 0 | `server.log` |
+| `node tools/test-e2e.mjs workbench.spec fmvp-01.spec fmvp-05.spec session-readiness --workers=2` | 普通浏览器用例 59/59，退出码 0，包含 W3 基线 52 项和 V1 新增 7 项 | `browser.log`、`html/index.html` |
+| `node tools/test-e2e.mjs workbench.spec fmvp-05.spec -g V1 --workers=2` | 7/7，退出码 0。补强重试场景后重跑了全部 V1 用例：首次 503、切走再返回、显式重试遇到会话 403、再次显式重试成功，三次出站请求的 ID 和载荷一致 | `final-journeys/browser.log`、`final-journeys/html/index.html` |
+
+浏览器使用本机 Chrome，由 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定。三档证据区截图位于 `results/fmvp-05-W3-accessibility-375px-和减少动效下可读取完整长路径、Diff-和错误/w3-evidence-{375,1024,1440}.png`。单独的空任务页布局探针用默认 Chromium 时因本机缺少对应二进制文件而退出 1；指定同一 Chrome 后退出 0，实测尺寸在 `mobile-layout.json`。
+
+离线审计时，可用能力为本地任务与 mock Run、只读历史和证据浏览。单次验证勾选、失败任务筛选、取消反馈归属均有离线浏览器证据。该服务会话的真实执行、真实验证、接受与交付均关闭。设计差项与未验场景逐章列在[实现记录](implementation.md#v1-设计合同核对)。
+
+## Codex 0.177.3 真实验收
+
+2026-12-12，按用户要求改用最新稳定版。验收时 npm 官方 `latest` 为 `0.177.3`。将此版本单独安装在 E 盘 `verification-output/codex-0.177.3/runtime/`，把原生 Windows x64 可执行文件的绝对路径交给原 G1 工具。该文件的 SHA-256 为 `93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2`。原 PATH 命令仍为 0.175.0。[npm 官方发行记录](https://registry.npmjs.org/@openai/codex/0.177.3)
+
+验收使用当前工作树、Windows x64、Node v24.16.0、既有 Codex Provider 和 `gpt-6.1-sol`。仓库基线提交为 `b47bf01`；浏览器使用包含 V1 修复的本地构建。一次性仓库、锁、取消和封包检查沿用项目既有工具。下列日志路径均相对于 `verification-output/codex-0.177.3/`。
+
+- G1 实测 18/18，退出码 0。真实 Codex 在一次性仓库完成指定文件修改；已验证真实子进程的取消与超时、双流排空、所有者丢失时持锁、HTTP 启动幂等和冻结验证流程。清单为 `verification-output/fmvp-04/workos-g1-A1DVgR/g1.json`，日志为 `g1-attempt1.log`。
+- G2 实测 18/18，退出码 0。交付物检查覆盖同包决定、删除工作副本后重放、对象损坏、版本漂移及恢复。工具将新清单 `g2/g2.json` 绑定到上述 G1。
+- 产品的 `readExecutionProfile`、`readReviewProfile` 均接受这对清单。另起临时本地服务并显式提供两份清单，实测 `GET /api/capabilities` 返回 `real_execution`、`verification_execution`、`accept`、`accepted_delivery` 全部为 `true`。可执行文件身份与四项响应见 `candidate.json`、`capabilities.json`。
+- 仅配置新 G1 时，真实浏览器 `fmvp-02`、`fmvp-03` 共 2/2 通过，退出码 0。已覆盖真实输出、重开、取消与 owner-loss 持锁，以及冻结命令、前后版本和验证流。报告和截图在 `ui-g1-first-html/`、`ui-g1-first-results/`。
+- 同时配置新 G1/G2 时，`fmvp-04` 首轮在读取 Run 状态的 GET 上出现 `ECONNRESET`，退出码 1。当时 SQLite 记录停在 `running/test`，尚未提交审核决定；没有确定连接重置的根因。日志及失败截图在 `ui-g2-first.log`、`ui-g2-first-results/`。使用相同构建、用例及超时，在新的一次性仓库复跑，1/1 通过，退出码 0。已验证服务重开后封包身份相同、删除工作副本后下载字节哈希匹配、源仓离线/恢复、交付物缺失/损坏时保留历史决定。报告与四张截图在 `ui-g2-second-html/`、`ui-g2-second-results/`。
+
+三项真实浏览器用例最终全部通过，0 跳过。这里接受和下载的是一次性测试任务的封包。Founder 候选仍待人工决定。本次仅增加版本验收记录并更新启动说明，沿用前节已通过的服务端及普通浏览器回归，未单独重跑这两套全量测试。
+
+在此工作树启动已验收版本时，可在启动服务的 PowerShell 会话设置以下两项。清单引用此 E 盘安装的确切文件；服务启动及执行仍按原有身份和资源条件检查。
+
+```powershell
+$env:WORKOS_G1_EVIDENCE = (Resolve-Path 'verification-output/fmvp-04/workos-g1-A1DVgR/g1.json').Path
+$env:WORKOS_G2_EVIDENCE = (Resolve-Path 'verification-output/codex-0.177.3/g2/g2.json').Path
+npm start
+```
+
+## V1 提交前复核（2026-12-12）
+
+在 E 盘现有工作树重新运行 `npm run build`、`npm run typecheck` 和 `npm test`，退出码均为 0。服务端 59/59 通过，0 跳过。使用本机 Chrome 重跑前述四组普通浏览器规格（`--workers=2`），59/59 通过，含最终版本的 7 项 V1 回归，耗时 3.0 分钟。浏览器日志与报告保存在本机 `.scratch/mvp-workbench/v1-pr-check-d831a3df67e64c20a0920f5928d0c302/`。
+
+本次收尾复用上一节 Codex 0.177.3 的一次性仓库证据，未重跑真实 G1/G2 或三项真实浏览器规格。Founder 真实任务的人工审核已延期，历史候选仍为 `waiting_review`。
