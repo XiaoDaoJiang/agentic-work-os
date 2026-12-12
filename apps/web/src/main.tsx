@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
 import { ApiError, agentTimeoutMs, parseTaskInput, type Task, type TaskInput, type Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
 import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
-import {Captures, FailureEvidence, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
+import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import './style.css';
 
 let sessionToken = '';
@@ -35,6 +35,20 @@ const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
 type VerificationChoice = {taskId: string; runId: string; revision: number; command: string; timeout: number};
 type StartAttempt = {taskId: string; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
+// RealExecutor checks for an existing Run and reserves preparation before these rejections.
+const preparationRejections = new Set([
+  'TASK_CHANGED', 'REPOSITORY_UNAVAILABLE', 'REPOSITORY_ROOT_REQUIRED', 'WORKSPACE_DRIFT',
+  'SUBMODULE_UNSUPPORTED', 'INPUT_TOO_LARGE', 'FIXTURE_ONLY',
+]);
+function isStartRejection(error: unknown, request: StartAttempt, retry: boolean): error is ApiError {
+  if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500 || error.status === 408) return false;
+  if (!retry || preparationRejections.has(error.code)) return true;
+  // The client supplies the UUID and verify:true. With a valid saved revision, INVALID_INPUT
+  // on this exact payload is the saved command being rejected after the replay lookup.
+  const choice = request.verification;
+  return error.status === 400 && error.code === 'INVALID_INPUT' && request.mode === 'real' &&
+    choice !== null && Number.isSafeInteger(choice.revision) && choice.revision >= 1;
+}
 type TaskFormProps = {
   task?: Task;
   goalRef: React.Ref<HTMLTextAreaElement>;
@@ -86,12 +100,13 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
 function useReview(run?: Run) {
   const [context,setContext]=useState<ReviewContext|null>(null);
   const [readError,setReadError]=useState('');
+  const readPackage = !!run && canReadPackageRecord(run);
   useEffect(()=>{setContext(null);setReadError('');
-    if(!run || (run.state !== 'waiting_review' && run.state !== 'completed')) return;
+    if(!run || !readPackage) return;
     let stopped=false;let timer:ReturnType<typeof setTimeout>;
     const refresh=async()=>{try{const next=await api<ReviewContext>(`/api/runs/${run.id}/review`);if(!stopped){setContext(next);setReadError('');}}catch(err){if(!stopped)setReadError(message(err));}finally{if(!stopped)timer=setTimeout(refresh,2000);}};
     void refresh();return()=>{stopped=true;clearTimeout(timer);};
-  },[run?.id,run?.state]);
+  },[run?.id,run?.state,readPackage]);
   return {context,setContext,readError};
 }
 function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
@@ -180,7 +195,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
   if (!run) return <section className="empty detail-empty"><span className="empty-symbol">↗</span><h2>运行记录将在这里出现</h2><p>保存 Task 后启动 mock Run，观察模拟步骤与持久化日志。每次尝试都会保留独立历史。</p></section>;
   const selectedPhase = chosenPhase ?? run.phase;
   const view = chosenView ?? initialView(run);
-  const hasReview = run.state === 'waiting_review' || run.state === 'completed';
+  const hasReview = hasHumanReview(run);
   const enabledPhases: readonly Run['phase'][] = run.execution_mode === 'mock' || run.input_snapshot.execution?.review_identity
     ? phases : run.input_snapshot.verification ? ['prepare', 'agent', 'test'] : ['prepare', 'agent'];
   const awaitProof = run.execution_mode === 'real' && run.state === 'succeeded' && !!run.input_snapshot.verification;
@@ -209,7 +224,10 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
       <h3>证据概览</h3>
       {evidence ? <p>已取得 {evidence.stages.length} 项执行阶段记录、{evidence.captures.length} 份版本捕获及 {logs.length} 条运行日志。</p> : <p>{error ? '执行证据暂不可更新。' : '正在读取本次记录…'}</p>}
     </section>}
-    {loaded && !hasReview && (view==='概览'||view==='交付') && <p className="hint">{!evidence?.captures.length?'未形成可读取变更证据。 ':''}{!run.input_snapshot.verification?'本次未执行验证。 ':''}尚无人工决定。尚无封存交付物。</p>}
+    {loaded && !hasReview && (view==='概览'||view==='交付') && <>
+      {(!evidence?.captures.length || !run.input_snapshot.verification) && <p className="hint">{!evidence?.captures.length?'未形成可读取变更证据。 ':''}{!run.input_snapshot.verification?'本次未执行验证。':''}</p>}
+      <UnreviewedPackage run={run} context={review.context} unavailable={!resourcesReady || !!review.readError}/>
+    </>}
     {(run.input_snapshot.verification || view === '验证') && <section aria-label="验证证据" className="verification-evidence">
       <h3>本次验证</h3><VerificationSummary run={run} evidence={evidence} stale={!!error} main/>
       {view === '验证' && <>
@@ -348,9 +366,7 @@ function App() {
       navigate(result.run.task_id, result.run.id);
       setNotice(result.replay ? '已恢复同一请求的 Run，没有创建重复运行' : result.run.execution_mode === 'mock' ? 'mock Run 已创建；没有启动真实 Agent' : 'Codex Run 已创建；结果尚未验证');
     } catch (err) {
-      const firstRejection = !unresolved && err instanceof ApiError && err.status >= 400 && err.status < 500 &&
-        err.status !== 408 && err.code !== 'LOCAL_SESSION_REQUIRED';
-      if (err instanceof ApiError && (err.code === 'TASK_CHANGED' || firstRejection)) {
+      if (isStartRejection(err, request, !!unresolved)) {
         attempts.current.delete(request.taskId);
         setVerificationChoice(null);
         setError(err.code === 'TASK_CHANGED' ? `${message(err)}。请重新选择当前保存的验证命令。` : message(err));

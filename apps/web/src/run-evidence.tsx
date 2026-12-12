@@ -7,8 +7,16 @@ export const phaseLabels: Record<Phase, string> = {
 export const views = ['概览', '变更', '验证', '输出', '交付'] as const;
 export type EvidenceView = typeof views[number];
 
+export function hasHumanReview(run: Run) {
+  return run.state === 'waiting_review' || run.state === 'completed';
+}
+
+export function canReadPackageRecord(run: Run) {
+  return hasHumanReview(run) || (run.state !== 'running' && !!run.input_snapshot.execution?.review_identity);
+}
+
 export function initialView(run: Run): EvidenceView {
-  if (run.state === 'waiting_review' || run.state === 'completed') return '变更';
+  if (hasHumanReview(run)) return '变更';
   if (run.execution_mode === 'mock' || run.state === 'running') return '输出';
   if (run.state === 'failed' && (run.phase === 'agent' || !run.input_snapshot.verification)) return '输出';
   if (run.state !== 'interrupted' && run.input_snapshot.verification) return '验证';
@@ -107,6 +115,27 @@ export function PackageIdentity({context}: {context: ReviewContext | null}) {
   </dl> : <p className="hint">尚未取得封包身份。</p>;
 }
 
+export function UnreviewedPackage({run, context, unavailable}: {
+  run: Run; context: ReviewContext | null; unavailable: boolean;
+}) {
+  if (!canReadPackageRecord(run)) {
+    return <p className="hint">{run.input_snapshot.execution?.review_identity
+      ? '尚无人工决定。运行结束后可查看封包记录。' : '尚无人工决定。尚无封存交付物。'}</p>;
+  }
+  if (unavailable || !context) {
+    return <>
+      <p className={unavailable ? 'warning' : 'hint'}>{unavailable ? '当前封包记录无法确认。' : '正在读取封包记录…'}</p>
+      {context?.package && <><p>上次读取的封包身份</p><PackageIdentity context={context}/></>}
+    </>;
+  }
+  if (!context.package) return <p className="hint">尚无人工决定。尚无封存交付物。</p>;
+  return <>
+    <p>{run.terminal_reason === 'package_check_failed'
+      ? '变更包已封存，重放检查未通过，未进入人工审核。' : '变更包已封存，未进入人工审核。'}</p>
+    <PackageIdentity context={context}/>
+  </>;
+}
+
 export function OutputFrames({rows, label}: {rows?: RunEvidence['output']; label: string}) {
   return rows?.length ? <details><summary>{label} · {rows.length} 条</summary>{rows.map(row =>
     <div key={row.sequence}><small>{row.stage} · {row.stream}</small><pre>{row.text}</pre></div>)}</details> : null;
@@ -140,12 +169,12 @@ export function StageInspection({phase, run, evidence, stale, context, reviewUna
     </>}
     {stages?.map(({stage, facts}) => <details key={stage}><summary>{stage} · 已记录阶段事实</summary><pre>{JSON.stringify(facts, null, 2)}</pre></details>)}
     <OutputFrames rows={output} label="本阶段输出"/>
-    {(phase === 'review' || phase === 'complete') && <>
+    {(phase === 'review' || phase === 'complete') && (hasHumanReview(run) ? <>
       {context && reviewUnavailable && <p className="warning">以下为上次读取的审核记录，当前状态无法确认。</p>}
       <PackageIdentity context={context}/>
       {context ? <p>{context.decision ? context.decision.decision === 'accept' ? '已接受交付物' : '已拒绝本次结果' : '尚无人工决定。'}</p> :
-        <p>{run.state === 'waiting_review' || run.state === 'completed' ? reviewUnavailable ? '当前审核记录无法确认。' : '正在读取审核记录…' : '本次 Run 尚无封存交付物。'}</p>}
+        <p>{reviewUnavailable ? '当前审核记录无法确认。' : '正在读取审核记录…'}</p>}
       {phase === 'complete' && context?.delivery_integrity && <p>{reviewUnavailable ? '当前交付完整性无法确认。上次读取结果' : '交付物完整性'} · {({healthy:'完整', missing:'缺失', corrupt:'损坏'})[context.delivery_integrity.value]}</p>}
-    </>}
+    </> : <UnreviewedPackage run={run} context={context} unavailable={reviewUnavailable}/>)}
   </section>;
 }

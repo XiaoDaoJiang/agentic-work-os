@@ -193,6 +193,50 @@ test('V1: an ambiguous start retries explicitly with the original request id and
   } finally {await f.close();}
 });
 
+for (const [scenario, afterUnknownStart, status, code] of [
+  ['first start rejected by session', false, 403, 'LOCAL_SESSION_REQUIRED'],
+  ['retry rejected by repository preflight', true, 400, 'REPOSITORY_UNAVAILABLE'],
+  ['retry rejected by the frozen verification command size limit', true, 400, 'INVALID_INPUT'],
+]) test(`V1: ${scenario} releases the mode and verification choice`, async ({page}) => {
+  const f = await startRequestFixture(page, afterUnknownStart);
+  const mode = page.getByLabel('执行方式', {exact: true});
+  try {
+    if (code === 'INVALID_INPUT') {
+      // The Task accepts 6,000 characters; the frozen command exceeds the 16,000-byte limit.
+      await page.getByRole('button', {name: '编辑输入', exact: true}).click();
+      await page.getByLabel('Verification 草稿（仅保存）', {exact: true}).fill('验'.repeat(6000));
+      await page.getByRole('button', {name: '保存 Task 修改', exact: true}).click();
+      await expect(page.getByText('Task 已保存', {exact: true})).toBeVisible();
+    }
+    await f.choice.check();
+    if (afterUnknownStart) {
+      await f.start.click();
+      await expect(page.getByRole('alert').filter({hasText: 'fixture start response unavailable'})).toBeVisible();
+      await expect(f.choice).toBeDisabled();
+    }
+    let rejectedBody;
+    await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
+      rejectedBody = route.request().postDataJSON();
+      await route.fulfill({status, json: {code, message: scenario}});
+    }, {times: 1});
+    await f.start.click();
+    await expect(page.getByRole('alert').filter({hasText: scenario})).toBeVisible();
+    if (afterUnknownStart) expect(rejectedBody).toEqual(f.requests[0]);
+    await taskButton(page, beta.goal).click();
+    await taskButton(page, alpha.goal).click();
+    await expect(mode).toBeEnabled();
+    await mode.selectOption('mock');
+    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeEnabled();
+    await mode.selectOption('real');
+    await expect(f.choice).not.toBeChecked();
+    await f.start.click();
+    await expect(page.getByTestId('run-id')).toHaveText(afterUnknownStart ? 'fixture-start-2' : 'fixture-start-1');
+    const nextBody = f.requests.at(-1);
+    expect(nextBody.request_id).not.toBe(rejectedBody.request_id);
+    expect(nextBody).not.toHaveProperty('verify');
+  } finally {await f.close();}
+});
+
 test('W2: a running verification waits for a result in both the evidence card and the stage inspection', async ({page}) => {
   const f = await fixture(page);
   f.state.runs[0] = frozenRun(seededRuns[0], 'check-frozen-pending');
@@ -472,6 +516,8 @@ test('W3: a failed package replay preserves the successful verification result f
   run.terminal_reason = 'package_check_failed';
   run.input_snapshot.execution = {review_identity: 'fixture-profile'};
   f.state.runs[1] = run;
+  const review = sealedReview(run);
+  f.state.reviews[run.id] = review;
   f.state.evidence[run.id] = {...emptyEvidence,
     verification: {outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'verification_command_exit'},
   };
@@ -486,6 +532,38 @@ test('W3: a failed package replay preserves the successful verification result f
     await expect(card).toContainText(/退出码\s*0/);
     await expect(card).toContainText('验证前后捕获版本一致');
     await expect(result).not.toContainText(/命令失败|验证命令未通过/, {useInnerText: true});
+    await stageButton(page, '交付').click();
+    await expect(stagePanel(page)).toContainText(review.package.id);
+    await expect(stagePanel(page)).toContainText(review.package.sha256);
+    await expect(stagePanel(page)).toContainText('重放检查未通过');
+    await stageButton(page, '验证').click();
+    for (const name of ['概览', '交付']) {
+      await evidenceNav(page).getByRole('button', {name, exact: true}).click();
+      await expect(result).toContainText(review.package.id);
+      await expect(result).not.toContainText('尚无封存交付物');
+      await expect(result.getByRole('button', {name: /接受交付物|拒绝本次结果|检查并下载/})).toHaveCount(0);
+    }
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('terminal package history distinguishes an unreadable record from a confirmed empty record', async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[1], 'verify', 'interrupted', 'test');
+  run.terminal_reason = 'resource_unknown';
+  run.input_snapshot.execution = {review_identity: 'fixture-profile'};
+  f.state.runs[1] = run;
+  f.state.reviews[run.id] = {...sealedReview(run), package: null, artifacts: [], diff: null};
+  let reviewAvailable = false;
+  await page.route(`**/api/runs/${run.id}/review`, route => reviewAvailable
+    ? route.fallback() : route.fulfill({status: 503, json: {message: 'fixture read unavailable'}}));
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    await stageButton(page, '交付').click();
+    await expect(stagePanel(page)).toContainText('当前封包记录无法确认');
+    await expect(stagePanel(page)).not.toContainText('尚无封存交付物');
+    reviewAvailable = true;
+    await expect(stagePanel(page)).toContainText('尚无封存交付物');
     expect(f.state.writes).toEqual([]);
   } finally {await f.close();}
 });
@@ -797,6 +875,63 @@ test('W1: dirty input can stay or be explicitly discarded without changing a fro
     expect(selection(page).get('task')).toBe(beta.id); expect(f.state.writes).toEqual([]);
     expect(f.state.tasks[0].goal).toBe(alpha.goal);
   } finally {await f.close();}
+});
+
+async function firstStartWithDelayedResponse(page) {
+  const f = await fixture(page);
+  f.state.runs = f.state.runs.filter(run => run.task_id !== alpha.id);
+  const response = Promise.withResolvers();
+  const started = makeRun('alpha-first', alpha, alpha.goal);
+  started.input_snapshot.task = structuredClone(alpha);
+  try {
+    await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
+      f.state.writes.push({method: route.request().method(), path: new URL(route.request().url()).pathname});
+      await response.promise;
+      f.state.runs.unshift(started);
+      await route.fulfill({status: 201, json: {run: started, replay: false}});
+    });
+    await page.goto(`${f.service.origin}/#task=${alpha.id}`);
+    await page.getByRole('button', {name: '启动 mock Run', exact: true}).click();
+    await expect.poll(() => f.state.writes.length).toBe(1);
+    return {...f, started, release: response.resolve};
+  } catch (err) {
+    response.resolve(); await f.close(); throw err;
+  }
+}
+
+test('V1: a late start response keeps the current draft available for save and continue', async ({page}) => {
+  const f = await firstStartWithDelayedResponse(page);
+  try {
+    const nextGoal = 'Goal edited after starting';
+    await page.getByLabel('目标', {exact: true}).fill(nextGoal);
+    f.release();
+    await expect(unsaved(page)).toBeVisible();
+    await expect(unsaved(page).getByRole('button')).toHaveText(['留在当前任务', '放弃修改', '保存并继续']);
+    await expect(page.getByLabel('目标', {exact: true})).toHaveValue(nextGoal);
+    expect(selection(page).get('run')).toBeNull();
+    await unsaved(page).getByRole('button', {name: '保存并继续', exact: true}).click();
+    await expect(page.getByTestId('run-id')).toHaveText(f.started.id);
+    await expect(page.getByTestId('frozen-goal')).toHaveText(alpha.goal);
+    await expect(taskButton(page, nextGoal)).toBeVisible();
+    expect(f.state.writes.map(({method, path}) => [method, path])).toEqual([
+      ['POST', `/api/tasks/${alpha.id}/runs`], ['PATCH', `/api/tasks/${alpha.id}`],
+    ]);
+  } finally {f.release(); await f.close();}
+});
+
+test('V1: a late start response leaves a draft on another task in place', async ({page}) => {
+  const f = await firstStartWithDelayedResponse(page);
+  try {
+    await requestTask(page, beta.id, 'beta-old');
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await edit(page, 'Draft for a different task');
+    f.release();
+    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeVisible();
+    await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await expect(page.getByLabel('目标', {exact: true})).toHaveValue('Draft for a different task');
+    await expect(unsaved(page)).not.toBeVisible();
+    expect(f.state.writes).toHaveLength(1);
+  } finally {f.release(); await f.close();}
 });
 
 test('W1: save-and-continue waits for persistence; failure retains draft and requires an explicit retry', async ({page}) => {

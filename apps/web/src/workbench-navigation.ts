@@ -21,8 +21,8 @@ export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEdi
   const index = useRef<number>(history.state?.workbenchIndex ?? 0);
   const restoring = useRef(false);
   const allowedIndex = useRef<number | null>(null);
-  const state = useRef({dirty, saving, selection});
-  useLayoutEffect(() => {state.current = {dirty, saving, selection};});
+  const state = useRef({dirty, saving, selection, pending});
+  useLayoutEffect(() => {state.current = {dirty, saving, selection, pending};});
 
   useEffect(() => {
     history.replaceState({...history.state, workbenchIndex: index.current}, '');
@@ -75,9 +75,12 @@ export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEdi
     }
   }
   function navigate(taskId: string, runId = '', saved = false) {
+    const current = state.current;
+    // A delayed start response belongs to the visit that initiated it.
+    if (current.selection !== selection || current.pending) return false;
     const destination = {selection: {taskId, runId}};
-    if (!saved && (saving || dirty && (taskId !== selection.taskId || runId !== selection.runId))) {
-      if (!saving) setPending(destination);
+    if (!saved && (current.saving || current.dirty && (taskId !== selection.taskId || runId !== selection.runId))) {
+      if (!current.saving) setPending(destination);
       return false;
     }
     commit(destination);
