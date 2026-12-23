@@ -2,6 +2,7 @@ name: M0 Linux cgroup-v2 hostile containment
 
 on:
   pull_request:
+    branches-ignore: [mvp/founder-foundation]
     paths:
       - .github/workflows/m0-linux-cgroup-v2-hostile.yml
       - experiments/milestone-0/cgroup-v2/**

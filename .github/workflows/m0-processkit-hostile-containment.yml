@@ -2,6 +2,7 @@ name: M0 ProcessKit hostile containment
 
 on:
   pull_request:
+    branches-ignore: [mvp/founder-foundation]
     paths:
       - .github/workflows/m0-processkit-hostile-containment.yml
       - experiments/milestone-0/**

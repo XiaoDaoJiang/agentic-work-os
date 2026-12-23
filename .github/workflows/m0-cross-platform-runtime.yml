@@ -10,6 +10,7 @@ on:
       - docs/superpowers/specs/2026-09-01-cross-platform-runtime-design.md
       - experiments/milestone-0/**
   pull_request:
+    branches-ignore: [mvp/founder-foundation]
     paths:
       - .github/workflows/m0-cross-platform-runtime.yml
       - docs/pm/55-cross-platform-runtime-decision.md

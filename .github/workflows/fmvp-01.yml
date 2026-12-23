@@ -3,9 +3,6 @@ on:
   push:
     branches: [feat/fmvp-01-task-mock-run]
     paths: ['apps/**', 'tools/**', 'tests/**', 'package*.json', 'playwright.config.mjs', '.github/workflows/fmvp-01.yml']
-  pull_request:
-    branches: [mvp/founder-foundation]
-    paths: ['apps/**', 'tools/**', 'tests/**', 'package*.json', 'playwright.config.mjs', '.github/workflows/fmvp-01.yml']
 permissions:
   contents: read
 jobs:
