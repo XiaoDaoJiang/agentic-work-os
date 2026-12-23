@@ -8,6 +8,7 @@ on:
       - .github/workflows/m0-containment-provider-eval.yml
       - experiments/milestone-0/provider-eval/**
   pull_request:
+    branches-ignore: [mvp/founder-foundation]
     paths:
       - .github/workflows/m0-containment-provider-eval.yml
       - experiments/milestone-0/provider-eval/**

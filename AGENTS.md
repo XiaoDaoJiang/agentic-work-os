@@ -10,6 +10,8 @@
 3. `docs/pm/70-mvp-wwa-backlog.md`：六个开发切片，默认从 FMVP-01 开始。
 4. 需要历史依据时读取 `docs/research/2026-09-07-pre-mvp-handoff.md`；不要每轮重复研究全部历史材料。
 
+进行产品取舍、界面设计、工程抽象或参考项目借鉴时，读取[项目旗帜与产品工程审美](docs/project-principles.md)。这是共同取舍依据；当前开发范围与能力开放仍以 MVP 范围修订为准。
+
 ## 规则优先级
 
 `docs/mvp/00-founder-mvp-scope.md` 是本次用户授权的范围修订。它仅在 Founder MVP 的开工时点、局部 Schema/UI 实现许可及验证任务排序上，覆盖 `docs/pm/01`、`20`、`30`、`40`、`50` 和转段前 `60` 中冲突的全面开工禁令。
