@@ -29,7 +29,7 @@ try {
  if(existsSync(request.workspace_path)) {
    const capture=await captureWorkspaceVersion({workspace:request.workspace_path,baseRevision:manifest.base_revision});
    if(capture.headRevision!==request.workspace_head||capture.resultTreeHash!==manifest.result_tree_hash||capture.manifestSha256!==request.manifest_sha256)drift='detected';
- }
+ } else if(request.require_workspace) throw new Error('workspace unavailable for cleanup check');
  if(!checkSource())drift='detected';
  const output=resolve(directory,'result.json');
  writeFileSync(output,JSON.stringify({package_sha256:request.package_sha256,drift,replay:{base_revision:replay.baseRevision,result_tree_hash:replay.resultTreeHash}}),{flag:'wx'});

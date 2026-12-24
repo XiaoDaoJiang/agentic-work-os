@@ -112,6 +112,7 @@ function useReview(run?: Run) {
 function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
   const {context,setContext,readError}=review;
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [workspaceCleaned,setWorkspaceCleaned]=useState(false);
   const preview = useRef<HTMLDialogElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
   const [previewOpen,setPreviewOpen] = useState(false);
@@ -130,6 +131,14 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       const response=await fetch(`/api/runs/${run.id}/delivery`,{method:'POST',headers:{'Content-Type':'application/json','X-WorkOS-Session':sessionToken},body:'{}'});
       if(!response.ok){const failure=await response.json();if(failure.code==='LOCAL_SESSION_REQUIRED')sessionToken='';throw new Error(failure.message);}
       const href=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=href;link.download=`${context?.package?.id??run.id}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setContext(await api<ReviewContext>(`/api/runs/${run.id}/review`));
+    }catch(err){setError(message(err));}finally{setBusy(false);}
+  }
+  async function cleanupWorkspace() {
+    if (!window.confirm('清理这条 Run 的临时工作副本？工作副本会移到同目录的 workspace.recovery，可手动恢复。接受记录和封包将继续保留。')) return;
+    setBusy(true);setError('');
+    try {
+      await api<{cleaned:boolean}>(`/api/runs/${run.id}/cleanup-workspace`,'POST',{});
+      setWorkspaceCleaned(true);
     }catch(err){setError(message(err));}finally{setBusy(false);}
   }
   const packageReadable=context?.artifacts.some(item=>item.artifact.type==='change_package'&&item.status==='healthy');
@@ -155,6 +164,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       {context.decision.decision==='accept'&&<div className="review-actions">
         {context.package && <button type="button" ref={previewButton} onClick={()=>setPreviewOpen(true)}>预览交付物</button>}
         <button type="button" className="primary" disabled={busy||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
+        <button type="button" disabled={busy||workspaceCleaned||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void cleanupWorkspace()}>{workspaceCleaned?'工作副本已清理':'清理工作副本'}</button>
         {previewOpen && <dialog className="delivery-preview" ref={preview} aria-label="交付物预览" onClose={()=>{setPreviewOpen(false);previewButton.current?.focus();}}>
           <h3>交付物预览</h3>
           <p>本次审核已接受的封包 · <code>{run.id}</code></p>

@@ -1,8 +1,8 @@
 import { spawn, execFileSync, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync } from 'node:fs';
-import { join, relative, isAbsolute } from 'node:path';
+import { mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync, renameSync } from 'node:fs';
+import { dirname, join, relative, isAbsolute, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createArtifactStore, sealArtifact } from '../../../experiments/milestone-0/src/artifact-store.mjs';
 import { buildChangePackage, validateChangePackageBytes } from '../../../experiments/milestone-0/src/change-package.mjs';
@@ -302,7 +302,7 @@ export class RealExecutor {
         this.sealed(run,verification);
         this.store.enterReview(run.id,sealed.pkg,verification,{resource_state:'safe',resource_lock:'releasable'});
     }
-    private async checkPackage(run:Run,pkg:Artifact,purpose:'seal'|'accept'|'delivery'):Promise<ResourceCheck> {
+    private async checkPackage(run:Run,pkg:Artifact,purpose:'seal'|'accept'|'delivery',quarantinedWorkspace?:string):Promise<ResourceCheck> {
         this.assertReviewGate(run);
         const operationId=randomUUID(),directory=join(this.directory,'checks',operationId);mkdirSync(directory,{recursive:true});
         this.store.reserveResourceCheck(run.id,operationId,pkg.sha256,purpose==='seal');
@@ -310,7 +310,7 @@ export class RealExecutor {
         const request=join(directory,'check.json'),x=run.input_snapshot.execution!;
         let check:ResourceCheck={operation_id:operationId,package_sha256:pkg.sha256,checked_at:new Date().toISOString(),resource_state:'unknown',drift:'unavailable',replay:null,reason:'check_not_completed'};
         try {
-            writeFileSync(request,JSON.stringify({source_path:x.source_path,workspace_path:x.workspace_path,base_revision:x.base_revision,package_path:join(this.artifactRoot(),pkg.content_location),package_sha256:pkg.sha256,manifest_sha256:after.manifestSha256,workspace_head:after.headRevision}),{flag:'wx'});
+            writeFileSync(request,JSON.stringify({source_path:x.source_path,workspace_path:quarantinedWorkspace??x.workspace_path,require_workspace:quarantinedWorkspace!==undefined,base_revision:x.base_revision,package_path:join(this.artifactRoot(),pkg.content_location),package_sha256:pkg.sha256,manifest_sha256:after.manifestSha256,workspace_head:after.headRevision}),{flag:'wx'});
             const boundary=await this.executeBoundary(run,{stage:'capture-after',check:{id:operationId,directory},program:process.execPath,argv:[join(sourceRoot,'tools/check-package.mjs'),request],timeout:120000,names:verificationEnvironment});
             check={...check,resource_state:boundary.safe?'safe':'unknown',reason:boundary.safe?'check_failed':'resource_unknown'};
             if(boundary.safe&&boundary.terminal.exit_code===0&&boundary.terminal.trigger!=='cancel'&&boundary.terminal.trigger!=='timeout') {
@@ -342,9 +342,59 @@ export class RealExecutor {
         })();
         this.operation=operation;void operation.finally(()=>{this.operation=undefined;}).catch(()=>{});return operation;
     }
-    delivery(id:string):Promise<{bytes:Buffer;package:Artifact}> {
+    private async relocateAcceptedWorkspace(run: Run, pkg: Artifact) {
+        const execution = run.input_snapshot.execution!;
+        const workspace = execution.workspace_path;
+        const runDirectory = dirname(workspace);
+        const child = relative(this.directory, runDirectory);
+        const invalid = () => new ApiError(409, 'WORKSPACE_PATH_INVALID', '无法确认工作副本的受管路径');
+        const canonicalRun = realpathSync(runDirectory);
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(child)
+            || workspace !== join(runDirectory, 'workspace')
+            || execution.receipt_path !== join(runDirectory, 'receipt.json')
+            || canonicalRun !== join(realpathSync(this.directory), child)) throw invalid();
+        const sourceWithinRun = relative(canonicalRun, realpathSync(execution.source_path));
+        if (sourceWithinRun !== '..' && !sourceWithinRun.startsWith('..' + sep) && !isAbsolute(sourceWithinRun)) throw invalid();
+        const pending = join(runDirectory, 'workspace.cleanup');
+        const recovery = join(runDirectory, 'workspace.recovery');
+        const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+        for (const path of [workspace, pending, recovery]) {
+            const info = lstatSync(path, { throwIfNoEntry: false });
+            if (info && (!info.isDirectory() || info.isSymbolicLink()
+                || realpathSync(path) !== join(canonicalRun, relative(runDirectory, path)))) throw invalid();
+        }
+        if (exists(workspace)) {
+            if (exists(pending) || exists(recovery)) throw invalid();
+            renameSync(workspace, pending);
+        }
+        if (!exists(pending)) return;
+        if (exists(recovery)) throw invalid();
+
+        const check = await this.checkPackage(run, pkg, 'delivery', pending);
+        if (check.resource_state !== 'safe') {
+            throw new ApiError(409, 'CHECK_FAILED', '工作副本复查未通过，已保留在 workspace.cleanup');
+        }
+        try {
+            if (check.drift !== 'clear' || !check.replay || exists(workspace)) {
+                throw new ApiError(409, 'CHECK_FAILED', '工作副本复查未通过，已保留全部文件');
+            }
+            this.assertReviewGate(run);
+            const final = this.sealed(run);
+            if (final.pkg.id !== pkg.id || final.pkg.sha256 !== pkg.sha256) throw invalid();
+            // Open handles can still write after rename. Retain the entire tree so a late write is recoverable.
+            renameSync(pending, recovery);
+        } catch (error) {
+            if (!exists(workspace)) {
+                try { renameSync(pending, workspace); }
+                catch { throw new ApiError(409, 'WORKSPACE_CLEANUP_FAILED', '无法恢复原路径，全部文件保留在 workspace.cleanup'); }
+            }
+            throw error;
+        }
+    }
+    delivery(id:string, cleanupWorkspace = false):Promise<{bytes:Buffer;package:Artifact}> {
         if(this.operation||this.active||this.preparing)throw new ApiError(409,'BUSY','当前检查或执行尚未结束');
         if(this.closing)throw new ApiError(503,'CLOSING','服务正在关闭');
+        if (cleanupWorkspace) this.store.assertResourcesAvailable();
         const operation=(async()=>{
             const run=this.store.getRun(id);this.assertReviewGate(run);const decision=this.store.getReviewDecision(id);
             if(decision?.decision!=='accept')throw new ApiError(409,'NOT_ACCEPTED','仅已接受交付物可以下载');
@@ -352,7 +402,15 @@ export class RealExecutor {
             if(decision.change_package_artifact_id!==sealed.pkg.id||decision.change_package_sha256!==sealed.pkg.sha256)throw new ApiError(409,'PACKAGE_MISMATCH','交付物与接受决定不符');
             const check=await this.checkPackage(run,sealed.pkg,'delivery');
             if(check.resource_state!=='safe'||check.drift!=='clear'||!check.replay)throw new ApiError(409,'CHECK_FAILED','本次交付检查未通过；历史接受记录保留');
-            this.assertReviewGate(run);const final=this.sealed(run);return {bytes:final.bytes,package:final.pkg};
+            this.assertReviewGate(run);const final=this.sealed(run);
+            if (cleanupWorkspace) {
+                try { await this.relocateAcceptedWorkspace(run, final.pkg); }
+                catch (error) {
+                    if (error instanceof ApiError) throw error;
+                    throw new ApiError(409, 'WORKSPACE_CLEANUP_FAILED', '工作副本清理未完成，请关闭占用目录的程序后重试');
+                }
+            }
+            return {bytes:final.bytes,package:final.pkg};
         })();
         this.operation=operation;void operation.finally(()=>{this.operation=undefined;}).catch(()=>{});return operation;
     }
