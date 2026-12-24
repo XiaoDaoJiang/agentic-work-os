@@ -61,6 +61,12 @@ node tools/test-e2e.mjs tests/e2e/fmvp-04.spec.mjs
 
 Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测试关闭该转换器，应用TypeScript构建不受影响。详细证据见各切片实施记录，当前汇总见[FMVP-04](docs/mvp/04-fmvp-04-implementation.md)。
 
+## 清理临时工作副本
+
+在已接受的 Run 中点击「清理工作副本」。服务会核对资源状态、漂移和封包重放，将临时 Git 工作副本移出原路径后再复查。复查通过后，文件保存在同目录的 `workspace.recovery`，可以手动恢复。接受决定、封包、日志、验证证据和源仓仍可使用。若复查发现新改动，服务会尽可能恢复原路径。若原路径已被占用，文件会保留在 `workspace.cleanup`。
+
+此入口适用于当前 G2 身份匹配的已接受 Run。资源持锁期间继续阻止清理和新 Run。
+
 ## Founder 自用结果
 
 [FMVP-06](docs/mvp/06-fmvp-06-implementation.md)记录发起者选择、助理通过真实界面执行的Power Tool安装包URL后缀修复。最终4项冻结验证通过，同版本封包、重放及页面重开均已核对；当前waiting_review，尚无人工接受或原仓回写。前三次超时和相应产品修正保留，不计为独立复用。

@@ -153,10 +153,13 @@ export async function createApplication(options: ApplicationOptions) {
     const reviewMatch=/^\/api\/runs\/([^/]+)\/review$/.exec(path);
     if(reviewMatch&&method==='GET'){send(res,200,await realExecutor.reviewContext(reviewMatch[1]!));return;}
     if(reviewMatch&&method==='POST'){const result=await realExecutor.review(reviewMatch[1]!,parseReviewRequest(await readJson(req)));send(res,result.replay?200:201,result);return;}
-    const deliveryMatch=/^\/api\/runs\/([^/]+)\/delivery$/.exec(path);
+    const deliveryMatch=/^\/api\/runs\/([^/]+)\/(delivery|cleanup-workspace)$/.exec(path);
     if(deliveryMatch&&method==='POST'){
       if(!reviewGate())throw new ApiError(403,'CAPABILITY_DISABLED','当前 G2 未开放交付');
-      await readJson(req);const result=await realExecutor.delivery(deliveryMatch[1]!);
+      await readJson(req);
+      const cleanup = deliveryMatch[2] === 'cleanup-workspace';
+      const result=await realExecutor.delivery(deliveryMatch[1]!,cleanup);
+      if (cleanup) { send(res,200,{cleaned:true});return; }
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename="${result.package.id}.json"`,'X-Content-SHA256':result.package.sha256});res.end(result.bytes);return;
     }
     const cancelMatch = /^\/api\/runs\/([^/]+)\/cancel$/.exec(path);
