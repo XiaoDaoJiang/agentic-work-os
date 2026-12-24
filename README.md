@@ -23,11 +23,11 @@ npm run dev
 
 默认运行明确标记 `mock`，不读取用户仓库。保存 Verification 草稿不会执行；真实 Run 中另行明确选择才运行。模拟成功不会把 Task 标为真实交付 done。
 
-本机已验收 profile 可显式启用真实执行：
+本机 Windows x64 的 Codex CLI 0.177.3 已生成 G1/G2 清单。在仓库根目录启动时，可为该服务会话显式指定两份清单。[版本及验收记录](docs/plans/2026-11-06-mvp-workbench/verification.md#codex-01773-真实验收)
 
 ```powershell
-$env:WORKOS_G1_EVIDENCE = (Resolve-Path verification-output/fmvp-04/workos-g1-WyREl3/g1.json).Path
-$env:WORKOS_G2_EVIDENCE = (Resolve-Path verification-output/ai-sdk-migration/g2-3931a6e/g2.json).Path
+$env:WORKOS_G1_EVIDENCE = (Resolve-Path verification-output/fmvp-04/workos-g1-A1DVgR/g1.json).Path
+$env:WORKOS_G2_EVIDENCE = (Resolve-Path verification-output/codex-0.177.3/g2/g2.json).Path
 npm start
 ```
 
@@ -71,6 +71,7 @@ Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测�
 
 | 入口 | 内容 |
 |---|---|
+| [项目旗帜与产品工程审美](docs/project-principles.md) | 长期目标、产品与工程取舍、参考项目借鉴方向，以及与当前 MVP 的区别 |
 | [MVP 开工入口](docs/mvp/README.md) | 当前顺序、第一切片计划和可直接交给 Codex 的提示 |
 | [Founder MVP 范围与能力开放规则](docs/mvp/00-founder-mvp-scope.md) | 什么现在可以开发，真实执行和 Accept 何时才可开放 |
 | [六个 WWA 开发切片](docs/pm/70-mvp-wwa-backlog.md) | Why / What / Acceptance、依赖与当前状态 |

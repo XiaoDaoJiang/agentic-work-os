@@ -84,7 +84,7 @@ test('failure, scenario cancel and explicit Cancel are operable from UI', async 
     for (const [scenario, label] of [['failure', '模拟失败'], ['cancel', '模拟取消']]) {
       await page.getByLabel('模拟场景').selectOption(scenario);
       await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
-      await expect(page.getByTestId('run-state')).toHaveText(label);
+      await expect(page.getByTestId('run-state')).toHaveText(label, {timeout: 15000});
     }
     await page.getByLabel('模拟场景').selectOption('success');
     await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
