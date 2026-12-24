@@ -669,4 +669,6 @@ dialog::backdrop {background:rgb(24 39 31 / 45%);}
 @media(max-width:680px) {
   .workspace,.workspace.has-run {display:block;}
   .workspace .task-list {margin-bottom:12px;}
+  .task-list .section-heading .link,
+  #task-input button[type=submit] {min-height:44px;}
 }
