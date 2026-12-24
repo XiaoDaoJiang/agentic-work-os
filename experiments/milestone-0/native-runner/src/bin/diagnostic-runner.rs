@@ -1,8 +1,7 @@
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufWriter, Write};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use agentic_native_runner::protocol::parse_stage_b_batch;
@@ -18,10 +17,13 @@ use processkit::{ProcessGroup, process_info};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio::time;
 
-static OWNER_OUTPUT_LOST: AtomicBool = AtomicBool::new(false);
-static EVENTS: OnceLock<mpsc::SyncSender<Option<Value>>> = OnceLock::new();
+const OUTPUT_WAIT: Duration = Duration::from_secs(2);
+static OUTPUT_FAILURE: OnceLock<&'static str> = OnceLock::new();
+static EVENTS: OnceLock<mpsc::Sender<Option<Value>>> = OnceLock::new();
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,36 +37,46 @@ struct Request {
     receipt_path: String,
 }
 
-fn emit(value: Value) {
-    if EVENTS
+async fn send_output(value: Option<Value>) -> bool {
+    let sender = EVENTS
         .get()
-        .is_none_or(|sender| sender.try_send(Some(value)).is_err())
-    {
-        OWNER_OUTPUT_LOST.store(true, Ordering::Relaxed);
-    }
+        .expect("output writer initialized before execution");
+    let reason = match time::timeout(OUTPUT_WAIT, sender.send(value)).await {
+        Ok(Ok(())) => return true,
+        Ok(Err(_)) => "output_closed",
+        Err(_) => "output_stalled",
+    };
+    let _ = OUTPUT_FAILURE.set(reason);
+    false
 }
 
-fn start_writer() -> mpsc::Receiver<()> {
-    let (sender, receiver) = mpsc::sync_channel::<Option<Value>>(64);
-    let (finished, completion) = mpsc::sync_channel(1);
+async fn emit(value: Value) -> bool {
+    send_output(Some(value)).await
+}
+
+fn start_writer() -> oneshot::Receiver<()> {
+    let (sender, mut receiver) = mpsc::channel::<Option<Value>>(64);
+    let (finished, completion) = oneshot::channel();
     let _ = EVENTS.set(sender);
     std::thread::spawn(move || {
         #[cfg(windows)]
-        let mut output = {
+        let mut raw_stdout = {
             use std::os::windows::io::{AsRawHandle, FromRawHandle};
             // A private raw writer keeps blocked pipe I/O away from Tokio and stdout's global lock.
             std::mem::ManuallyDrop::new(unsafe {
                 std::fs::File::from_raw_handle(std::io::stdout().as_raw_handle())
             })
         };
+        #[cfg(windows)]
+        let mut output = BufWriter::new(&mut *raw_stdout);
         #[cfg(not(windows))]
-        let mut output = std::io::stdout();
-        while let Ok(Some(value)) = receiver.recv() {
+        let mut output = BufWriter::new(std::io::stdout());
+        while let Some(Some(value)) = receiver.blocking_recv() {
             if writeln!(output, "{value}")
                 .and_then(|_| output.flush())
                 .is_err()
             {
-                OWNER_OUTPUT_LOST.store(true, Ordering::Relaxed);
+                let _ = OUTPUT_FAILURE.set("output_write_failed");
                 return;
             }
         }
@@ -78,13 +90,29 @@ async fn stream<R: AsyncRead + Unpin>(mut reader: R, name: &'static str) -> bool
     loop {
         match reader.read(&mut bytes).await {
             Ok(0) => return true,
-            Ok(count) => emit(json!({"kind":"output", "stream":name, "bytes": &bytes[..count]})),
+            Ok(count) => {
+                if !emit(json!({"kind":"output", "stream":name, "bytes": &bytes[..count]})).await {
+                    return false;
+                }
+            }
             Err(_) => return false,
         }
     }
 }
 
-async fn execute(group: &ProcessGroup, request: Request) -> Result<(), String> {
+async fn drain(mut task: JoinHandle<bool>) -> bool {
+    match time::timeout(OUTPUT_WAIT, &mut task).await {
+        Ok(result) => result.is_ok_and(|drained| drained),
+        Err(_) => {
+            task.abort();
+            let _ = task.await;
+            let _ = OUTPUT_FAILURE.set("output_drain_timeout");
+            false
+        }
+    }
+}
+
+async fn execute(group: &ProcessGroup, request: Request) -> Result<bool, String> {
     if !cfg!(windows) {
         return Err("diagnostic profile requires Windows".into());
     }
@@ -168,9 +196,13 @@ async fn execute(group: &ProcessGroup, request: Request) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().ok_or("stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("stderr unavailable")?;
+    if !emit(json!({"kind":"started", "receipt":receipt, "base_revision":request.base_revision}))
+        .await
+    {
+        return Err("runner startup event was not delivered".into());
+    }
     let stdout_task = tokio::spawn(stream(stdout, "stdout"));
     let stderr_task = tokio::spawn(stream(stderr, "stderr"));
-    emit(json!({"kind":"started", "receipt":receipt, "base_revision":request.base_revision}));
     let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -205,19 +237,14 @@ async fn execute(group: &ProcessGroup, request: Request) -> Result<(), String> {
             ("timeout", time::timeout(Duration::from_secs(5), child.wait()).await.map_err(|_| "root wait timeout")?.map_err(|e| e.to_string())?)
         },
         _ = async {
-            while !OWNER_OUTPUT_LOST.load(Ordering::Relaxed) { time::sleep(Duration::from_millis(50)).await; }
+            while OUTPUT_FAILURE.get().is_none() { time::sleep(Duration::from_millis(50)).await; }
         } => {
             let (next, _) = apply_cancel_request(cancel); cancel = next;
             group.kill_all().map_err(|e| e.to_string())?;
             ("owner_loss", time::timeout(Duration::from_secs(5), child.wait()).await.map_err(|_| "root wait timeout")?.map_err(|e| e.to_string())?)
         },
     };
-    let stdout_drained = time::timeout(Duration::from_secs(2), stdout_task)
-        .await
-        .is_ok_and(|r| r.is_ok_and(|v| v));
-    let stderr_drained = time::timeout(Duration::from_secs(2), stderr_task)
-        .await
-        .is_ok_and(|r| r.is_ok_and(|v| v));
+    let (stdout_drained, stderr_drained) = tokio::join!(drain(stdout_task), drain(stderr_task));
     #[cfg(windows)]
     let root_gone = {
         use agentic_native_runner::windows_process_truth::{
@@ -264,9 +291,10 @@ async fn execute(group: &ProcessGroup, request: Request) -> Result<(), String> {
         stdout_drained,
         stderr_drained,
     }) == RunSafety::Safe
-        && !OWNER_OUTPUT_LOST.load(Ordering::Relaxed);
+        && trigger != "owner_loss"
+        && OUTPUT_FAILURE.get().is_none();
     use agentic_native_runner::runtime_failure_ledger::{
-        FailureLedger, HistoricalFailure, record_historical_failure,
+        FailureLedger, HistoricalFailure, record_cleanup_outcome, record_historical_failure,
     };
     let mut ledger = FailureLedger::new(&cancel.receipt_fingerprint);
     if !stdout_drained || !stderr_drained {
@@ -275,13 +303,13 @@ async fn execute(group: &ProcessGroup, request: Request) -> Result<(), String> {
     if survivor_observed {
         record_historical_failure(&mut ledger, HistoricalFailure::SurvivorObserved);
     }
-    emit(
-        json!({"kind":"terminal", "trigger":trigger, "exit_code":status.code(), "resource_state":if safe {"safe"} else {"unknown"}, "resource_lock":if safe {"releasable"} else {"held"}, "stdout_drained":stdout_drained, "stderr_drained":stderr_drained, "teardown_requested":cancel.teardown_requested, "failure_ledger":ledger}),
-    );
     if !safe {
-        return Err("resource truth unresolved; fixture must remain blocked".into());
+        record_cleanup_outcome(&mut ledger, group.kill_all().is_ok());
     }
-    Ok(())
+    let sent = emit(
+        json!({"kind":"terminal", "trigger":trigger, "exit_code":status.code(), "resource_state":if safe {"safe"} else {"unknown"}, "resource_lock":if safe {"releasable"} else {"held"}, "stdout_drained":stdout_drained, "stderr_drained":stderr_drained, "teardown_requested":cancel.teardown_requested, "failure_ledger":ledger, "output_failure":OUTPUT_FAILURE.get()}),
+    ).await;
+    Ok(safe && sent)
 }
 
 #[tokio::main]
@@ -301,26 +329,24 @@ async fn main() {
         let result = execute(&group, request).await;
         if result.is_err() {
             let cleanup_succeeded = group.kill_all().is_ok();
-            emit(json!({"kind":"cleanup", "kill_all_succeeded":cleanup_succeeded, "resource_state":"unknown", "resource_lock":"held"}));
+            emit(json!({"kind":"cleanup", "kill_all_succeeded":cleanup_succeeded, "resource_state":"unknown", "resource_lock":"held"})).await;
         }
         result
     }
     .await;
-    let failed = result.is_err();
+    let safe = matches!(result, Ok(true));
     if let Err(error) = result {
         emit(
             json!({"kind":"error", "error":error, "resource_state":"unknown", "resource_lock":"held"}),
-        );
+        ).await;
     }
-    let flushed = EVENTS
-        .get()
-        .is_some_and(|sender| sender.try_send(None).is_ok())
-        && writer.recv_timeout(Duration::from_secs(1)).is_ok();
-    std::process::exit(
-        if failed || !flushed || OWNER_OUTPUT_LOST.load(Ordering::Relaxed) {
-            1
-        } else {
-            0
-        },
-    );
+    let flushed = send_output(None).await
+        && time::timeout(OUTPUT_WAIT, writer)
+            .await
+            .is_ok_and(|result| result.is_ok());
+    std::process::exit(if !safe || !flushed || OUTPUT_FAILURE.get().is_some() {
+        1
+    } else {
+        0
+    });
 }
