@@ -234,6 +234,7 @@ test('real review and delivery keep the same package across rejection, retry and
   const accept = change(second.current, { packageHash: second.packageHash });
   resultReadable = false;
   assert.ok(!(await work.detail(id)).actions.includes('accept'));
+  assert.ok(!(await work.detail(id)).actions.includes('revise'));
   await assert.rejects(work.change(id, 'accept', accept), { code: 'WORK_ACTION_UNAVAILABLE' });
   resultReadable = true;
   await work.change(id, 'accept', accept);

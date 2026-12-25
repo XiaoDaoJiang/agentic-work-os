@@ -63,9 +63,9 @@ test('revision starts in a separate directory with the prior text and files, pre
   const {executor,execute,decide}=fixture(t,run=>{
     if (!run.input_snapshot.task.work.parentRunId)
       return 'require("node:fs").writeFileSync("day.txt","first");console.log(JSON.stringify({type:"answer",text:"第一版"}))';
-    const invocation=JSON.parse(run.input_snapshot.execution.argv[1]);
-    assert.match(invocation.prompt,/第一版/);
-    assert.match(invocation.prompt,/修改时间/);
+    const prompt=readFileSync(join(run.input_snapshot.execution.workspace_path,'..','instruction.txt'),'utf8');
+    assert.match(prompt,/第一版/);
+    assert.match(prompt,/修改时间/);
     return 'const fs=require("node:fs");require("node:assert/strict").equal(fs.readFileSync("day.txt","utf8"),"first");fs.writeFileSync("day.txt","updated");console.log(JSON.stringify({type:"answer",text:"第二版"}))';
   });
   const first=await execute('制作卡片');

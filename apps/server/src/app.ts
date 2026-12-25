@@ -79,7 +79,10 @@ export async function createApplication(options: ApplicationOptions) {
       }
     },
     progress: run => workProgress(run, store.getRunEvidence(run.id).output),
-    isCleaned: run => !existsSync(run.input_snapshot.execution!.workspace_path),
+    isCleaned: run => {
+      const dir = run.input_snapshot.execution!.workspace_path;
+      return !existsSync(dir) && !existsSync(dir + '.cleanup');
+    },
     examples, demoResult, demoSteps
   });
   const capabilities = () => {

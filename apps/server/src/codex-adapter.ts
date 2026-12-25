@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,14 +23,19 @@ export function resolveCodexExecutable(searchPath = process.env.PATH ?? ''): str
   throw new Error('未找到 Codex 原生 exe。诊断不执行 cmd/PowerShell shim。');
 }
 
-export function codexInvocation(cwd: string, prompt: string, model: string, executable: string) {
+export function promptHash(text: string) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+export function codexInvocation(cwd: string, prompt: string, model: string, executable: string, via: 'inline' | 'file' = 'inline') {
   if (!path.isAbsolute(cwd) || cwd.includes('\0')) throw new Error('cwd must be an absolute path');
   if (!prompt.trim() || prompt.includes('\0')) throw new Error('prompt is required and must be NUL-free');
   if (typeof model !== 'string' || !model.trim() || model.includes('\0')) throw new Error('model is required and must be NUL-free');
   if (typeof executable !== 'string' || !path.isAbsolute(executable) || executable.includes('\0')) throw new Error('executable must be absolute and NUL-free');
   return {
     program: process.execPath,
-    argv: [fileURLToPath(new URL('./codex-app-server-driver.js', import.meta.url)), JSON.stringify({ cwd, prompt, model, executable })],
+    argv: [fileURLToPath(new URL('./codex-app-server-driver.js', import.meta.url)),
+      JSON.stringify({cwd, ...(via === 'file' ? {promptHash: promptHash(prompt)} : {prompt}), model, executable})],
     cwd,
     environmentPolicy: 'allowlist' as const,
     inheritNames: ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'CODEX_HOME'],

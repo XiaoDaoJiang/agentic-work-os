@@ -109,10 +109,13 @@ export class WorkService {
       notice = '这次工作使用的本机配置已变化。你仍可查看历史，暂时无法操作这份成果。';
     } else if (run.terminal_reason === 'work_result_missing') {
       notice = '没有收到正文或文件，请换个说法后重试。';
-    } else if ((attempt.state === 'ready' || attempt.state === 'accepted') && !result) {
+    } else if (['ready','accepted','rejected'].includes(attempt.state) && !result) {
       notice = '本次成果暂时无法读取，请保留记录并检查本机成果。';
     } else if (run.state === 'waiting_review') {
-      notice = '请先验收、继续修改或退回这次成果，再开始其他工作。';
+      const check = this.store.getRunEvidence(run.id).verification;
+      notice = check?.version_match !== 'match' ? '检查期间文件发生变化。请退回这次结果或继续修改。'
+        : check.outcome !== 'passed' ? '文件检查未通过。请仔细核对成果后再决定。'
+        : '请先验收、继续修改或退回这次成果，再开始其他工作。';
     } else if (run.state === 'failed') {
       notice = run.terminal_reason === 'agent_timeout' ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
         : '这次未能完成。请检查本机 Codex 的连接和登录状态，或调整要求后再试。';
@@ -334,7 +337,8 @@ export class WorkService {
     if (!latest) return actions;
     if (work.archivedAt) return [...actions, 'restore'];
     if (run.state !== 'waiting_review') actions.push('archive');
-    if (canStart && (demo || realAccess && (attempt.state !== 'ready' || reviewable))) actions.push('revise');
+    const retryable = ['failed','cancelled','interrupted'].includes(attempt.state);
+    if (canStart && (result || retryable) && (demo || realAccess)) actions.push('revise');
     if (attempt.state === 'ready') {
       if (demo || reviewable) actions.push('reject');
       if (result && (demo || reviewable && canStart && this.store.getRunEvidence(run.id).verification?.version_match === 'match')) actions.push('accept');

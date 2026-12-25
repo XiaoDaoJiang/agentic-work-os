@@ -153,7 +153,8 @@ export class RealExecutor {
                 }
             }
             const prompt = task.work ? workPrompt(task, previous?.summary) : this.prompt(task);
-            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable);
+            if (task.work) writeFileSync(join(directory,'instruction.txt'),prompt,{flag:'wx'});
+            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable,task.work?'file':'inline');
             if (Buffer.byteLength(JSON.stringify(invocation.argv)) > 50000)
                 throw new ApiError(400, 'INPUT_TOO_LARGE', '当前执行输入超出原生请求大小限制');
             execution.driver_program = invocation.program;

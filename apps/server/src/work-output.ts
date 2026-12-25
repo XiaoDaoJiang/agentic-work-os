@@ -57,6 +57,7 @@ export function workProgress(run: Run, frames: Frames): WorkStep[] {
   const steps: WorkStep[] = [{label:'已收到要求',status:'complete'}];
   for (const {type, text} of messages(frames)) {
     if (type === 'activity' && text) steps.push({label:text.slice(0, 180),status:'complete'});
+    if (type === 'answer' && text) steps.push({label:'已收到 Codex 的最终回答',status:'complete'});
   }
   if (run.state === 'running') {
     const label = run.phase === 'prepare' ? '准备独立工作目录' : run.phase === 'agent' ? 'Codex 正在处理' : '核对文件并保存成果';
