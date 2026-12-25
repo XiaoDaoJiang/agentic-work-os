@@ -93,7 +93,7 @@ test('G1 default denies absent, incomplete, stale and tampered evidence', t => {
         assert.equal(readExecutionProfile(file), null);
     }
 });
-for (const gate of ['G1', 'G2']) test(`${gate} binds activation to the current Node executable path and bytes`, t => {
+function localEvidence(t) {
     const { directory } = fixture(t);
     const g1File = join(directory, 'node-g1.json'), g2File = join(directory, 'node-g2.json');
     const nodeIdentity = { node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath) };
@@ -103,11 +103,55 @@ for (const gate of ['G1', 'G2']) test(`${gate} binds activation to the current N
     assert.ok(profile);
     const g2 = { schema: 'fmvp-g2-v1', activation: 'passed', source_identity: profile.source_identity, executable_sha256: g1.executable_sha256, helper_sha256: g1.helper_sha256, node: process.version, ...nodeIdentity, os_release: release(), platform: 'win32/x64', verification_shell_sha256: g1.verification_shell_sha256, model: g1.model, cases: Object.fromEntries(g2Cases.map(name => [name, 'passed'])) };
     writeFileSync(g2File, JSON.stringify(g2));
+    return { directory, g1File, g2File, g1, g2, profile };
+}
+for (const gate of ['G1', 'G2']) test(`${gate} binds activation to the current Node executable path and bytes`, t => {
+    const { g1File, g2File, g1, g2, profile } = localEvidence(t);
     const read = () => gate === 'G1' ? readExecutionProfile(g1File) : readReviewProfile(profile, g2File);
     assert.ok(read());
     for (const patch of [{ node_executable_sha256: '0'.repeat(64) }, { node_executable: process.execPath + '.other' }, { node_executable: undefined, node_executable_sha256: undefined }]) {
         writeFileSync(gate === 'G1' ? g1File : g2File, JSON.stringify({ ...(gate === 'G1' ? g1 : g2), ...patch }));
         assert.equal(read(), null);
+    }
+});
+
+test('each capability read verifies the agent once and notices later changes without a restart', async t => {
+    const { default: fs } = await import('node:fs');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const { directory, g1File, g2File, g1, g2 } = localEvidence(t);
+    const agent = join(directory, 'local-agent');
+    writeFileSync(agent, 'fixture');
+    const digest = sha256File(agent);
+    writeFileSync(g1File, JSON.stringify({ ...g1, executable: agent, executable_sha256: digest }));
+    const review = { ...g2, executable_sha256: digest };
+    writeFileSync(g2File, JSON.stringify(review));
+    const app = await createApplication({ databasePath: join(directory, 'app.sqlite'), port: 0, g1EvidencePath: g1File, g2EvidencePath: g2File });
+    const read = fs.readFileSync;
+    let reads = 0;
+    fs.readFileSync = (file, ...args) => {
+        if (file === agent) reads++;
+        return read(file, ...args);
+    };
+    syncBuiltinESMExports();
+    async function capabilities() {
+        reads = 0;
+        const value = await (await fetch(app.origin + '/api/capabilities')).json();
+        assert.equal(reads, 1);
+        return [value.real_execution, value.accept, value.accepted_delivery];
+    }
+    try {
+        assert.deepEqual(await capabilities(), [true, true, true]);
+        writeFileSync(g2File, JSON.stringify({ ...review, executable_sha256: g2.executable_sha256 }));
+        assert.deepEqual(await capabilities(), [true, false, false]);
+        writeFileSync(g2File, JSON.stringify(review));
+        writeFileSync(agent, 'changed');
+        assert.deepEqual(await capabilities(), [false, false, false]);
+        writeFileSync(agent, 'fixture');
+        assert.deepEqual(await capabilities(), [true, true, true]);
+    } finally {
+        fs.readFileSync = read;
+        syncBuiltinESMExports();
+        await app.close();
     }
 });
 
