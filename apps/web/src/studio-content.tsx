@@ -132,10 +132,7 @@ function FilePreview({ file }: { file: Output }) {
   const [failed, setFailed] = useState(false);
   const mime = (file.mimeType.split(';')[0] ?? '').trim().toLowerCase();
   if (!failed && imageTypes.has(mime)) {
-    return <figure className="image-preview">
-      <img src={`data:${mime};base64,${file.base64}`} alt={file.name} onError={() => setFailed(true)} />
-      <figcaption>{file.name}</figcaption>
-    </figure>;
+    return <img className="image-preview" src={`data:${mime};base64,${file.base64}`} alt={file.name} onError={() => setFailed(true)} />;
   }
   if (mime.startsWith('text/') || textExtension.test(file.name)) {
     if (file.base64.length > 400_000) return <p className="preview-message">文件较大，下载后查看全文。</p>;
@@ -151,8 +148,8 @@ function FilePreview({ file }: { file: Output }) {
   return <p className="preview-message">此文件可以下载后在本地打开。</p>;
 }
 
-export function ResultContent({ result }: { result: WorkResult }) {
-  const [index, setIndex] = useState(() => result.outputs.findIndex(output => imageTypes.has(output.mimeType)));
+export function ResultContent({ result, preferSummary }: { result: WorkResult; preferSummary: boolean }) {
+  const [index, setIndex] = useState(() => preferSummary ? -1 : result.outputs.findIndex(output => imageTypes.has(output.mimeType)));
   const file = result.outputs[index];
   return <>
     {result.outputs.length > 0 && <div className="file-tabs" role="group" aria-label="成果文件">

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { FormEvent, MouseEvent, ReactNode } from 'react';
+import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { WorkAction, WorkDetail, WorkInput, WorkList, WorkMode, WorkState } from '../../server/src/work-contract';
 import { ResultContent } from './studio-content';
 import type { DownloadChoice } from './studio-content';
@@ -11,7 +11,6 @@ const paths = {
   terminal: 'm6 8 4 4-4 4 M13 16h5 M4 5h16v14H4z',
   arrow: 'M4 12h15 m-6-6 6 6-6 6',
   corner: 'M6 18 18 6 M8 6h10v10',
-  back: 'M19 12H5 m6 6-6-6 6-6',
   chevron: 'm9 6 6 6-6 6',
   down: 'm6 9 6 6 6-6',
   pen: 'm4 16 11-11 4 4L8 20H4z M13 7l4 4',
@@ -49,7 +48,16 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
 });
 
 function stateLabel(state: WorkState, mode: WorkMode) {
-  return state === 'accepted' && mode === 'demo' ? '演示已确认' : labels[state];
+  if (mode === 'demo' && state === 'ready') return '等你确认';
+  if (mode === 'demo' && state === 'accepted') return '演示已确认';
+  return labels[state];
+}
+
+function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
 }
 
 function heading(title: string) {
@@ -96,7 +104,7 @@ export function Sidebar({ list, route, navigate }: {
     <div className="rail-head">
       <Link href="/" navigate={go} className="brand" label="Agentic Work OS 首页">
         <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-        <span>工作台<small>Agentic Work OS</small></span>
+        <span>本地工作台<small>Agentic Work OS</small></span>
       </Link>
       <nav className="rail-nav" aria-label="工作分类">
         <Link href="/" navigate={go} className="nav-item new-work" selected={newWork}><Icon name="compose" />新工作</Link>
@@ -109,10 +117,10 @@ export function Sidebar({ list, route, navigate }: {
     <nav id="records" className={`rail-records${mobileHistory ? ' is-open' : ''}`} aria-label="工作记录">
       <h2>工作记录</h2>
       {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
-      {works.map(work => <Link key={work.id} href={workHref(work.id)} navigate={go} label={work.title} selected={route.workId === work.id}
+      {works.map(work => <Link key={work.id} href={workHref(work.id)} navigate={go} selected={route.workId === work.id}
           className="record-item">
         <span title={work.title}>{work.title}</span>
-        {status(work.state, work.mode)}
+        <span className="record-meta">{work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}{status(work.state, work.mode)}</span>
       </Link>)}
     </nav>
     <a href="/?view=code" className="rail-foot"><Icon name="terminal" /><span>代码工作台</span><Icon name="corner" /></a>
@@ -124,9 +132,9 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   return <section className="archive-page">
     <div className="page-heading"><h1>已归档</h1><p>这里可以找回归档的工作和每次成果。</p></div>
     {works.length ? <ul className="archive-list">{works.map(work => <li key={work.id}>
-      <Link href={workHref(work.id)} navigate={navigate} label={work.title}>
+      <Link href={workHref(work.id)} navigate={navigate}>
         <span className="row-icon"><Icon name="archive" /></span>
-        <span className="archive-name"><strong>{work.title}</strong><small>{work.archivedAt && dateLabel(work.archivedAt)} 归档</small></span>
+        <span className="archive-name"><strong>{work.title}</strong><small>{work.mode === 'demo' ? '演示' : '本机 Codex'} · {work.archivedAt && dateLabel(work.archivedAt)} 归档</small></span>
         {status(work.state, work.mode)}<Icon name="chevron" />
       </Link>
     </li>)}</ul> : <div className="empty-state">
@@ -156,9 +164,8 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
   }
   return <section className="composer-page">
     <div className="page-heading home-heading">
-      <div className="heading-mark" aria-hidden="true"><i /><i /><i /></div>
       <h1>你想完成什么？</h1>
-      <p>用一句话交代目标，稍后回来查看进展和成果。</p>
+      <p>写下目标，稍后从「工作记录」查看进展。</p>
     </div>
     {list?.busy && <div className="notice busy-note" role="status"><Icon name="info" /><p>已有工作在进行或等待处理。</p>
       {list.activeWorkId
@@ -167,15 +174,10 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
     </div>}
     <form onSubmit={submit} className="compose-form">
       <label htmlFor="instruction" className="sr-only">你想完成什么？</label>
-      <textarea id="instruction" ref={input} rows={4} maxLength={4000} aria-keyshortcuts="Control+Enter Meta+Enter"
-        placeholder="例如：帮我做一份周末出游计划，包含路线、预算和下雨时的备选安排。"
+      <textarea id="instruction" ref={input} rows={4} maxLength={4000} aria-keyshortcuts="Control+Enter Meta+Enter" aria-describedby="mode-note"
+        placeholder="比如，帮我安排一个轻松的周末，列出路线、预算和雨天备选。"
         value={instruction} readOnly={!!pending} onChange={event => onDraft({instruction:event.target.value})}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }
-        }} />
+        onKeyDown={submitShortcut} />
       <div className="compose-actions">
         <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
           <button type="button" aria-pressed={mode === 'demo'} disabled={!!pending} onClick={()=>setMode('demo')}>演示</button>
@@ -191,15 +193,15 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
         </div>
       </div>
     </form>
-    <p className="mode-note" id="mode-note">
+    <p className="mode-note" id="mode-note" role="status">
       <Icon name="info" />
       {mode === 'codex' ? 'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。'
         : !sessionReady ? '正在检查本机能否使用 Codex…'
-        : available ? '演示只用示例和模板。要完成自己的工作，请选择本机 Codex。'
-        : '本机尚未启用 Codex。可以先用下方示例体验整个过程。'}
+        : <span>{instruction.trim() && !exampleId ? '演示会把你的要求整理成一张待填写的行动卡。' : '演示只展示预设内容。'}
+          {available ? '要实际完成工作，请选择「本机 Codex」。' : '本机暂未启用 Codex。'}</span>}
     </p>
     <section className="examples" aria-label="示例">
-      <div className="section-heading"><h2>从示例开始</h2><span>选择后可以编辑</span></div>
+      <div className="section-heading"><h2>从示例开始</h2><span>点击填入，可编辑</span></div>
       <div className="example-grid">
         {list?.examples.map(item => <button type="button" key={item.id} className="example"
           disabled={!!pending} onClick={() => { onDraft({instruction:item.instruction,exampleId:item.id}); input.current?.focus(); }}>
@@ -225,24 +227,34 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
   const [revision, setRevision] = useState('');
   const [openDownload, setOpenDownload] = useState(false);
+  const reviseButton = useRef<HTMLButtonElement>(null);
+  const downloadButton = useRef<HTMLButtonElement>(null);
   const latest = current.id === work.latestRunId;
   const demo = work.mode === 'demo';
   const busy = !!pending || refreshError;
   const can = (action: WorkAction) => actions.includes(action);
   const version = history.findIndex(attempt => attempt.id === current.id) + 1;
+  const editing = editor === 'revise' && can('revise');
+
+  function closeRevision() {
+    setEditor(undefined);
+    reviseButton.current?.focus();
+  }
 
   function download(choice: DownloadChoice) {
+    if (openDownload) downloadButton.current?.focus();
     setOpenDownload(false);
     onAction('download', undefined, choice);
   }
 
   return <section className="work-page">
-    <Link href={work.archivedAt ? '/?archive=1' : '/'} navigate={navigate} className="plain-link back-link"><Icon name="back" />{work.archivedAt ? '已归档' : '新工作'}</Link>
     <div className="work-heading">
-      <div className="work-meta"><span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>{status(current.state, work.mode)}
+      <div className="work-meta" role="status"><span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>{status(current.state, work.mode)}
         {work.archivedAt && <span className="archived-label"><Icon name="archive" />已归档</span>}</div>
       <h1>{heading(work.title)}</h1>
-      <p>第 {version} 次工作 · {dateLabel(current.createdAt)}</p>
+      <p>第 {version} 次 · {dateLabel(current.createdAt)}
+        {!latest && <Link className="plain-link latest-link" href={workHref(work.id)} navigate={navigate}>查看最新版本<Icon name="arrow" /></Link>}
+      </p>
     </div>
     {notice && <div className="notice work-notice" role="status"><Icon name="info" /><p>{notice}</p></div>}
     <div className="work-layout">
@@ -251,56 +263,62 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
           <summary><Icon name="work" />{version === 1 ? '工作要求' : '最初的要求'}<Icon name="down" /></summary>
           <p>{history[0]?.instruction ?? current.instruction}</p>
         </details>
-        {version > 1 && <p className="revision-caption">{current.instruction}</p>}
+        {version > 1 && <p className="revision-caption"><strong>本次要求</strong><span>{current.instruction}</span></p>}
         <section className="result-panel" aria-labelledby="result-heading">
           <header className="panel-heading"><h2 id="result-heading">成果</h2>
             {result?.summary && can('download') && <button type="button" className="button button-quiet copy-text"
-              disabled={busy} onClick={()=>download({kind:'copy'})}>复制正文</button>}
+              disabled={busy} onClick={()=>download({kind:'copy'})}>{result.outputs.length ? '复制总结' : '复制正文'}</button>}
             {result && can('download') && <div className="download-wrap" onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setOpenDownload(false);
             }} onKeyDown={event => {
               if (event.key === 'Escape') {
                 setOpenDownload(false);
-                event.currentTarget.querySelector('button')?.focus();
+                downloadButton.current?.focus();
               }
             }}>
-              <button type="button" className="button button-quiet" disabled={busy} aria-expanded={openDownload}
+              <button ref={downloadButton} type="button" className="button button-quiet" disabled={busy} aria-expanded={openDownload}
                 onClick={() => setOpenDownload(value => !value)}><Icon name="download" />{pending === 'download' ? '正在准备…' : '下载'}</button>
               {openDownload && <div className="download-options" role="group" aria-label="下载内容">
-                <button type="button" onClick={() => download({ kind: 'summary' })}>总结（Markdown）</button>
                 {result.outputs.map(file => <button type="button" key={file.name} onClick={() => download({ kind: 'file', name: file.name })}>{file.name}</button>)}
+                {result.summary.trim() && <button type="button" onClick={() => download({ kind: 'summary' })}>文字总结（.md）</button>}
                 <button type="button" onClick={() => download({ kind: 'all' })}>完整结果（JSON）</button>
               </div>}
             </div>}
           </header>
-          {result ? <ResultContent result={result} /> : <div className="empty-state result-empty">
+          {result ? <ResultContent result={result} preferSummary={demo && version > 1} /> : <div className="empty-state result-empty">
             <Icon name={current.state === 'running' ? 'layers' : 'file'} />
             <strong>{current.state === 'running' ? '正在准备成果' : '这次没有可读成果'}</strong>
-            {current.state === 'running' && <p>你可以稍后回到这项工作。</p>}
+            {current.state === 'running' && <p>稍后可从「工作记录」回来查看。</p>}
+            {can('revise') && <p>选择「继续修改」，补充要求后再试。</p>}
           </div>}
         </section>
-        {actions.some(action => action !== 'download') && <div className="work-actions">
+        {actions.some(action => action !== 'download') && <div className={editing || editor === 'cleanup' ? 'work-actions' : 'work-actions docked'}>
           {can('cancel') && <button type="button" className="button button-quiet" disabled={busy} onClick={() => onAction('cancel')}><Icon name="stop" />停止工作</button>}
           {(['archive', 'restore', 'reject', 'cleanup'] as const).filter(can).map(action =>
-            <button type="button" className="button button-quiet" key={action} disabled={busy}
+            <button type="button" className="button button-quiet" key={action} disabled={busy || editing}
               onClick={() => action === 'cleanup' ? setEditor('cleanup') : onAction(action)}>{secondaryActions[action]}</button>)}
           <div className="primary-actions">
-            {can('revise') && <button type="button" className="button button-secondary" disabled={busy}
-              onClick={() => setEditor(editor === 'revise' ? undefined : 'revise')} aria-expanded={editor === 'revise'}><Icon name="pen" />继续修改</button>}
-            {can('accept') && <button type="button" className="button button-primary" disabled={busy}
+            {can('revise') && <button ref={reviseButton} type="button" className="button button-secondary" disabled={busy}
+              onClick={() => setEditor(editing ? undefined : 'revise')} aria-expanded={editing}><Icon name="pen" />继续修改</button>}
+            {can('accept') && <button type="button" className="button button-primary" disabled={busy || editing}
               onClick={() => onAction('accept')}><Icon name="check" />{demo ? '确认演示' : '验收成果'}</button>}
           </div>
         </div>}
-        {editor === 'revise' && can('revise') && <form className="action-panel" onSubmit={event => {
+        {editing && <form className="action-panel" onSubmit={event => {
           event.preventDefault();
-          if (revision.trim()) onAction('revise', revision.trim());
+          if (!busy && revision.trim()) onAction('revise', revision.trim());
         }}>
           <label htmlFor="revision">这次想改什么？</label>
-          <p>{demo ? '演示可以试试「精简一点」「提炼要点」或「改成表格」。' : current.state === 'ready'
+          <p id="revision-note">{demo ? '可以试试「精简一点」「提炼要点」或「改成表格」。' : current.state === 'ready'
             ? '本次成果会标为退回。Codex 将按你的要求做出新版本，原版仍可查看。'
             : 'Codex 会开始新的一次处理，之前的成果仍可查看。'}</p>
-          <textarea id="revision" rows={3} maxLength={4000} autoFocus placeholder="写下要调整或补充的地方…" value={revision} onChange={event => setRevision(event.target.value)} />
-          <div><button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditor(undefined)}>收起</button>
+          <textarea id="revision" rows={3} maxLength={4000} autoFocus readOnly={!!pending} aria-describedby="revision-note"
+            aria-keyshortcuts="Control+Enter Meta+Enter Escape" placeholder="写下要调整或补充的地方…" value={revision}
+            onChange={event => setRevision(event.target.value)} onKeyDown={event => {
+              if (event.key === 'Escape' && !pending && !event.nativeEvent.isComposing) closeRevision();
+              else submitShortcut(event);
+            }} />
+          <div><button type="button" className="button button-quiet" disabled={busy} onClick={closeRevision}>收起</button>
             <button type="submit" className="button button-primary" disabled={busy || !revision.trim()}>{demo ? '开始修改（演示）' : '开始修改'}</button></div>
         </form>}
         {editor === 'cleanup' && can('cleanup') && <div className="action-panel">
@@ -314,7 +332,7 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
         <section className="timeline">
           <h2>工作进展</h2>
           {progress.length ? <ol>{progress.map((step, index) => <li key={index} className={`step step-${step.status}`}>
-            <span className="step-symbol" aria-label={step.status === 'active' ? '进行中' : step.status === 'error' ? '异常' : '已完成'}>
+            <span className="step-symbol" role="img" aria-label={step.status === 'active' ? '进行中' : step.status === 'error' ? '异常' : '已完成'}>
               {step.status === 'complete' ? <Icon name="check" /> : step.status === 'error' ? '!' : <i />}
             </span><span>{step.label}</span>
           </li>)}</ol> : <p>尚无进度记录。</p>}
@@ -328,7 +346,6 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
               {status(attempt.state, work.mode)}
             </Link>
           </li>)}</ol>
-          {!latest && <Link className="plain-link latest-link" href={workHref(work.id)} navigate={navigate}>查看最新版本<Icon name="arrow" /></Link>}
         </section>
       </aside>
     </div>

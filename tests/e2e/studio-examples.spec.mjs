@@ -41,12 +41,18 @@ test('each of the eight examples can be opened, reviewed and saved from the actu
         await expect(art).toHaveAttribute('aria-pressed','true');
         const poster=page.getByRole('img',{name:'seaside-book-swap.svg'});
         await expect.poll(()=>poster.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+        await expect(button('复制总结')).toBeVisible();
         await expect(button('确认演示')).toBeInViewport({ratio:1});
         await shot('poster');
         await page.setViewportSize({width:375,height:812});
         await fit();
+        await expect(poster).toBeInViewport({ratio:1});
         await expect(button('继续修改')).toBeInViewport({ratio:1});
         await shot('poster-mobile');
+        await page.setViewportSize({width:320,height:684});
+        await fit();
+        await expect(poster).toBeInViewport({ratio:1});
+        await expect(button('确认演示')).toBeInViewport({ratio:1});
         await page.setViewportSize({width:1440,height:900});
       }
       if(example.category==='编程') {
@@ -211,6 +217,12 @@ test('a failed edit stays visible and can be retried with the keyboard on a phon
     await page.getByRole('link', {name:/第 1 次/}).click();
     await expect(page.getByRole('link', {name:'查看最新版本'})).toBeInViewport();
     await expect(button('确认演示')).toHaveCount(0);
+    await page.getByRole('link', {name:'查看最新版本'}).click();
+    await button('确认演示').click();
+    await expect(page.getByRole('main').getByText('演示已确认', {exact:true}).first()).toBeInViewport();
+    await button('归档').click();
+    await expect(page.getByRole('main')).toBeFocused();
+    await expect(page.getByRole('main').getByText('已归档', {exact:true}).last()).toBeInViewport();
   } finally {
     await page.close();
     await server.close();

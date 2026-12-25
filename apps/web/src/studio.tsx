@@ -39,13 +39,8 @@ function message(error: unknown) {
     ? error.message : '无法连接本地服务，请检查服务是否正在运行。';
 }
 
-const actionMessages: Record<WorkAction, string> = {
+const actionMessages: Partial<Record<WorkAction, string>> = {
   cancel: '已请求停止，正在等待本次工作结束。',
-  revise: '已开始修改。',
-  accept: '已确认当前成果。',
-  reject: '已退回当前成果。',
-  archive: '工作已归档。',
-  restore: '工作已移出归档。',
   cleanup: '已移走本地副本，原有成果和记录仍可查看。',
   download: '文件已交给浏览器下载。',
 };
@@ -73,6 +68,7 @@ function App() {
   const inFlight = useRef(false);
   const retryIds = useRef(new Map<string, string>());
   const main = useRef<HTMLElement>(null);
+  const actionFocus = useRef<Element | null>(null);
   const focusPage = useRef(false);
   const { workId, runId, archive } = route;
   const current = detail?.work.id === workId &&
@@ -83,10 +79,15 @@ function App() {
     setRefresh(value => value + 1);
   }
 
+  function focusMain() {
+    main.current?.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+  }
+
   function navigate(href: string) {
     const url = new URL(href, window.location.href);
     if (url.search === window.location.search) {
-      main.current?.focus();
+      focusMain();
       return;
     }
     focusPage.current = true;
@@ -113,10 +114,21 @@ function App() {
 
   useEffect(() => {
     if (!focusPage.current) return;
-    main.current?.focus();
-    window.scrollTo(0, 0);
+    focusMain();
     focusPage.current = false;
   }, [route]);
+
+  useEffect(() => {
+    if (!pending && (actionError || feedback) && document.activeElement === document.body && actionFocus.current instanceof HTMLElement) {
+      actionFocus.current.focus({preventScroll: true});
+    }
+  }, [pending, actionError, feedback]);
+
+  useEffect(() => {
+    if (!feedback || feedback === actionMessages.cancel) return;
+    const timer = window.setTimeout(() => setFeedback(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   useEffect(() => {
     let mounted = true;
@@ -179,6 +191,7 @@ function App() {
   async function write(path: string, data: Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>, action: WorkAction | 'create', choice?: DownloadChoice) {
     if (inFlight.current) return;
     inFlight.current = true;
+    actionFocus.current = document.activeElement;
     setPending(action);
     setActionError('');
     setFeedback('');
@@ -203,9 +216,11 @@ function App() {
       if (window.location.search === destination) {
         if (next) {
           if (action === 'create' || action === 'revise') navigate(workHref(next.work.id));
+          else focusMain();
           setDetail(next);
         }
-        setFeedback(choice?.kind === 'copy' ? '已复制正文。' : action === 'create' ? '工作已开始。' : actionMessages[action]);
+        if (choice?.kind === 'copy') setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
+        else if (action !== 'create') setFeedback(actionMessages[action] ?? '');
       }
       refreshData();
     } catch (error) {
@@ -239,25 +254,24 @@ function App() {
   const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
   const dataError = detailError || readError || sessionError;
   const announcement = feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
-  const showFeedback = ['已复制正文。', actionMessages.download, actionMessages.cleanup, actionMessages.cancel].includes(announcement);
   return <div className="studio-shell">
     <a className="skip-link" href="#main">跳到主要内容</a>
     <Sidebar list={list} route={route} navigate={navigate} />
     <main className="studio-main" id="main" tabIndex={-1} ref={main}>
       <header className="topbar">
-        <div className="breadcrumb">{workId ? <><Icon name="work" /><span>工作记录</span>{current && <><Icon name="chevron" /><span>{current.work.title}</span></>}</>
+        <div className="breadcrumb">{workId ? <><Icon name="work" /><span>{current?.work.archivedAt ? '已归档' : '工作记录'}</span>{current && <><Icon name="chevron" /><span>{current.work.title}</span></>}</>
           : archive ? <><Icon name="archive" /><span>已归档</span></> : <><Icon name="compose" /><span>新工作</span></>}</div>
-        <div className="connection" title={readError ? '无法读取工作列表' : '连接到本机工作台'}>
-          <i className={readError ? 'offline' : list ? 'online' : ''} />
-          <span>{readError ? '连接异常' : list ? '本地工作台' : '正在连接'}</span>
+        <div className="connection">
+          <i className={dataError ? 'offline' : list ? 'online' : ''} />
+          <span>{dataError ? '读取异常' : list ? '本地工作台' : '正在连接'}</span>
         </div>
       </header>
       <div className={workId ? 'page page-work' : 'page'}>
-        {dataError && <div className="notice notice-error" role={actionError ? undefined : 'alert'}>
-          <Icon name="info" /><p>{dataError}</p><button type="button" className="plain-link" onClick={retryRead}>重试</button>
+        {(actionError || dataError) && <div className="notice notice-error" role="alert">
+          <Icon name="info" /><p>{dataError || actionError}</p>
+          {dataError && <button type="button" className="plain-link" onClick={retryRead}>重新读取</button>}
         </div>}
-        {actionError && <div className="notice notice-error" role="alert"><Icon name="info" /><p>{actionError}</p></div>}
-        <div className={showFeedback ? 'download-feedback' : 'sr-only'} role="status">{announcement}</div>
+        <div className="action-feedback" role="status">{!dataError && announcement}</div>
         {workId ? current ? <WorkView key={current.current.id} detail={current} navigate={navigate}
           pending={pending} onAction={onAction} refreshError={Boolean(detailError || readError)} />
           : !detailError && <p className="loading-note">正在读取工作…</p>
