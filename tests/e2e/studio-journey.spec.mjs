@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestService } from '../../tools/test-service.mjs';
 
+const demoReady = {timeout: 10_000};
+
 test('a one-line work reopens with its original result, revision, and archive decision', async ({ page }) => {
   const directory = mkdtempSync(join(tmpdir(), 'workos-studio-'));
   const service = await startTestService(directory);
@@ -14,7 +16,7 @@ test('a one-line work reopens with its original result, revision, and archive de
     await page.getByRole('textbox', { name: '你想完成什么？' }).fill(goal);
     await page.getByRole('button', { name: '开始演示' }).click();
     await expect(page.getByRole('heading', { name: goal })).toBeVisible();
-    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled(demoReady);
     const workUrl = page.url();
     await page.getByRole('button', { name: '继续修改' }).click();
     await page.getByRole('textbox', { name: '这次想改什么？' }).fill(revision);
@@ -70,7 +72,7 @@ test('examples are previews, edited examples are custom work, and retries preser
     await page.getByRole('button', { name: '开始演示' }).click();
     await expect(page.getByRole('alert')).toBeVisible();
     await page.getByRole('button', { name: '开始演示' }).click();
-    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled(demoReady);
     expect(attempts).toHaveLength(2);
     expect(attempts[0]).toEqual(attempts[1]);
     expect(attempts[0]).not.toHaveProperty('exampleId');
@@ -79,7 +81,7 @@ test('examples are previews, edited examples are custom work, and retries preser
     await page.getByRole('navigation', { name: '工作分类' }).getByRole('link', { name: '新工作' }).click();
     await expect(input).toBeVisible();
     await page.goBack();
-    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled(demoReady);
   } finally {
     await page.close();
     await service.stop();

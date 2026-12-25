@@ -157,3 +157,23 @@ test('long requests use a short heading and retain the complete request',async (
     await server.close();
   }
 });
+
+test('a compact phone displays a revision as a table with readable headers',async ({page})=>{
+  const server=await studio();
+  try {
+    await page.setViewportSize({width:320,height:684});
+    await page.goto(server.origin);
+    await page.getByRole('button',{name:/安排一个不赶路/}).click();
+    await page.getByRole('button',{name:'开始演示'}).click();
+    await page.getByRole('button',{name:'继续修改'}).click();
+    await page.getByRole('textbox',{name:'这次想改什么？'}).fill('改成表格');
+    await page.getByRole('button',{name:'开始修改（演示）'}).click();
+    const header=page.getByRole('columnheader',{name:'要点'});
+    await expect(header).toBeVisible();
+    expect(await header.evaluate(th=>th.getBoundingClientRect().width)).toBeGreaterThanOrEqual(50);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});

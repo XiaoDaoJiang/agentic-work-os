@@ -224,9 +224,9 @@ kbd { font-size: 11px; padding: 1px 4px; background: #f4f1eb; border: 1px solid 
 .rich-text code:not(pre code) { padding: 1px 4px; border-radius: 4px; background: #f1eee6; color: #7a3e2e; }
 .rich-text hr { width: 100%; margin: 3px 0; border: 0; border-top: 1px solid var(--line); }
 .rich-text blockquote { margin: 0; padding: 4px 0 4px 11px; border-left: 3px solid #d2a58e; color: var(--soft-ink); }
-.table-scroll { overflow: auto; }
+.table-scroll { min-width: 0; overflow: auto; }
 .rich-text table { width: 100%; border-collapse: collapse; }
-.rich-text th, .rich-text td { text-align: left; padding: 5px 8px; border: 1px solid var(--line); }
+.rich-text th, .rich-text td { min-width: 4.5em; vertical-align: top; text-align: left; padding: 5px 8px; border: 1px solid var(--line); }
 .rich-text th { background: #f3f0e9; }
 .code-preview { margin: 0; max-width: 100%; max-height: 420px; overflow: auto; border-radius: 6px; padding: 12px; background: #2e2b26; color: #f6f0e4; font-size: 12px; line-height: 1.6; }
 .code-preview code { font: 12px/1.6 "Cascadia Mono", Consolas, monospace; }
