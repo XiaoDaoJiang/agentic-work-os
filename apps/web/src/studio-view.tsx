@@ -1,0 +1,325 @@
+import { useRef, useState } from 'react';
+import type { FormEvent, MouseEvent, ReactNode } from 'react';
+import type { WorkAction, WorkDetail, WorkExample, WorkInput, WorkList, WorkMode, WorkState } from '../../server/src/work-contract';
+import { ResultContent } from './studio-content';
+import type { DownloadChoice } from './studio-content';
+
+const paths = {
+  compose: 'M5 12h14 M12 5v14',
+  work: 'M4 7h16v13H4z M4 7V4h16v3 M9 12h6 M9 16h6',
+  archive: 'M4 4h16v5H4z M6 9v10h12V9 M10 13h4',
+  terminal: 'm6 8 4 4-4 4 M13 16h5 M4 5h16v14H4z',
+  arrow: 'M4 12h15 m-6-6 6 6-6 6',
+  corner: 'M6 18 18 6 M8 6h10v10',
+  back: 'M19 12H5 m6 6-6-6 6-6',
+  chevron: 'm9 6 6 6-6 6',
+  down: 'm6 9 6 6 6-6',
+  pen: 'm4 16 11-11 4 4L8 20H4z M13 7l4 4',
+  route: 'M6 18h10a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6 M5 18h.01 M19 6h.01',
+  image: 'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h.01',
+  code: 'm8 6-6 6 6 6 m8-12 6 6-6 6 M14 4l-4 16',
+  search: 'M15.8 15.8 20 20 M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z',
+  calendar: 'M4 6h16v14H4z M8 3v6 M16 3v6 M4 11h16 M8 15h3',
+  spark: 'M12 2v20 M2 12h20 M5 5l14 14 M19 5 5 19',
+  layers: 'm12 4 9 5-9 5-9-5 9-5Z M3 13l9 5 9-5 M3 17l9 5 9-5',
+  download: 'M12 3v12 M8 11l4 4 4-4 M4 17v4h16v-4',
+  check: 'm5 12 4 4L19 6',
+  info: 'M12 10v6 M12 7h.01 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z',
+  stop: 'M6 6h12v12H6z',
+  file: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 13h6 M9 17h6',
+} as const;
+type IconName = keyof typeof paths;
+
+export function Icon({ name }: { name: IconName }) {
+  return <svg className="symbol" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
+const categoryIcons: Record<string, IconName> = {
+  写作: 'pen', 旅行: 'route', 艺术: 'image', 编程: 'code', 研究: 'search',
+  日常: 'calendar', 创意: 'spark', 综合: 'layers',
+};
+
+const labels: Record<WorkState, string> = {
+  running: '进行中', ready: '等你验收', accepted: '已验收', rejected: '已退回',
+  failed: '执行失败', cancelled: '已停止', interrupted: '已中断',
+};
+const dateTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
+function stateLabel(state: WorkState, mode: WorkMode) {
+  return state === 'accepted' && mode === 'demo' ? '演示已确认' : labels[state];
+}
+
+function dateLabel(date: string) {
+  const value = new Date(date);
+  return Number.isNaN(value.getTime()) ? '' : dateTime.format(value);
+}
+
+function status(state: WorkState, mode: WorkMode) {
+  return <span className={`work-state state-${state}`}><i />{stateLabel(state, mode)}</span>;
+}
+
+type Navigate = (href: string) => void;
+
+function Link({ href, navigate, children, className, label, selected }: {
+  href: string; navigate: Navigate; children: ReactNode; className?: string; label?: string; selected?: boolean;
+}) {
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(href);
+  }
+  return <a href={href} onClick={follow} className={className} aria-label={label} aria-current={selected ? 'page' : undefined}>{children}</a>;
+}
+
+export function workHref(id: string, runId?: string) {
+  return `/?work=${encodeURIComponent(id)}${runId ? `&runId=${encodeURIComponent(runId)}` : ''}`;
+}
+
+export function Sidebar({ list, route, navigate }: {
+  list?: WorkList; route: { workId: string | null; archive: boolean }; navigate: Navigate;
+}) {
+  const [mobileHistory, setMobileHistory] = useState(false);
+  const works = list?.works.filter(work => !work.archivedAt) ?? [];
+  const newWork = !route.workId && !route.archive;
+  const go: Navigate = href => { setMobileHistory(false); navigate(href); };
+  return <aside className="studio-rail" aria-label="工作导航">
+    <div className="rail-head">
+      <Link href="/" navigate={go} className="brand" label="Agentic Work OS 首页">
+        <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
+        <span>工作台<small>Agentic Work OS</small></span>
+      </Link>
+      <nav className="rail-nav" aria-label="工作分类">
+        <Link href="/" navigate={go} className="nav-item new-work" selected={newWork}><Icon name="compose" />新工作</Link>
+        <Link href="/?archive=1" navigate={go} className="nav-item archive-link" selected={route.archive}><Icon name="archive" />已归档</Link>
+        <button type="button" className="nav-item records-toggle" aria-expanded={mobileHistory} aria-controls="records" onClick={() => setMobileHistory(value => !value)}>
+          <Icon name="work" />工作记录
+        </button>
+      </nav>
+    </div>
+    <nav id="records" className={`rail-records${mobileHistory ? ' is-open' : ''}`} aria-label="工作记录">
+      <h2>工作记录</h2>
+      {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
+      {works.map(work => <Link key={work.id} href={workHref(work.id)} navigate={go} label={work.title} selected={route.workId === work.id}
+          className="record-item">
+        <span title={work.title}>{work.title}</span>
+        {status(work.state, work.mode)}
+      </Link>)}
+    </nav>
+    <a href="/?view=code" className="rail-foot"><Icon name="terminal" /><span>代码工作台</span><Icon name="corner" /></a>
+  </aside>;
+}
+
+export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
+  const works = list?.works.filter(work => work.archivedAt) ?? [];
+  return <section className="archive-page">
+    <div className="page-heading"><h1>已归档</h1><p>这里可以找回归档的工作和每次成果。</p></div>
+    {works.length ? <ul className="archive-list">{works.map(work => <li key={work.id}>
+      <Link href={workHref(work.id)} navigate={navigate} label={work.title}>
+        <span className="row-icon"><Icon name="archive" /></span>
+        <span className="archive-name"><strong>{work.title}</strong><small>{work.archivedAt && dateLabel(work.archivedAt)} 归档</small></span>
+        {status(work.state, work.mode)}<Icon name="chevron" />
+      </Link>
+    </li>)}</ul> : <div className="empty-state">
+      <Icon name="archive" /><strong>{list ? '这里还没有归档的工作' : '正在读取归档…'}</strong>
+      {list && <Link className="plain-link" href="/" navigate={navigate}>开始一项工作 <Icon name="arrow" /></Link>}
+    </div>}
+  </section>;
+}
+
+export function Composer({ list, available, sessionReady, unavailable, pending, navigate, onStart }: {
+  list?: WorkList; available: boolean; sessionReady: boolean; unavailable: boolean; pending?: string;
+  navigate: Navigate; onStart: (input: Omit<WorkInput, 'requestId'>) => void;
+}) {
+  const [instruction, setInstruction] = useState('');
+  const [mode, setMode] = useState<WorkMode>('demo');
+  const [example, setExample] = useState<WorkExample>();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const locked = !list || unavailable || list.busy || !!pending;
+  const valid = !locked && Boolean(instruction.trim()) && (mode === 'demo' || available);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!valid) return;
+    onStart({ instruction: instruction.trim(), mode,
+      ...(mode === 'demo' && example && instruction === example.instruction ? { exampleId: example.id } : {}) });
+  }
+  return <section className="composer-page">
+    <div className="page-heading home-heading">
+      <div className="heading-mark" aria-hidden="true"><i /><i /><i /></div>
+      <h1>你想完成什么？</h1>
+      <p>用一句话交代目标，稍后回来查看进展和成果。</p>
+    </div>
+    {list?.busy && <div className="notice busy-note" role="status"><Icon name="info" /><p>已有工作在进行或等待处理。</p>
+      {list.activeWorkId
+        ? <Link href={workHref(list.activeWorkId)} navigate={navigate} className="plain-link">查看当前工作</Link>
+        : <a href="/?view=code" className="plain-link">打开代码工作台</a>}
+    </div>}
+    <form onSubmit={submit} className="compose-form">
+      <label htmlFor="instruction" className="sr-only">你想完成什么？</label>
+      <textarea id="instruction" ref={input} rows={4} maxLength={4000} aria-keyshortcuts="Control+Enter Meta+Enter"
+        placeholder="例如：帮我做一份周末出游计划，包含路线、预算和下雨时的备选安排。"
+        value={instruction} onChange={event => { setInstruction(event.target.value); setExample(undefined); }}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} />
+      <div className="compose-actions">
+        <label className="mode-select">
+          <Icon name={mode === 'demo' ? 'layers' : 'terminal'} />
+          <span className="sr-only">执行方式</span>
+          <select value={mode} disabled={!!pending} aria-describedby="mode-note" onChange={event => setMode(event.target.value as WorkMode)}>
+            <option value="demo">演示</option>
+            <option value="codex" disabled={!available}>本机 Codex{sessionReady && !available ? '（暂未开放）' : ''}</option>
+          </select>
+          <Icon name="down" />
+        </label>
+        <div className="compose-submit">
+          {instruction.length > 0 && <span className="character-count">{instruction.length} / 4000</span>}
+          <span className="shortcut-hint"><kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd></span>
+          <button type="submit" className="button button-primary" disabled={!valid}>
+            {pending === 'create' ? '正在开始…' : mode === 'demo' ? '开始演示' : '开始工作'}<Icon name="arrow" />
+          </button>
+        </div>
+      </div>
+    </form>
+    <p className="mode-note" id="mode-note">
+      <Icon name="info" />
+      {mode === 'demo' ? '演示使用本地示例或模板，不调用 Codex。'
+        : available ? '本机 Codex 按此设备的权限处理工作。只提交你信任的内容。' : '本机 Codex 当前不可用。'}
+    </p>
+    <section className="examples" aria-label="示例">
+      <div className="section-heading"><h2>从示例开始</h2><span>选择后可以编辑</span></div>
+      <div className="example-grid">
+        {list?.examples.map(item => <button type="button" key={item.id} className="example"
+          onClick={() => { setInstruction(item.instruction); setExample(item); input.current?.focus(); }}>
+          <span className={`example-icon category-${categoryIcons[item.category] ?? 'file'}`}><Icon name={categoryIcons[item.category] ?? 'file'} /></span>
+          <span className="example-text"><small>{item.category}</small><strong>{item.title}</strong></span>
+          <Icon name="corner" />
+        </button>)}
+      </div>
+      {!list && <p className="loading-note">正在读取示例…</p>}
+    </section>
+  </section>;
+}
+
+type RunAction = (action: WorkAction, instruction?: string, choice?: DownloadChoice) => void;
+const secondaryActions = {
+  reject: '退回成果', cleanup: '清理本地副本', archive: '归档', restore: '移出归档',
+} as const;
+
+export function WorkView({ detail, navigate, pending, onAction, refreshError }: {
+  detail: WorkDetail; navigate: Navigate; pending?: string; onAction: RunAction; refreshError: boolean;
+}) {
+  const { work, current, result, progress, history, notice, actions } = detail;
+  const [editor, setEditor] = useState<'revise' | 'cleanup'>();
+  const [revision, setRevision] = useState('');
+  const [openDownload, setOpenDownload] = useState(false);
+  const latest = current.id === work.latestRunId;
+  const demo = work.mode === 'demo';
+  const busy = !!pending || refreshError;
+  const can = (action: WorkAction) => actions.includes(action);
+  const version = history.findIndex(attempt => attempt.id === current.id) + 1;
+
+  function download(choice: DownloadChoice) {
+    setOpenDownload(false);
+    onAction('download', undefined, choice);
+  }
+
+  return <section className="work-page">
+    <Link href={work.archivedAt ? '/?archive=1' : '/'} navigate={navigate} className="plain-link back-link"><Icon name="back" />{work.archivedAt ? '已归档' : '新工作'}</Link>
+    <div className="work-heading">
+      <div className="work-meta"><span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>{status(current.state, work.mode)}
+        {work.archivedAt && <span className="archived-label"><Icon name="archive" />已归档</span>}</div>
+      <h1>{work.title}</h1>
+      <p>第 {version} 次工作 · {dateLabel(current.createdAt)}</p>
+    </div>
+    {notice && <div className="notice work-notice" role="status"><Icon name="info" /><p>{notice}</p></div>}
+    <div className="work-layout">
+      <div className="work-center">
+        <details className="request-panel">
+          <summary><Icon name="work" />{version === 1 ? '工作要求' : '最初的要求'}<Icon name="down" /></summary>
+          <p>{history[0]?.instruction ?? current.instruction}</p>
+        </details>
+        {version > 1 && <p className="revision-caption">{current.instruction}</p>}
+        <section className="result-panel" aria-labelledby="result-heading">
+          <header className="panel-heading"><h2 id="result-heading">成果</h2>
+            {result && can('download') && <div className="download-wrap" onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setOpenDownload(false);
+            }} onKeyDown={event => {
+              if (event.key === 'Escape') {
+                setOpenDownload(false);
+                event.currentTarget.querySelector('button')?.focus();
+              }
+            }}>
+              <button type="button" className="button button-quiet" disabled={busy} aria-expanded={openDownload}
+                onClick={() => setOpenDownload(value => !value)}><Icon name="download" />{pending === 'download' ? '正在准备…' : '下载'}</button>
+              {openDownload && <div className="download-options" role="group" aria-label="下载内容">
+                <button type="button" onClick={() => download({ kind: 'summary' })}>总结（Markdown）</button>
+                {result.outputs.map(file => <button type="button" key={file.name} onClick={() => download({ kind: 'file', name: file.name })}>{file.name}</button>)}
+                <button type="button" onClick={() => download({ kind: 'all' })}>完整结果（JSON）</button>
+              </div>}
+            </div>}
+          </header>
+          {result ? <ResultContent result={result} /> : <div className="empty-state result-empty">
+            <Icon name={current.state === 'running' ? 'layers' : 'file'} />
+            <strong>{current.state === 'running' ? '正在准备成果' : '这次没有可读成果'}</strong>
+            {current.state === 'running' && <p>你可以稍后回到这项工作。</p>}
+          </div>}
+        </section>
+        {actions.some(action => action !== 'download') && <div className="work-actions">
+          {can('cancel') && <button type="button" className="button button-quiet" disabled={busy} onClick={() => onAction('cancel')}><Icon name="stop" />停止工作</button>}
+          {(['archive', 'restore', 'reject', 'cleanup'] as const).filter(can).map(action =>
+            <button type="button" className="button button-quiet" key={action} disabled={busy}
+              onClick={() => action === 'cleanup' ? setEditor('cleanup') : onAction(action)}>{secondaryActions[action]}</button>)}
+          <div className="primary-actions">
+            {can('revise') && <button type="button" className="button button-secondary" disabled={busy}
+              onClick={() => setEditor(editor === 'revise' ? undefined : 'revise')} aria-expanded={editor === 'revise'}><Icon name="pen" />继续修改</button>}
+            {can('accept') && <button type="button" className="button button-primary" disabled={busy}
+              onClick={() => onAction('accept')}><Icon name="check" />{demo ? '确认演示' : '验收成果'}</button>}
+          </div>
+        </div>}
+        {editor === 'revise' && can('revise') && <form className="action-panel" onSubmit={event => {
+          event.preventDefault();
+          if (revision.trim()) onAction('revise', revision.trim());
+        }}>
+          <label htmlFor="revision">这次想改什么？</label>
+          <p>{demo ? '这会开启一次新的演示。' : '这会在本机开启一次新的 Codex 工作。'}</p>
+          <textarea id="revision" rows={3} maxLength={4000} autoFocus placeholder="写下要调整或补充的地方…" value={revision} onChange={event => setRevision(event.target.value)} />
+          <div><button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditor(undefined)}>收起</button>
+            <button type="submit" className="button button-primary" disabled={busy || !revision.trim()}>{demo ? '开始修改（演示）' : '开始修改'}</button></div>
+        </form>}
+        {editor === 'cleanup' && can('cleanup') && <div className="action-panel">
+          <h3>清理本地副本？</h3><p>清理会移走这次工作的本地副本。工作记录和验收成果仍可在此查看。</p>
+          <div><button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditor(undefined)}>返回</button>
+            <button type="button" className="button button-primary" disabled={busy} onClick={() => onAction('cleanup')}>确认清理</button></div>
+        </div>}
+        {pending && <p className="pending-label" role="status">正在处理…</p>}
+      </div>
+      <aside className="work-side" aria-label="进展和历史">
+        <section className="timeline">
+          <h2>工作进展</h2>
+          {progress.length ? <ol>{progress.map((step, index) => <li key={index} className={`step step-${step.status}`}>
+            <span className="step-symbol" aria-label={step.status === 'active' ? '进行中' : step.status === 'error' ? '异常' : '已完成'}>
+              {step.status === 'complete' ? <Icon name="check" /> : step.status === 'error' ? '!' : <i />}
+            </span><span>{step.label}</span>
+          </li>)}</ol> : <p>尚无进度记录。</p>}
+        </section>
+        <section className="version-history">
+          <h2>历史版本</h2>
+          <ol>{[...history].reverse().map((attempt, index) => <li key={attempt.id}>
+            <Link href={workHref(work.id, index === 0 ? undefined : attempt.id)} navigate={navigate}
+              selected={attempt.id === current.id} className="version-item">
+              <span className="version-info"><strong>第 {history.length - index} 次</strong><small>{dateLabel(attempt.createdAt)}</small></span>
+              {status(attempt.state, work.mode)}
+            </Link>
+          </li>)}</ol>
+          {!latest && <Link className="plain-link latest-link" href={workHref(work.id)} navigate={navigate}>查看最新版本<Icon name="arrow" /></Link>}
+        </section>
+      </aside>
+    </div>
+  </section>;
+}

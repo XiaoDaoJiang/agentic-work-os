@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { WorkAction, WorkChange, WorkDetail, WorkInput, WorkList, WorkResult } from '../../server/src/work-contract';
+import { saveResult } from './studio-content';
+import type { DownloadChoice } from './studio-content';
+import { Archive, Composer, Icon, Sidebar, WorkView, workHref } from './studio-view';
+import './studio.css';
+
+interface Session {
+  session_token: string;
+  real_execution: boolean;
+  accept: boolean;
+  accepted_delivery: boolean;
+}
+
+let sessionRequest: Promise<Session> | null = null;
+function openSession() {
+  return sessionRequest ??= json<Session>('/api/session').catch(error => {
+    sessionRequest = null;
+    throw error;
+  });
+}
+
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { ...init, cache: 'no-store' });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    if (error?.code === 'LOCAL_SESSION_REQUIRED' || response.status === 403) sessionRequest = null;
+    throw new Error(typeof error?.message === 'string' ? error.message : '暂时无法完成请求，请重试。');
+  }
+  return response.json();
+}
+
+function message(error: unknown) {
+  return error instanceof Error && !(error instanceof TypeError)
+    ? error.message : '无法连接本地服务，请检查服务是否正在运行。';
+}
+
+const actionMessages: Record<WorkAction, string> = {
+  cancel: '已更新停止状态。',
+  revise: '已开始修改。',
+  accept: '已确认当前成果。',
+  reject: '已退回当前成果。',
+  archive: '工作已归档。',
+  restore: '工作已移出归档。',
+  cleanup: '已更新本地工作副本状态。',
+  download: '文件已交给浏览器下载。',
+};
+
+function readRoute() {
+  const search = new URLSearchParams(window.location.search);
+  return { workId: search.get('work'), runId: search.get('runId'), archive: search.get('archive') === '1' };
+}
+
+function App() {
+  const [route, setRoute] = useState(readRoute);
+  const [list, setList] = useState<WorkList>();
+  const [detail, setDetail] = useState<WorkDetail>();
+  const [session, setSession] = useState<Session>();
+  const [readError, setReadError] = useState('');
+  const [detailError, setDetailError] = useState('');
+  const [sessionError, setSessionError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [pending, setPending] = useState<string>();
+  const [refresh, setRefresh] = useState(0);
+  const [sessionRefresh, setSessionRefresh] = useState(0);
+  const reading = useRef(0);
+  const inFlight = useRef(false);
+  const retryIds = useRef(new Map<string, string>());
+  const main = useRef<HTMLElement>(null);
+  const focusPage = useRef(false);
+  const { workId, runId, archive } = route;
+  const current = detail?.work.id === workId &&
+    detail.current.id === (runId ?? detail.work.latestRunId) ? detail : undefined;
+
+  function refreshData() {
+    reading.current++;
+    setRefresh(value => value + 1);
+  }
+
+  function navigate(href: string) {
+    const url = new URL(href, window.location.href);
+    if (url.search === window.location.search) {
+      main.current?.focus();
+      return;
+    }
+    focusPage.current = true;
+    reading.current++;
+    window.history.pushState(null, '', url);
+    setRoute(readRoute());
+    setActionError('');
+    setFeedback('');
+    setDetailError('');
+  }
+
+  useEffect(() => {
+    function restoreRoute() {
+      focusPage.current = true;
+      reading.current++;
+      setRoute(readRoute());
+      setActionError('');
+      setFeedback('');
+      setDetailError('');
+    }
+    window.addEventListener('popstate', restoreRoute);
+    return () => window.removeEventListener('popstate', restoreRoute);
+  }, []);
+
+  useEffect(() => {
+    if (!focusPage.current) return;
+    main.current?.focus();
+    window.scrollTo(0, 0);
+    focusPage.current = false;
+  }, [route]);
+
+  useEffect(() => {
+    let mounted = true;
+    openSession().then(value => {
+      if (mounted) {
+        setSession(value);
+        setSessionError('');
+      }
+    }, error => {
+      if (mounted) {
+        setSession(undefined);
+        setSessionError(message(error));
+      }
+    });
+    return () => { mounted = false; };
+  }, [sessionRefresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const generation = reading.current;
+    const live = () => !controller.signal.aborted && generation === reading.current;
+    let timer: number | undefined;
+    async function read() {
+      const options = { signal: controller.signal };
+      const [nextList, nextDetail] = await Promise.allSettled([
+        json<WorkList>('/api/works', options),
+        workId ? json<WorkDetail>(detailUrl(workId, runId), options) : Promise.resolve(undefined),
+      ]);
+      if (!live()) return;
+      if (nextList.status === 'fulfilled') {
+        setList(nextList.value);
+        setReadError('');
+      } else {
+        setReadError(message(nextList.reason));
+      }
+      if (nextDetail.status === 'fulfilled') {
+        setDetail(nextDetail.value);
+        setDetailError('');
+      } else {
+        setDetailError(message(nextDetail.reason));
+      }
+      const busy = nextList.status === 'fulfilled' && nextList.value.busy;
+      timer = window.setTimeout(read, busy ? 850 : 4000);
+    }
+    void read();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [workId, runId, archive, refresh]);
+
+  async function write(path: string, data: Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>, action: WorkAction | 'create', choice?: DownloadChoice) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(action);
+    setActionError('');
+    setFeedback('');
+    const destination = window.location.search;
+    const key = JSON.stringify([path, data]);
+    const requestId = retryIds.current.get(key) ?? crypto.randomUUID();
+    retryIds.current.set(key, requestId);
+    try {
+      const value = await openSession();
+      setSession(value);
+      setSessionError('');
+      const options = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': value.session_token },
+        body: JSON.stringify({ ...data, requestId }),
+      };
+      const next = choice
+        ? await json<WorkResult>(path, options).then(result => saveResult(result, choice))
+        : await json<WorkDetail>(path, options);
+      retryIds.current.delete(key);
+      if (window.location.search === destination) {
+        if (next) {
+          if (action === 'create' || action === 'revise') navigate(workHref(next.work.id));
+          setDetail(next);
+        }
+        setFeedback(action === 'create' ? '工作已开始。' : actionMessages[action]);
+      }
+      refreshData();
+    } catch (error) {
+      if (window.location.search === destination) setActionError(message(error));
+      if (!sessionRequest) {
+        setSession(undefined);
+        setSessionRefresh(value => value + 1);
+      }
+      refreshData();
+    } finally {
+      setPending(undefined);
+      inFlight.current = false;
+    }
+  }
+
+  function onAction(action: WorkAction, instruction?: string, choice?: DownloadChoice) {
+    if (!current?.actions.includes(action)) return;
+    const data: Omit<WorkChange, 'requestId'> = {
+      runId: current.current.id,
+      packageHash: current.packageHash,
+      ...(instruction === undefined ? {} : { instruction }),
+    };
+    return write(`/api/works/${encodeURIComponent(current.work.id)}/${action}`, data, action, choice);
+  }
+
+  function retryRead() {
+    if (sessionError || !session) setSessionRefresh(value => value + 1);
+    refreshData();
+  }
+
+  const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
+  const dataError = detailError || readError || sessionError;
+  return <div className="studio-shell">
+    <a className="skip-link" href="#main">跳到主要内容</a>
+    <Sidebar list={list} route={route} navigate={navigate} />
+    <main className="studio-main" id="main" tabIndex={-1} ref={main}>
+      <header className="topbar">
+        <div className="breadcrumb">{workId ? <><Icon name="work" /><span>工作记录</span>{current && <><Icon name="chevron" /><span>{current.work.title}</span></>}</>
+          : archive ? <><Icon name="archive" /><span>已归档</span></> : <><Icon name="compose" /><span>新工作</span></>}</div>
+        <div className="connection" title={readError ? '无法读取工作列表' : '连接到本机工作台'}>
+          <i className={readError ? 'offline' : list ? 'online' : ''} />
+          <span>{readError ? '连接异常' : list ? '本地工作台' : '正在连接'}</span>
+        </div>
+      </header>
+      <div className={workId ? 'page page-work' : 'page'}>
+        {dataError && <div className="notice notice-error" role={actionError ? undefined : 'alert'}>
+          <Icon name="info" /><p>{dataError}</p><button type="button" className="plain-link" onClick={retryRead}>重试</button>
+        </div>}
+        {actionError && <div className="notice notice-error" role="alert"><Icon name="info" /><p>{actionError}</p></div>}
+        <div className={feedback === actionMessages.download ? 'download-feedback' : 'sr-only'} role="status">{feedback}</div>
+        {workId ? current ? <WorkView key={current.current.id} detail={current} navigate={navigate}
+          pending={pending} onAction={onAction} refreshError={Boolean(detailError || readError)} />
+          : !detailError && <p className="loading-note">正在读取工作…</p>
+          : archive ? <Archive list={list} navigate={navigate} />
+          : <Composer list={list} available={available} sessionReady={!!session || !!sessionError} unavailable={!!readError}
+            pending={pending} navigate={navigate} onStart={input => write('/api/works', input, 'create')} />}
+      </div>
+    </main>
+  </div>;
+}
+
+function detailUrl(id: string, runId: string | null) {
+  const base = `/api/works/${encodeURIComponent(id)}`;
+  return runId ? `${base}?runId=${encodeURIComponent(runId)}` : base;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);
