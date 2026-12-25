@@ -23,8 +23,6 @@ function fixture(t, options = {}, executor = () => ({})) {
     return {
       store, work: new WorkService(store, mock, executor(store), {
         canRun: () => false,
-        repository: () => directory,
-        verificationCommand: 'echo fixture',
         result: () => null,
         progress: () => [],
         examples: [],
@@ -112,8 +110,10 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   assert.equal(older.work.latestRunId, revised.current.id);
   assert.deepEqual(work.list().works, [older.work]);
 
-  const { goal, definition_of_done, repository_path, verification_draft } = store.getTask(id);
-  const engineering = store.createTask({ goal, definition_of_done, repository_path, verification_draft });
+  const engineering = store.createTask({
+    goal: '单独的代码任务', definition_of_done: ['只读样例'],
+    repository_path: '/engineering-fixture', verification_draft: {command:'echo fixture',timeout_seconds:10}
+  });
   const { run } = store.startRun(engineering.id, {execution_mode: 'mock', scenario: 'success', request_id: randomUUID()});
   assert.deepEqual(work.list(), { works: [older.work], examples: [], busy: true, activeWorkId: null });
   store.finishRun(run.id, 'succeeded', 'complete', 'fixture');
@@ -128,6 +128,21 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   assert.equal(restored.work.archivedAt, null);
   assert.equal(restored.work.updatedAt, new Date().toISOString());
   assert.deepEqual(work.list().works, [restored.work]);
+});
+
+test('ordinary creation and revision persist the user intent without engineering placeholders', async t => {
+  const {work,store}=fixture(t).reopen();
+  const first=await work.create({mode:'demo',instruction:'整理周末行程',requestId:randomUUID()});
+  const {id}=first.work;
+  const readIntent=()=>JSON.parse(store.db.prepare('SELECT input_json FROM tasks WHERE id=?').get(id).input_json);
+  assert.deepEqual(readIntent(),{goal:'整理周末行程',work:{mode:'demo',instruction:'整理周末行程'}});
+  await settled(work,id);
+  const next=await work.change(id,'revise',change(first.current,{instruction:'只保留上午'}));
+  assert.deepEqual(readIntent(), {goal:'整理周末行程',work:{mode:'demo',instruction:'只保留上午',parentRunId:first.current.id}});
+  for(const attempt of [first.current,next.current]) {
+    const {task}=store.getRun(attempt.id).input_snapshot;
+    for(const key of ['repository_path','verification_draft','definition_of_done']) assert.equal(key in task,false);
+  }
 });
 
 test('changing the demo templates cannot rewrite a saved result', async t => {
@@ -249,6 +264,8 @@ test('real review and delivery keep the same package across rejection, retry and
   const first = await work.create(input);
   const id = first.work.id;
   assert.equal(first.current.state, 'ready');
+  assert.equal('repository_path' in store.getTask(id),false);
+  assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task,false);
   assert.deepEqual(first.progress, [{label:'完成检查 1', status:'complete'}]);
   assert.ok(!first.actions.includes('archive'));
   await assert.rejects(work.change(id, 'archive', change(first.current)), {code:'WORK_ACTION_UNAVAILABLE'});

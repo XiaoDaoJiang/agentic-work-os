@@ -15,7 +15,7 @@ import { Store } from './store.js';
 import { codexInvocation, codexProfile } from './codex-adapter.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationArgv, verificationEnvironment } from './verification.js';
-import { workAnswer, workFiles, workPrompt } from './work-output.js';
+import { workAnswer, workCheck, workFiles, workPrompt } from './work-output.js';
 import type { WorkResult } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
@@ -115,8 +115,12 @@ export class RealExecutor {
             const task = this.store.reservePreparation(taskId, requestId);
             reserved = true;
             if (selection.verify && task.revision !== selection.expected_task_revision) throw new ApiError(409, "TASK_CHANGED", "所见 Task 版本已变化，请重新查看验证命令后启动");
-            const verification = selection.verify ? freezeVerification(task) : undefined;
-            const canonical = realpathSync(task.repository_path);
+            const executionInput = task.work ? {
+                repository_path: ensureWorkRepository(dirname(this.directory)),
+                verification_draft: {command: workCheck, timeout_seconds: 30}
+            } : task;
+            const verification = selection.verify ? freezeVerification(executionInput) : undefined;
+            const canonical = realpathSync(executionInput.repository_path);
             if (this.diagnosticRoot) {
                 const within = relative(realpathSync(this.diagnosticRoot), canonical);
                 if (within.startsWith('..') || isAbsolute(within))
@@ -191,6 +195,7 @@ export class RealExecutor {
         }
     }
     private prompt(task: Run['input_snapshot']['task']) {
+        if (task.work) return workPrompt(task);
         return `Work only in this trusted-local disposable working copy. Do not push, access production credentials, or modify the source repository. Complete the goal below. Verification is coordinator-owned; do not run the verification draft.\nGoal:\n${task.goal}\nDefinition of done:\n${task.definition_of_done.join('\n')}`;
     }
     private launch(run: Run, previous?: Buffer) {

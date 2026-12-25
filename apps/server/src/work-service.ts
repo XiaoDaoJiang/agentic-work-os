@@ -1,4 +1,4 @@
-import { ApiError, parseTaskInput, type Artifact, type Run, type RunEvidence, type Task } from './contracts.js';
+import { ApiError, type Artifact, type Run, type RunEvidence, type Task } from './contracts.js';
 import type { MockExecutor } from './mock-executor.js';
 import type { RealExecutor } from './real-executor.js';
 import type { Store } from './store.js';
@@ -11,8 +11,6 @@ import { WorkStore, type WorkRequest, type WorkRun, type WorkRunSummary, type Wo
 export interface WorkOptions {
   canRun: () => boolean;
   canReview?: (run: Run) => boolean;
-  repository: () => string;
-  verificationCommand: string;
   result: (run: Run) => WorkResult | null;
   progress: (run: Run, output: RunEvidence['output']) => WorkStep[];
   examples: WorkExample[];
@@ -145,15 +143,8 @@ export class WorkService {
       }
       this.assertStart(input.mode);
       if (!request) {
-        const taskInput = parseTaskInput({
-          goal: text,
-          definition_of_done: ['按用户要求在结果中给出可阅读的总结，必要时附上生成的文件。'],
-          repository_path: input.mode === 'codex' ? this.options.repository() : '/workos-demo',
-          verification_draft: {command: this.options.verificationCommand, timeout_seconds: 30}
-        });
-        request = this.records.create(input.requestId, {
-          ...taskInput, work: {mode: input.mode, instruction: text, ...(example ? {exampleId: example.id} : {})}
-        }, payload);
+        const {requestId, ...work} = input;
+        request = this.records.create(requestId, work, payload);
       }
       const started = await this.start(this.store.getTask(request.task_id), request);
       return this.detail(started.task_id, started.id);

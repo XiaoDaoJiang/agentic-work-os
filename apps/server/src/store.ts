@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { migrate } from './migrations.js';
-import { ApiError, parseTaskInput, parseStartInput, type TaskInput, type Task, type Run, type RunLog, type Phase, type RunState, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
+import { ApiError, parseTaskInput, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
 type Row = Record<string, SQLOutputValue>;
 const now = () => new Date().toISOString();
@@ -41,7 +41,7 @@ export class Store {
     this.insertTask(taskId, parseTaskInput(value));
     return this.getTask(taskId);
   }
-  insertTask(id: string, input: TaskInput) {
+  insertTask(id: string, input: TaskData) {
     const at = now();
     this.db.prepare("INSERT INTO tasks VALUES (?,1,'mock','ready',?,?,?)").run(id, JSON.stringify(input), at, at);
   }

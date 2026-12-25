@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ApiError, type Run, type Task, type TaskInput } from './contracts.js';
+import { ApiError, type Run, type Task } from './contracts.js';
 import type { Store } from './store.js';
 import type { WorkAction, WorkContext, WorkResult } from './work-contract.js';
 
@@ -46,17 +46,16 @@ export class WorkStore {
       VALUES (?,?,?,?,?,?) RETURNING *`).get(id, randomUUID(), taskId, action, targetRunId, input) as unknown as WorkRequest;
   }
 
-  create(id: string, taskInput: TaskInput & {work: WorkContext}, input: string) {
+  create(id: string, work: WorkContext, input: string) {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
-      this.store.insertTask(taskId, taskInput);
+      this.store.insertTask(taskId, {goal: work.instruction, work});
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }
 
   revise(task: Task, work: WorkContext) {
-    const { goal, definition_of_done, repository_path, verification_draft } = task;
-    const input = {goal, definition_of_done, repository_path, verification_draft, work};
+    const input = {goal: task.goal, work};
     const result = this.store.db.prepare('UPDATE tasks SET revision=revision+1,input_json=?,updated_at=? WHERE id=? AND revision=?')
       .run(JSON.stringify(input), new Date().toISOString(), task.id, task.revision);
     if (!result.changes) throw new ApiError(409, 'TASK_CHANGED', '工作要求已变化，请刷新后继续');

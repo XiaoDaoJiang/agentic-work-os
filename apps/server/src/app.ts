@@ -8,11 +8,11 @@ import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexProfile } from './codex-adapter.js';
 import { readExecutionProfile, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
-import { ensureWorkRepository, RealExecutor } from './real-executor.js';
+import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
-import { workCheck, workProgress } from './work-output.js';
+import { workProgress } from './work-output.js';
 
 const maxBodyBytes = 32 * 1024;
 function readJson(req: IncomingMessage): Promise<unknown> {
@@ -69,8 +69,6 @@ export async function createApplication(options: ApplicationOptions) {
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
-    repository: () => ensureWorkRepository(dataDir),
-    verificationCommand: workCheck,
     result: run => {
       try { return realExecutor.workResult(run); }
       catch (error) {

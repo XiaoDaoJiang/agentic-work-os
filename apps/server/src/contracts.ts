@@ -7,11 +7,12 @@ export interface TaskInput {
   repository_path: string;
   verification_draft: { command: string; timeout_seconds: number };
 }
-export interface Task extends TaskInput {
-  work?: WorkContext;
+export type TaskData = (TaskInput & { work?: never }) | { goal: string; work: WorkContext };
+export type Task = TaskData & {
   id: string; revision: number; state: 'ready' | 'review' | 'done' | 'blocked'; execution_mode: 'mock';
   created_at: string; updated_at: string;
-}
+};
+export type CodeTask = Extract<Task, TaskInput>;
 export type Scenario = 'success' | 'failure' | 'cancel';
 export type Phase = 'prepare' | 'agent' | 'test' | 'review' | 'complete';
 export type RunState = 'running' | 'waiting_review' | 'completed' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
@@ -59,11 +60,12 @@ export interface RealSnapshot {
   helper_revision?: string;
   review_identity?: string;
 }
-export interface Run {
+export type CodeRun = Run<CodeTask>;
+export interface Run<T extends Task = Task> {
   id: string; task_id: string; execution_mode: 'mock' | 'real'; scenario: Scenario;
   state: RunState; phase: Phase; created_at: string; finished_at: string | null;
   terminal_reason: string | null;
-  input_snapshot: { snapshot_version: 1; execution_mode: 'mock' | 'real'; scenario: Scenario; task: Task; execution?: RealSnapshot; verification?: FrozenVerification; verification_selection?: VerificationSelection };
+  input_snapshot: { snapshot_version: 1; execution_mode: 'mock' | 'real'; scenario: Scenario; task: T; execution?: RealSnapshot; verification?: FrozenVerification; verification_selection?: VerificationSelection };
 }
 export interface RunLog {
   run_id: string; sequence: number; execution_mode: 'mock' | 'real'; created_at: string; message: string;

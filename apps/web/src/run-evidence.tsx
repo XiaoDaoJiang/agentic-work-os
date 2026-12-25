@@ -1,5 +1,5 @@
 import React from 'react';
-import type {ExecutionStage, Phase, ReviewContext, Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
+import type {ExecutionStage, Phase, ReviewContext, CodeRun as Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
 
 export const phaseLabels: Record<Phase, string> = {
   prepare: '准备', agent: '执行', test: '验证', review: '人工审核', complete: '交付',

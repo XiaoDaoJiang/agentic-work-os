@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
-import { ApiError, agentTimeoutMs, type Task, type TaskInput, type Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
+import { ApiError, agentTimeoutMs, type CodeTask as Task, type TaskInput, type CodeRun as Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
 import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
 import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import './style.css';

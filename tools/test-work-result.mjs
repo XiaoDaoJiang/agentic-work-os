@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Store } from '../apps/server/dist/store.js';
-import { RealExecutor, ensureWorkRepository } from '../apps/server/dist/real-executor.js';
-import { workCheck } from '../apps/server/dist/work-output.js';
+import { RealExecutor } from '../apps/server/dist/real-executor.js';
 import { sha256File } from '../apps/server/dist/execution-profile.js';
 import { fixturePipelineBudget, waitForFixture } from './verify-verification.mjs';
 
@@ -24,12 +23,15 @@ function fixture(t, program) {
   const boundary = executor.executeBoundary.bind(executor);
   executor.executeBoundary = (run,command) => boundary(run, command.stage === 'agent'
     ? {...command,program:process.execPath,argv:['-e',program(run)],timeout:10000} : command);
-  const task = store.createTask({goal:'制作卡片', definition_of_done:['fixture'],
-    repository_path:ensureWorkRepository(root), verification_draft:{command:workCheck,timeout_seconds:15}});
+  const taskId = 'work_' + randomUUID();
+  store.insertTask(taskId, {goal:'制作卡片',work:{mode:'codex',instruction:'制作卡片'}});
   async function execute(instruction, parentRunId) {
     store.db.prepare('UPDATE tasks SET revision=revision+1,input_json=json_set(input_json,\'$.work\',json(?)) WHERE id=?')
-      .run(JSON.stringify({mode:'codex',instruction,parentRunId}), task.id);
-    const {run} = await executor.start(task.id,randomUUID(),{verify:true,expected_task_revision:store.getTask(task.id).revision});
+      .run(JSON.stringify({mode:'codex',instruction,parentRunId}), taskId);
+    const {run} = await executor.start(taskId,randomUUID(),{verify:true,expected_task_revision:store.getTask(taskId).revision});
+    assert.ok(!('repository_path' in run.input_snapshot.task));
+    assert.ok(!('verification_draft' in run.input_snapshot.task));
+    assert.ok(run.input_snapshot.verification);
     await waitForFixture(()=>store.getRun(run.id).state !== 'running', fixturePipelineBudget({review:true}), 'work output');
     return store.getRun(run.id);
   }
