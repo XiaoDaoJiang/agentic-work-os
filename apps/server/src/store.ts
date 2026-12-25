@@ -53,6 +53,9 @@ export class Store {
     return (taskId ? this.db.prepare('SELECT * FROM runs WHERE task_id=? ORDER BY created_at DESC,id').all(taskId)
       : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC,id').all()).map(r => this.run(r));
   }
+  isWorkRun(id: string) {
+    return !!this.db.prepare('SELECT 1 FROM runs r JOIN work_requests w ON w.task_id=r.task_id WHERE r.id=? LIMIT 1').get(id);
+  }
   getRun(id: string): Run {
     const row = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Run 不存在'); return this.run(row);

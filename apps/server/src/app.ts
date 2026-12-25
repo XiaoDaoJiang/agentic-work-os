@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
@@ -8,8 +8,11 @@ import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexProfile } from './codex-adapter.js';
 import { readExecutionProfile, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
-import { RealExecutor } from './real-executor.js';
+import { ensureWorkRepository, RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
+import { WorkService } from './work-service.js';
+import { demoResult, demoSteps, examples } from './work-examples.js';
+import { workCheck, workProgress } from './work-output.js';
 
 const maxBodyBytes = 32 * 1024;
 function readJson(req: IncomingMessage): Promise<unknown> {
@@ -60,7 +63,25 @@ export async function createApplication(options: ApplicationOptions) {
   } } catch (error) { store.close(); release(); throw error; }
   const profile = readExecutionProfile(options.g1EvidencePath) ?? options.diagnostic?.profile;
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
-  const realExecutor = new RealExecutor(store, join(dirname(resolve(options.databasePath)), 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate);
+  const dataDir = dirname(resolve(options.databasePath));
+  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate);
+  const initialReview = reviewGate();
+  const works = new WorkService(store, executor, realExecutor, {
+    canRun: () => !!profile && !!reviewGate(),
+    canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
+    repository: () => ensureWorkRepository(dataDir),
+    verificationCommand: workCheck,
+    result: run => {
+      try { return realExecutor.workResult(run); }
+      catch (error) {
+        if (error instanceof ApiError) return null;
+        throw error;
+      }
+    },
+    progress: run => workProgress(run, store.getRunEvidence(run.id).output),
+    isCleaned: run => !existsSync(run.input_snapshot.execution!.workspace_path),
+    examples, demoResult, demoSteps
+  });
   const capabilities = () => {
     const current=options.diagnostic?.profile??readExecutionProfile(options.g1EvidencePath),review=!!reviewGate();
     return {execution_mode:'mock',real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
@@ -114,11 +135,24 @@ export async function createApplication(options: ApplicationOptions) {
     if (method === 'GET' && path === '/api/capabilities') { send(res, 200, capabilities()); return; }
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
     if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
+    if (path === '/api/works' && method === 'GET') { send(res, 200, works.list()); return; }
+    if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req))); return; }
+    const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (workMatch && !workMatch[2] && method === 'GET') {
+      send(res, 200, await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined)); return;
+    }
+    if (workMatch?.[2] && method === 'POST') {
+      send(res, 200, await works.change(workMatch[1]!, workMatch[2], await readJson(req))); return;
+    }
     if (mutating && (/^\/api\/(?:accepted-deliveries|deliveries|verification|execute)(?:\/|$)/.test(path)
       || /^\/api\/runs\/real$/.test(path) || /^\/api\/runs\/[^/]+\/(?:accept|deliveries|verification|execute)$/.test(path))) {
       throw new ApiError(403, 'CAPABILITY_DISABLED', '真实执行、Verification、Accept 和 Accepted Delivery 均未开放');
     }
-    if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks()); return; }
+    const engineeringRun = /^\/api\/runs\/([^/]+)/.exec(path);
+    if (/^\/api\/tasks\/work_/.test(path) || (engineeringRun && store.isWorkRun(engineeringRun[1]!))) {
+      throw new ApiError(404, 'NOT_FOUND', '请在我的工作中打开。');
+    }
+    if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks().filter(task=>!task.work)); return; }
     if (path === '/api/tasks' && method === 'POST') { send(res, 201, store.createTask(await readJson(req))); return; }
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
     if (taskMatch && method === 'GET') { send(res, 200, store.getTask(taskMatch[1]!)); return; }
@@ -137,7 +171,7 @@ export async function createApplication(options: ApplicationOptions) {
       if (!result.replay) executor.start(result.run);
       send(res, result.replay ? 200 : 201, result); return;
     }
-    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined)); return; }
+    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work)); return; }
     const runMatch = /^\/api\/runs\/([^/]+)$/.exec(path);
     if (runMatch && method === 'GET') { send(res, 200, store.getRun(runMatch[1]!)); return; }
     const logMatch = /^\/api\/runs\/([^/]+)\/logs$/.exec(path);

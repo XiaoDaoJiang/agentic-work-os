@@ -35,6 +35,35 @@ async function setup(t, intervalMs = 25) {
   const start = async (id, scenario = 'success', request_id = randomUUID()) => request(`/api/tasks/${id}/runs`, 'POST', { execution_mode: 'mock', scenario, request_id });
   return { app, databasePath, dir, headers, request, create, start };
 }
+
+test('the everyday entry needs only a request and shares the existing local and concurrency boundaries', async t => {
+  const {app, request, create, start, dir} = await setup(t, 5000);
+  const input = {mode:'demo',instruction:'给我一份雨天读书计划', requestId:randomUUID()};
+  for (const headers of [{'X-WorkOS-Session':'incorrect'},{Origin:'https://elsewhere.invalid'}]) {
+    assert.equal((await request('/api/works','POST',input,headers)).status,403);
+  }
+  assert.equal((await request('/api/works','POST',{...input,mode:'codex'})).status,403);
+  assert.equal((await request('/api/works','POST',{...input,instruction:' '})).status,400);
+  assert.equal((await request('/api/works','POST',{...input,repository_path:dir})).status,400);
+  assert.equal(app.store.listRuns().length,0);
+  const engineering = await create();
+  const created = await request('/api/works','POST',input);
+  assert.equal(created.status,201);
+  const {work,current}=created.data;
+  assert.equal(work.mode,'demo');
+  assert.equal((await request('/api/works','POST',input)).data.current.id,current.id);
+  assert.equal((await start(engineering.id)).status,409);
+  assert.equal((await request('/api/tasks/'+work.id,'PATCH',valid)).status,404);
+  assert.equal((await start(work.id)).status,404);
+  assert.equal((await request('/api/runs/'+current.id+'/cancel','POST',{})).status,404);
+  assert.deepEqual((await request('/api/tasks')).data.map(item=>item.id),[engineering.id]);
+  assert.deepEqual((await request('/api/runs')).data,[]);
+  const stopped=await request('/api/works/'+work.id+'/cancel','POST',{requestId:randomUUID(),runId:current.id,packageHash:null});
+  assert.equal(stopped.data.current.state,'cancelled');
+  assert.equal((await start(engineering.id)).status,201);
+  assert.equal((await request('/api/works')).data.busy,true);
+  assert.equal((await request('/api/works','POST',{...input,requestId:randomUUID()})).status,409);
+});
 async function eventually(fn) {
   const end = Date.now() + 5000;
   while (Date.now() < end) { const value = await fn(); if (value) return value; await new Promise(r => setTimeout(r, 10)); }
