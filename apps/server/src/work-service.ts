@@ -76,9 +76,7 @@ export class WorkService {
   }
 
   list(): WorkList {
-    const active = this.store.activeRun();
-    const lock = this.store.resourceLock();
-    const owner = active?.task_id ?? (lock?.run_id ? this.store.getRun(lock.run_id).task_id : lock?.task_id);
+    const {busy,activeWorkId} = this.store.activity();
     const latestByTask = this.records.latestByTask();
     const works = this.records.tasks().flatMap(task => {
       const latest = latestByTask.get(task.id);
@@ -86,8 +84,8 @@ export class WorkService {
     });
     works.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return {
-      works, examples: this.options.examples, busy: Boolean(active || lock),
-      activeWorkId: owner && works.some(work => work.id === owner) ? owner : null
+      works, examples: this.options.examples, busy,
+      activeWorkId: activeWorkId && works.some(work => work.id === activeWorkId) ? activeWorkId : null
     };
   }
 

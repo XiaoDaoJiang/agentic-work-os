@@ -14,15 +14,15 @@ test('create Task → mock logs → close page → restart service → persisted
     const pageErrors = []; context.on('page', p => p.on('pageerror', e => pageErrors.push(e.message)));
     page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(service.origin + '/?view=code');
-    await page.getByRole('button', { name: '创建 Task', exact: true }).click();
+    await page.getByRole('button', { name: '创建任务', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('请修正');
     await page.getByLabel('目标', { exact: true }).fill('FMVP-01 browser fixture');
-    await page.getByLabel('DoD（每行一条）').fill('Can inspect saved logs\nCan reopen a stable Run');
+    await page.getByLabel('完成标准（每行一条）').fill('Can inspect saved logs\nCan reopen a stable Run');
     await page.getByLabel('仓库绝对路径').fill('/disposable/not-opened');
-    await page.getByLabel('Verification 草稿（仅保存）').fill('DO_NOT_EXECUTE');
-    await page.getByRole('button', { name: '创建 Task', exact: true }).click();
-    await expect(page.getByText('Task 已保存', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
+    await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_EXECUTE');
+    await page.getByRole('button', { name: '创建任务', exact: true }).click();
+    await expect(page.getByText('任务已保存', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '开始演示', exact: true }).click();
     await expect(page.getByRole('log')).toContainText('[mock]');
     await expect(page.getByRole('log')).toContainText('模拟日志 1/2');
     const historicalURL = page.url();
@@ -48,11 +48,11 @@ test('create Task → mock logs → close page → restart service → persisted
     // Existing Run snapshot must not follow a Task edit from the actual UI.
     await page.getByText('编辑下一次运行的任务输入', { exact: true }).click();
     await page.getByLabel('目标', { exact: true }).fill('Edited after snapshot');
-    await page.getByRole('button', { name: '保存 Task 修改' }).click();
+    await page.getByRole('button', { name: '保存修改' }).click();
     await expect(page.getByText('v2', { exact: true })).toBeVisible();
     await expect(page.getByTestId('snapshot')).toContainText('FMVP-01 browser fixture');
     await expect(page.getByTestId('snapshot')).not.toContainText('Edited after snapshot');
-    await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
+    await page.getByRole('button', { name: '开始演示', exact: true }).click();
     await expect(page.getByTestId('run-id')).not.toHaveText(runId);
     await expect(page.getByTestId('snapshot')).toContainText('Edited after snapshot');
     await expect(page.getByRole('log')).toContainText('模拟日志 1/2');
@@ -77,17 +77,17 @@ test('failure, scenario cancel and explicit Cancel are operable from UI', async 
   try {
     service = await startTestService(directory); await page.goto(service.origin + '/?view=code');
     await page.getByLabel('目标', { exact: true }).fill('Failure and cancel fixture');
-    await page.getByLabel('DoD（每行一条）').fill('Observe mock-only terminal');
+    await page.getByLabel('完成标准（每行一条）').fill('Observe mock-only terminal');
     await page.getByLabel('仓库绝对路径').fill('C:\\not-opened\\fixture');
-    await page.getByLabel('Verification 草稿（仅保存）').fill('NEVER_EXECUTE');
-    await page.getByRole('button', { name: '创建 Task', exact: true }).click();
+    await page.getByLabel('检查命令（仅保存）').fill('NEVER_EXECUTE');
+    await page.getByRole('button', { name: '创建任务', exact: true }).click();
     for (const [scenario, label] of [['failure', '模拟失败'], ['cancel', '模拟取消']]) {
       await page.getByLabel('模拟场景').selectOption(scenario);
-      await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
+      await page.getByRole('button', { name: '开始演示', exact: true }).click();
       await expect(page.getByTestId('run-state')).toHaveText(label, {timeout: 15000});
     }
     await page.getByLabel('模拟场景').selectOption('success');
-    await page.getByRole('button', { name: '启动 mock Run', exact: true }).click();
+    await page.getByRole('button', { name: '开始演示', exact: true }).click();
     await page.getByRole('button', { name: '取消 mock Run', exact: true }).click();
     await expect(page.getByTestId('run-state')).toHaveText('模拟取消');
     await expect(page.getByRole('log')).toContainText('mock_user_cancel');

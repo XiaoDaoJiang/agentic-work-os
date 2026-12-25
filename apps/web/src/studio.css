@@ -1,23 +1,5 @@
-:root {
-  color-scheme: light;
-  font-family: "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
-  font-size: 14px;
-  color: #24231f;
-  background: #f9f8f5;
-  --page: #f9f8f5;
-  --rail: #f0eee8;
-  --paper: #fffefc;
-  --line: #e2ddd3;
-  --ink: #24231f;
-  --soft-ink: #635f55;
-  --muted: #716b5f;
-  --accent: #9c422e;
-  --accent-hover: #842f20;
-  --accent-tint: #f4e5dd;
-  --green: #395b43;
-  font-synthesis: none;
-  -webkit-font-smoothing: antialiased;
-}
+@import './theme.css';
+
 
 * { box-sizing: border-box; }
 html { scroll-padding-block: 70px 76px; }
@@ -45,13 +27,7 @@ ol, ul { padding: 0; margin: 0; }
   display: flex; flex-direction: column; gap: 22px;
   border-right: 1px solid var(--line); background: var(--rail); padding: 23px 16px 14px;
 }
-.brand { display: inline-flex; align-items: center; gap: 11px; padding: 2px 6px; font-size: 17px; font-weight: 700; letter-spacing: .025em; }
-.brand small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .075em; }
-.brand-mark { position: relative; flex: none; display: inline-block; width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: #fff8f1; }
-.brand-mark i { position: absolute; display: block; background: currentColor; }
-.brand-mark i:nth-child(1) { width: 16px; height: 2px; top: 11px; left: 9px; }
-.brand-mark i:nth-child(2) { width: 12px; height: 2px; top: 16px; left: 9px; }
-.brand-mark i:nth-child(3) { width: 7px; height: 2px; top: 21px; left: 9px; }
+
 .rail-nav { display: grid; gap: 4px; margin-top: 29px; }
 .nav-item, .rail-foot {
   width: 100%; min-height: 38px; display: flex; align-items: center; gap: 9px;

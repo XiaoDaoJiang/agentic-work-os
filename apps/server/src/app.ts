@@ -122,6 +122,7 @@ export async function createApplication(options: ApplicationOptions) {
     if (method === 'GET' && path === '/api/session') { send(res, 200, { session_token: token, ...capabilities() }); return; }
     if (method === 'GET' && path === '/api/capabilities') { send(res, 200, capabilities()); return; }
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
+    if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
     if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
     if (path === '/api/works' && method === 'GET') { send(res, 200, works.list()); return; }
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req))); return; }

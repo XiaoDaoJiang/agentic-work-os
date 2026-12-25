@@ -80,20 +80,20 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
   }
   const fieldError = (key: string) => fields[key] ? <small className="field-error" id={`error-${key}`}>{fields[key]}</small> : null;
   return <form id="task-input" onSubmit={submit} noValidate><fieldset disabled={saving}>
-    <div className="section-heading"><div><span className="eyebrow">01 / TASK INPUT</span><h2>{task ? '任务上下文' : '创建第一张任务卡'}</h2></div><span className="badge muted">{task ? `v${task.revision}` : 'DRAFT'}</span></div>
-    <p className="hint">保存时仅记录输入；启动真实执行时将检查仓库并创建独立工作副本。验证草稿仅保存，运行时另行选择才执行。请勿填写密钥或生产凭据。</p>
+    <div className="section-heading"><div><h2>{task ? '任务上下文' : '新建代码任务'}</h2></div><span className="badge muted">{task ? `v${task.revision}` : '草稿'}</span></div>
+    <p className="hint">保存后再选择是否执行。Codex 在独立副本里工作，检查命令需要每次确认。请勿填入凭据。</p>
     {error && <div role="alert" className="error">{error}</div>}
     <label htmlFor="goal">目标</label>
     <textarea ref={goalRef} id="goal" value={goal} onChange={e => setGoal(e.target.value)} required maxLength={4000} rows={3} aria-invalid={!!fields.goal} aria-describedby="error-goal" placeholder="这次工作需要解决什么？" />{fieldError('goal')}
-    <label htmlFor="dod">DoD（每行一条）</label>
+    <label htmlFor="dod">完成标准（每行一条）</label>
     <textarea id="dod" value={dod} onChange={e => setDod(e.target.value)} required rows={3} aria-invalid={!!fields.definition_of_done} aria-describedby="error-definition_of_done" placeholder="描述可观察的完成标准" />{fieldError('definition_of_done')}
     <label htmlFor="repository">仓库绝对路径</label>
     <input id="repository" value={repository} onChange={e => setRepository(e.target.value)} required maxLength={2048} aria-invalid={!!fields.repository_path} aria-describedby="error-repository_path" placeholder="C:\Projects\example 或 /path/to/example" />{fieldError('repository_path')}
-    <label htmlFor="verification">Verification 草稿（仅保存）</label>
+    <label htmlFor="verification">检查命令（仅保存）</label>
     <textarea id="verification" value={command} onChange={e => setCommand(e.target.value)} required maxLength={8000} rows={2} aria-invalid={!!fields['verification_draft.command']} aria-describedby="error-verification_draft.command" placeholder="例如 npm test；保存草稿不会执行" />{fieldError('verification_draft.command')}
-    <label htmlFor="timeout">草稿超时（秒）</label>
+    <label htmlFor="timeout">检查超时（秒）</label>
     <input id="timeout" type="number" min={1} max={3600} value={timeout} onChange={e => setTimeoutValue(e.target.value)} required aria-invalid={!!fields['verification_draft.timeout_seconds']} aria-describedby="error-verification_draft.timeout_seconds" />{fieldError('verification_draft.timeout_seconds')}
-    <button className="primary full" disabled={saving} type="submit">{saving ? '保存中…' : task ? '保存 Task 修改' : '创建 Task'}</button>
+    <button className="primary full" disabled={saving} type="submit">{saving ? '保存中…' : task ? '保存修改' : '创建任务'}</button>
     {task && <p className="hint">修改仅影响下一次 Run。已有 Run 的输入快照不会改变。</p>}
   </fieldset></form>;
 }
@@ -231,7 +231,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     };
     void refresh(); return () => { stopped = true; clearTimeout(timer); };
   }, [runId, running, uncertain]);
-  if (!run) return <section className="empty detail-empty"><span className="empty-symbol">↗</span><h2>运行记录将在这里出现</h2><p>保存 Task 后启动 mock Run，观察模拟步骤与持久化日志。每次尝试都会保留独立历史。</p></section>;
+  if (!run) return <section className="empty detail-empty"><span className="empty-symbol">↗</span><h2>运行记录将在这里出现</h2><p>保存 Task 后开始演示，观察模拟步骤与持久化日志。每次尝试都会保留独立历史。</p></section>;
   const selectedPhase = chosenPhase ?? run.phase;
   const view = chosenView ?? initialView(run);
   const hasReview = hasHumanReview(run);
@@ -342,7 +342,8 @@ function App() {
   }
   const [nextMode, setMode] = useState<Run['execution_mode']>('mock');
   const [capabilities, setCapabilities] = useState<Capabilities>({ real_execution: false, accept:false, codex_profile: { reason: '正在读取当前能力' } });
-  const [resourceLock, setResourceLock] = useState<ResourceLock>(null);
+  const [activity, setActivity] = useState<{lock:ResourceLock; activeWorkId:string|null}>({lock:null,activeWorkId:null});
+  const {lock:resourceLock,activeWorkId}=activity;
   const [loaded,setLoaded]=useState(false);
   const [nextScenario, setScenario] = useState<Scenario>('success');
   const [notice, setNotice] = useState('');
@@ -352,8 +353,8 @@ function App() {
     let stopped = false; let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const [nextTasks, nextRuns, nextLock] = await Promise.all([api<Task[]>('/api/tasks'), api<Run[]>('/api/runs'), api<typeof resourceLock>('/api/resource-lock')]);
-        if (!stopped) { setTasks(nextTasks); setRuns(nextRuns); setResourceLock(nextLock);setLoaded(true); setConnectionError(''); }
+        const [nextTasks, nextRuns, nextActivity] = await Promise.all([api<Task[]>('/api/tasks'), api<Run[]>('/api/runs'), api<typeof activity>('/api/activity')]);
+        if (!stopped) { setTasks(nextTasks); setRuns(nextRuns); setActivity(nextActivity);setLoaded(true); setConnectionError(''); }
       } catch (err) { if (!stopped) setConnectionError(`暂时无法连接本地服务：${message(err)}。记录保存在本地数据库；服务恢复后将继续读取。`); }
       finally { if (!stopped) timer = setTimeout(refresh, 300); }
     };
@@ -391,10 +392,12 @@ function App() {
 
   const active = runs.find(r => r.state === 'running'||r.state==='waiting_review');
   const resourcesReady=loaded&&!connectionError;
+  const canStart = resourcesReady && !resourceLock && !active && !activeWorkId && !busy && !saving && !dirty &&
+    (mode !== 'real' || capabilities.real_execution);
   const selectedLoading=!loaded&&!!(selection.taskId||selection.runId);
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : runs;
   async function start() {
-    if (dirty||saving||invalidSelection||!task||!resourcesReady||resourceLock||active||busy||(mode==='real'&&!capabilities.real_execution)) return; setBusy(true); setError(''); setNotice('');
+    if (!canStart || invalidSelection || !task) return; setBusy(true); setError(''); setNotice('');
     const request = pendingStart ?? {taskId: task.id, scenario, mode, id: crypto.randomUUID(), verification};
     if (!pendingStart) setAttempts(new Map(attempts).set(task.id, request));
     function resolved() {
@@ -430,29 +433,58 @@ function App() {
     } finally { setBusy(false); }
   }
   return <>
-    <header><div className="brand"><span className="brand-mark">W</span><strong>Agentic Work OS</strong><a href="/">工作首页</a></div><span className="badge local">● 仅本机访问</span></header>
+    <header>
+      <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>本地工作台<small>Agentic Work OS</small></span></div>
+      <a className="back-home" href="/">工作首页</a>
+    </header>
     <main>
-      <h1>任务工作台</h1>
-      <div className="mode-banner"><span className="badge mock">{capabilities.real_execution ? 'TRUSTED LOCAL' : 'MOCK ONLY'}</span><p><strong>{capabilities.real_execution ? '当前 Windows Codex profile 可用' : 'execution_mode=mock'}</strong> · {capabilities.codex_profile.reason} {capabilities.accept?'可审核并下载封存交付物。':'Accept / Delivery 仍关闭。'}</p></div>
+      <h1>代码工作台</h1>
+      <div className="mode-banner">
+        <strong>{capabilities.real_execution ? '本机 Codex 可用' : '仅演示'}</strong>
+        <span>{capabilities.real_execution
+          ? capabilities.accept ? '你可以检查、验收并下载改动。' : '可以运行检查，暂不能验收或下载。'
+          : '演示不读取仓库，也不会改动文件。'}</span>
+        <details>
+          <summary>环境详情</summary>
+          <p>{capabilities.codex_profile.reason}</p>
+          {resourcesReady && !resourceLock && <span data-testid="current-resource">当前未持锁。</span>}
+        </details>
+      </div>
       {connectionError && <p role="alert" className="error">{connectionError}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
-      <div role={resourceLock?'alert':undefined} data-testid="current-resource" className={!resourcesReady||resourceLock?'warning':'hint'}>{!resourcesReady?'当前资源状态无法确认，暂停新运行。':resourceLock?runs.some(item=>item.id===resourceLock.run_id&&item.state==='running')?'当前全局持锁，运行进行中，已阻止新运行。可观察执行或请求取消。':'当前全局持锁，已阻止新运行。停止状态尚未确认，资源锁保持。请保留历史并检查本地受控进程。':'当前未持锁。'}{resourceLock&&<><span>{!resourcesReady?'上次读取的持锁对象 · ':''}{resourceLock.run_id??resourceLock.task_id??'准备中的请求'}</span><button type="button" className="link" onClick={()=>{const locked=runs.find(r=>r.id===resourceLock.run_id);if(locked)navigate(locked.task_id,locked.id);else if(resourceLock.task_id)navigate(resourceLock.task_id);}}>{resourceLock.run_id?'查看阻塞 Run':'查看准备中的 Task'}</button></>}</div>
+      {activeWorkId && resourcesReady ? <p className="active-strip">工作首页有一项工作正在处理或等待确认。
+        <a href={`/?work=${encodeURIComponent(activeWorkId)}`}>查看进行中的工作</a>
+      </p> : (!resourcesReady || resourceLock) && <div role={resourceLock?'alert':undefined} data-testid="current-resource" className="warning">
+        {!resourcesReady ? '当前资源状态无法确认，暂停新运行。'
+          : runs.some(item=>item.id===resourceLock?.run_id && item.state==='running')
+            ? '当前全局持锁，运行进行中，已阻止新运行。可观察执行或请求取消。'
+            : '当前全局持锁，已阻止新运行。停止状态尚未确认，资源锁保持。请保留历史并检查受控进程。'}
+        {resourceLock && <>
+          <span>{!resourcesReady?'上次读取的持锁对象 · ':''}{resourceLock.run_id??resourceLock.task_id??'准备中的请求'}</span>
+          <button type="button" className="link" onClick={()=>{
+            const locked = runs.find(r=>r.id===resourceLock.run_id);
+            if(locked) navigate(locked.task_id,locked.id);
+            else if(resourceLock.task_id) navigate(resourceLock.task_id);
+          }}>{resourceLock.run_id?'查看阻塞 Run':'查看准备中的 Task'}</button>
+        </>}
+      </div>}
       {!loaded&&<p data-testid="history-loading" role="status">正在读取本地任务与运行历史…</p>}
       {loaded&&selection.runId&&!selectedRun&&<p className="warning">所选 Run 不存在。请从运行历史选择已有记录。</p>}
       {wrongOwner && <section className="warning"><strong>运行不属于当前任务</strong> <button type="button" onClick={() => navigate(selectedRun.task_id, selectedRun.id)}>打开 Run 所属任务</button></section>}
       {loaded && selection.taskId && !task && <p className="warning">所选任务不存在，请从任务列表重新选择。</p>}
       {active && <div className="active-strip">全局已有一个活动 Run。<button type="button" className="link" onClick={() => navigate(active.task_id, active.id)}>查看活动运行</button></div>}
       <div className={`workspace ${run?'has-run':''}`}>
-        <aside className="panel task-list"><div className="section-heading"><h2>任务</h2><button className="link" type="button" disabled={busy} onClick={newTask}>＋ 新建 Task</button></div>
+        <aside className="panel task-list"><div className="section-heading"><h2>任务</h2><button className="link" type="button" disabled={busy} onClick={newTask}>＋ 新建任务</button></div>
+          {tasks.length > 0 && <>
           <label htmlFor="repo-filter">仓库筛选</label><select id="repo-filter" value={repositoryFilter} onChange={e => setRepositoryFilter(e.target.value)}>
             <option value="">全部仓库</option>{repositories.map(path => <option key={path} value={path}>{path}</option>)}</select>
           <label>搜索任务<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
           <label htmlFor="status-filter">任务状态</label><select id="status-filter" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
             <option value="">全部状态</option><option value="review">待审核</option><option value="blocked">需处理</option></select>
           {(search || repositoryFilter || statusFilter) && <button type="button" className="link" onClick={() => {setSearch(''); setRepositoryFilter(''); setStatusFilter('');}}>清除筛选</button>}
-          {!loaded ? null : tasks.length === 0 ? <p className="empty-note">还没有 Task。<br />从右侧保存一个清晰的工作目标。</p> : !visibleTasks.length ? <p>没有匹配的任务</p> : visibleTasks.map(t => <button type="button" key={t.id} className={`task-card ${t.id === task?.id ? 'selected' : ''}`} aria-label={`查看 Task ${t.goal}`} onClick={() => { if (!busy) { navigate(t.id, runs.find(r => r.task_id === t.id)?.id); } }}><strong>{t.goal}</strong><small>{{ready:'待执行',review:'待审核',done:'已接受交付',blocked:'资源待核对'}[t.state]} · v{t.revision}</small><code>{t.repository_path}</code></button>)}
-          <div className="closed-capabilities"><h3>能力范围</h3><p>{!capabilities.real_execution && <>真实 Agent 执行未开放<br /></>}{capabilities.accept?'封存审核 / 交付已开放':'Accept / Accepted Delivery 关闭'}</p><small>{capabilities.real_execution ? capabilities.accept?'G1 / G2 限当前 profile':'G1 限当前 profile · G2 关闭' : 'G1 / G2 未开放'}<br />原 Product / Technical Gate 不变</small></div>
+          </>}
+          {!loaded ? null : tasks.length === 0 ? <p className="empty-note">还没有任务。保存后会显示在这里。</p> : !visibleTasks.length ? <p>没有匹配的任务</p> : visibleTasks.map(t => <button type="button" key={t.id} className={`task-card ${t.id === task?.id ? 'selected' : ''}`} aria-label={`查看任务 ${t.goal}`} onClick={() => { if (!busy) { navigate(t.id, runs.find(r => r.task_id === t.id)?.id); } }}><strong>{t.goal}</strong><small>{{ready:'待执行',review:'待审核',done:'已接受交付',blocked:'资源待核对'}[t.state]} · v{t.revision}</small><code>{t.repository_path}</code></button>)}
         </aside>
         <div className="work-content">
         {!invalidSelection && <div className="panel task-panel">
@@ -468,7 +500,7 @@ function App() {
                 setEditorOpen(false);
                 if (navigation.pending) navigation.proceed();
                 else if (saved.id !== task?.id) navigate(saved.id, '', true);
-                setNotice('Task 已保存');
+                setNotice('任务已保存');
               }}/>}
             </div>
           </>}
@@ -481,7 +513,7 @@ function App() {
           </select></div>}
           {!selectedLoading&&!invalidSelection&&<RunDetail key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={changed=>setRuns(old=>old.map(item=>item.id===changed.id?changed:item))} />}
           <section className="history"><div className="section-heading"><h2>运行历史</h2><span className="hint">{taskRuns.length} 次尝试</span></div>
-            {!loaded ? <p className="empty-note">正在读取运行历史…</p> : taskRuns.length === 0 ? <p className="empty-note">尚无运行记录。模拟结束也不会把 Task 标记为 done。</p> : taskRuns.map(r => <button type="button" className={`history-item ${r.id === run?.id ? 'selected' : ''}`} key={r.id} onClick={() => navigate(r.task_id, r.id)}><span><strong>{stateLabel(r)}</strong><small>{new Date(r.created_at).toLocaleString('zh-CN')} · {r.execution_mode === 'mock' ? r.scenario : r.input_snapshot.verification ? 'Codex · 单次验证' : 'Codex · Agent 阶段'}</small><code>{r.id}</code></span><span className="badge mock">{r.execution_mode}</span></button>)}
+            {!loaded ? <p className="empty-note">正在读取运行历史…</p> : taskRuns.length === 0 ? <p className="empty-note">还没有处理记录。演示不会产生真实交付。</p> : taskRuns.map(r => <button type="button" className={`history-item ${r.id === run?.id ? 'selected' : ''}`} key={r.id} onClick={() => navigate(r.task_id, r.id)}><span><strong>{stateLabel(r)}</strong><small>{new Date(r.created_at).toLocaleString('zh-CN')} · {r.execution_mode === 'mock' ? r.scenario : r.input_snapshot.verification ? 'Codex · 单次验证' : 'Codex · Agent 阶段'}</small><code>{r.id}</code></span><span className="badge mock">{r.execution_mode}</span></button>)}
           </section>
         </div>
           {task && !invalidSelection && <section className="panel run-control"><h3>{mode === 'mock' ? '发起一次模拟' : '交给 Codex 执行'}</h3><code className="identity">{task.id}</code><p className="task-state">{{ready:'ready · 待执行',review:'review · 等待审核本次结果',done:'done · 已接受可重放交付物',blocked:'blocked · 已拒绝结果，资源仍待核对'}[task.state]}</p>
@@ -493,7 +525,7 @@ function App() {
               <pre>{verification?.command ?? task.verification_draft.command}</pre>
               <p className="hint">Task v{verification?.revision ?? task.revision} · {verification?.timeout ?? task.verification_draft.timeout_seconds} 秒 · Windows PowerShell · 独立工作副本</p></div>}
             {pendingStart && !busy && <p className="hint">上次启动结果尚未确认。再次启动会重试同一个请求，沿用当时的配置。</p>}
-            <button type="button" className="primary full" disabled={busy || saving || dirty || !resourcesReady || !!active || !!resourceLock || (mode === 'real' && !capabilities.real_execution)} onClick={() => void start()}>{busy ? '操作中…' : mode === 'mock' ? '启动 mock Run' : '启动 Codex Run'}</button><p className="hint">{mode === 'mock' ? '每次新尝试单独保存。取消只停止模拟，不代表 OS 进程树终止。' : `trusted-local，保留 Codex 原生权限限制。只支持干净的普通 Git 仓库；独立工作副本，Agent 最长 ${agentTimeoutMs / 60000} 分钟，验证使用所选超时。取消需等待停止和输出收尾确认。`}</p>
+            <button type="button" className="primary full" disabled={!canStart} onClick={() => void start()}>{busy ? '操作中…' : mode === 'mock' ? '开始演示' : '启动 Codex'}</button><p className="hint">{mode === 'mock' ? '每次新尝试单独保存。取消只停止模拟，不代表 OS 进程树终止。' : `trusted-local，保留 Codex 原生权限限制。只支持干净的普通 Git 仓库；独立工作副本，Agent 最长 ${agentTimeoutMs / 60000} 分钟，验证使用所选超时。取消需等待停止和输出收尾确认。`}</p>
           </section>}
         </div>
       </div>

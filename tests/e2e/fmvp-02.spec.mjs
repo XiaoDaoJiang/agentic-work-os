@@ -33,18 +33,18 @@ setInterval(() => {}, 1000);
     context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
     let page = await context.newPage();
     await page.goto(service.origin + '/?view=code');
-    await expect(page.getByText('当前 Windows Codex profile 可用', { exact: true })).toBeVisible();
+    await expect(page.getByText('本机 Codex 可用', { exact: true })).toBeVisible();
     async function createAndStart(goal) {
       await page.getByLabel('目标', { exact: true }).fill(goal);
-      await page.getByLabel('DoD（每行一条）').fill('The fixture result can be inspected; no delivery is accepted');
+      await page.getByLabel('完成标准（每行一条）').fill('The fixture result can be inspected; no delivery is accepted');
       await page.getByLabel('仓库绝对路径').fill(source);
-      await page.getByLabel('Verification 草稿（仅保存）').fill('DO_NOT_EXECUTE');
-      await page.getByRole('button', { name: '创建 Task', exact: true }).click();
-      await expect(page.getByText('Task 已保存', { exact: true })).toBeVisible();
+      await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_EXECUTE');
+      await page.getByRole('button', { name: '创建任务', exact: true }).click();
+      await expect(page.getByText('任务已保存', { exact: true })).toBeVisible();
       await page.getByLabel('执行方式').selectOption('real');
       const startedResponse = page.waitForResponse(response => response.request().method() === 'POST'
         && /\/api\/tasks\/[^/]+\/runs$/.test(new URL(response.url()).pathname), { timeout: 60000 });
-      await page.getByRole('button', { name: '启动 Codex Run', exact: true }).click();
+      await page.getByRole('button', { name: '启动 Codex', exact: true }).click();
       const response = await startedResponse;
       expect([200, 201]).toContain(response.status());
       expect((await response.json()).run.execution_mode).toBe('real');
@@ -85,7 +85,7 @@ setInterval(() => {}, 1000);
     await expect(page.getByTestId('run-state')).toHaveText('Agent 已退出 · 尚未验证');
     expect(await (await context.request.get(`${service.origin}/api/runs/${normal.id}/logs`)).json()).toEqual(saved);
 
-    await page.getByRole('button', { name: '＋ 新建 Task', exact: true }).click();
+    await page.getByRole('button', { name: '＋ 新建任务', exact: true }).click();
     const cancelled = await createAndStart('Run node long-task.cjs using the shell tool in this repository and wait for it. Do not access other directories.');
     await expect.poll(() => existsSync(join(cancelled.input_snapshot.execution.workspace_path, 'tool-started.json')),
       { timeout: 90000 }).toBe(true);
@@ -100,7 +100,7 @@ setInterval(() => {}, 1000);
     await expect(page.getByTestId('next-step')).toContainText('显式发起下一次尝试');
     await page.screenshot({ path: info.outputPath('codex-cancelled.png'), fullPage: true });
 
-    await page.getByRole('button', { name: '＋ 新建 Task', exact: true }).click();
+    await page.getByRole('button', { name: '＋ 新建任务', exact: true }).click();
     const interrupted = await createAndStart('Run node long-task.cjs using the shell tool in this repository and wait for it. Do not access other directories.');
     await expect.poll(() => existsSync(join(interrupted.input_snapshot.execution.workspace_path, 'tool-started.json')),
       { timeout: 90000 }).toBe(true);
@@ -117,9 +117,9 @@ setInterval(() => {}, 1000);
     const held=await(await context.request.get(`${service.origin}/api/resource-lock`)).json();
     expect(held.run_id).toBe(interrupted.id);
     await page.getByLabel('执行方式').selectOption('mock');
-    await expect(page.getByRole('button', { name: '启动 mock Run', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '开始演示', exact: true })).toBeDisabled();
     await page.getByLabel('执行方式').selectOption('real');
-    await expect(page.getByRole('button', { name: '启动 Codex Run', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '启动 Codex', exact: true })).toBeDisabled();
     await page.screenshot({ path: info.outputPath('codex-owner-loss-held.png'), fullPage: true });
     expect(git(['rev-parse', 'HEAD'])).toBe(base);
     expect(git(['status', '--porcelain', '--untracked-files=all'])).toBe('');

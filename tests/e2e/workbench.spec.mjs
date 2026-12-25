@@ -11,7 +11,7 @@ const beta = {id: 'task-beta', revision: 1, state: 'ready', ...taskInput('Other 
 const makeRun = (id, task, goal) => ({id, task_id: task.id, state: 'succeeded', phase: 'complete', execution_mode: 'mock', scenario: 'success', created_at: '2026-11-06T01:00:00Z', terminal_reason: 'mock_success', input_snapshot: {schema_version: 1, task: {...task, revision: 1, goal, definition_of_done: [`${goal} acceptance`]}}});
 const seededRuns = [makeRun('alpha-new', alpha, 'Alpha second frozen goal'), makeRun('alpha-old', alpha, 'Alpha first frozen goal'), makeRun('beta-old', beta, 'Beta frozen goal')];
 const emptyEvidence = {stages: [], captures: [], output: [], verification: null};
-const taskButton = (page, goal) => page.getByRole('button', {name: `查看 Task ${goal}`, exact: true});
+const taskButton = (page, goal) => page.getByRole('button', {name: `查看任务 ${goal}`, exact: true});
 const unsaved = page => page.getByRole('dialog', {name: '保留这次输入修改？'});
 const selection = page => new URLSearchParams(new URL(page.url()).hash.slice(1));
 const requestTask = (page, task, run) => page.evaluate(({task, run}) => {location.hash = `task=${task}&run=${run}`;}, {task, run});
@@ -46,7 +46,7 @@ async function fixture(page) {
       await route.fulfill({json: {session_token: 'ui-only', real_execution: true, accept: true, codex_profile: {reason: 'UI fixture only; no CLI execution'}}}); return;
     }
     if (path === '/api/tasks') state.reads++;
-    const value = path === '/api/tasks' ? state.tasks : path === '/api/runs' ? state.runs : path === '/api/resource-lock' ? state.lock
+    const value = path === '/api/tasks' ? state.tasks : path === '/api/runs' ? state.runs : path === '/api/activity' ? {lock:state.lock,activeWorkId:null}
       : path.startsWith('/api/tasks/') ? state.tasks.find(task => task.id === id)
       : path.endsWith('/facts') ? {resource_state: state.lock?.run_id === id ? 'unknown' : 'safe'}
       : path.endsWith('/evidence') ? state.evidence[id] ?? emptyEvidence
@@ -100,7 +100,7 @@ async function startRequestFixture(page, failFirst = false) {
   await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
   await page.getByLabel('执行方式', {exact: true}).selectOption('real');
   return {...f, requests, choice: page.getByRole('checkbox', {name: '本次执行验证'}),
-    start: page.getByRole('button', {name: '启动 Codex Run', exact: true})};
+    start: page.getByRole('button', {name: '启动 Codex', exact: true})};
 }
 
 test('V1: two successful starts only verify the explicitly selected attempt', async ({page}) => {
@@ -146,9 +146,9 @@ test('V1: saving a new task revision invalidates the old command choice and rese
   try {
     await f.choice.check();
     await page.getByRole('button', {name: '编辑输入', exact: true}).click();
-    await page.getByLabel('Verification 草稿（仅保存）', {exact: true}).fill('FIXTURE_ONLY_NEW_COMMAND');
-    await page.getByRole('button', {name: '保存 Task 修改', exact: true}).click();
-    await expect(page.getByText('Task 已保存', {exact: true})).toBeVisible();
+    await page.getByLabel('检查命令（仅保存）', {exact: true}).fill('FIXTURE_ONLY_NEW_COMMAND');
+    await page.getByRole('button', {name: '保存修改', exact: true}).click();
+    await expect(page.getByText('任务已保存', {exact: true})).toBeVisible();
     const checkedAfterSave = await f.choice.isChecked();
     await f.choice.check();
     await f.start.click();
@@ -204,9 +204,9 @@ for (const [scenario, afterUnknownStart, status, code] of [
     if (code === 'INVALID_INPUT') {
       // The Task accepts 6,000 characters; the frozen command exceeds the 16,000-byte limit.
       await page.getByRole('button', {name: '编辑输入', exact: true}).click();
-      await page.getByLabel('Verification 草稿（仅保存）', {exact: true}).fill('验'.repeat(6000));
-      await page.getByRole('button', {name: '保存 Task 修改', exact: true}).click();
-      await expect(page.getByText('Task 已保存', {exact: true})).toBeVisible();
+      await page.getByLabel('检查命令（仅保存）', {exact: true}).fill('验'.repeat(6000));
+      await page.getByRole('button', {name: '保存修改', exact: true}).click();
+      await expect(page.getByText('任务已保存', {exact: true})).toBeVisible();
     }
     await f.choice.check();
     if (afterUnknownStart) {
@@ -226,7 +226,7 @@ for (const [scenario, afterUnknownStart, status, code] of [
     await taskButton(page, alpha.goal).click();
     await expect(mode).toBeEnabled();
     await mode.selectOption('mock');
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeEnabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeEnabled();
     await mode.selectOption('real');
     await expect(f.choice).not.toBeChecked();
     await f.start.click();
@@ -459,7 +459,7 @@ test('W2: delivery inspection preserves acceptance and marks integrity unknown w
     await expect(review.getByTestId('review-decision')).toHaveText('已接受交付物');
     await expect(stage).toContainText('交付物完整性 · 完整');
     await expect(integrity).toContainText('当前封存对象完整');
-    for (const path of ['/api/resource-lock', `/api/runs/${run.id}/review`]) {
+    for (const path of ['/api/activity', `/api/runs/${run.id}/review`]) {
       const url = `${f.service.origin}${path}`;
       const failRead = route => route.request().method() === 'GET'
         ? route.fulfill({status: 503, json: {message: 'fixture read unavailable'}}) : route.fallback();
@@ -578,12 +578,12 @@ function sealedReview(run, accepted = false) {
 }
 
 async function interruptGlobalRead(page) {
-  const url = '**/api/resource-lock';
+  const url = '**/api/activity';
   const fail = route => route.fulfill({status: 503, json: {message: 'Resource inventory unavailable'}});
   await page.route(url, fail);
   await expect(page.getByTestId('current-resource')).toContainText('无法确认');
   return async () => {
-    const nextRead = page.waitForResponse(r => new URL(r.url()).pathname === '/api/resource-lock' && r.ok());
+    const nextRead = page.waitForResponse(r => new URL(r.url()).pathname === '/api/activity' && r.ok());
     await page.unroute(url, fail);
     await nextRead;
     await expect(page.getByTestId('current-resource')).not.toContainText('无法确认');
@@ -594,7 +594,7 @@ test('W3: stale global reads block Start across tasks and history while explicit
   const f = await fixture(page);
   try {
     await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-new`);
-    const start = page.getByRole('button', {name: '启动 mock Run', exact: true});
+    const start = page.getByRole('button', {name: '开始演示', exact: true});
     const history = page.getByLabel('运行尝试', {exact: true});
     await expect(start).toBeEnabled();
     const restore = await interruptGlobalRead(page);
@@ -674,7 +674,7 @@ test('W3: a different Run holds the lock while an accepted history stays readabl
     await expect(page.getByTestId('review-diff')).toHaveText(`sealed diff for ${accepted.id}`);
     await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
     await expect(download).toBeDisabled();
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     f.state.reviews[accepted.id] = {...f.state.reviews[accepted.id], actions: [], delivery_integrity: {value: 'corrupt', reasonCodes: ['HASH_MISMATCH']}};
     await expect(page.getByTestId('delivery-integrity')).toContainText('当前交付物损坏');
     await expect(stagePanel(page)).toContainText('损坏');
@@ -865,7 +865,7 @@ test('W1: a cross-Task Run hash cannot mix evidence or expose writes, and offers
     await expect(page.getByTestId('frozen-goal')).toHaveCount(0);
     await expect(page.getByTestId('snapshot')).toHaveCount(0);
     await expect(page.getByRole('region', {name: '运行结果', exact: true})).toHaveCount(0);
-    const writes = page.getByRole('button', {name: /^(启动 (mock|Codex) Run|请求取消 (Run|Codex)|接受交付物|重新检查并接受|拒绝本次结果|检查并下载交付物|保存 Task 修改)$/});
+    const writes = page.getByRole('button', {name: /^(开始演示|启动 Codex|请求取消 (Run|Codex)|接受交付物|重新检查并接受|拒绝本次结果|检查并下载交付物|保存修改)$/});
     for (const button of await writes.all()) await expect(button).toBeDisabled();
     await page.getByRole('button', {name: '打开 Run 所属任务', exact: true}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
@@ -885,7 +885,7 @@ test('W1: a filtered-out review occupies the global Run slot, and an unknown loc
     await page.getByLabel('搜索任务', {exact: true}).fill('snapshot');
     await expect(taskButton(page, beta.goal)).toHaveCount(0);
     expect(f.state.lock).toBeNull();
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     await page.getByRole('button', {name: /查看(?:活动运行|待审核 Run)/}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await expect(page.getByTestId('frozen-goal')).toHaveText('Beta frozen goal');
@@ -897,7 +897,7 @@ test('W1: a filtered-out review occupies the global Run slot, and an unknown loc
     f.state.runs[2] = {...f.state.runs[2], state: 'interrupted', phase: 'agent'};
     f.state.lock = {run_id: 'beta-old', task_id: null, facts: {resource_state: 'unknown', resource_lock: 'held'}};
     await expect(page.getByTestId('current-resource')).toContainText('持锁');
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     await page.getByRole('button', {name: '查看阻塞 Run', exact: true}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await expect(page.getByTestId('run-state')).toHaveText('停止状态未知 · 资源保持锁定');
@@ -943,7 +943,7 @@ async function firstStartWithDelayedResponse(page) {
       await route.fulfill({status: 201, json: {run: started, replay: false}});
     });
     await page.goto(`${f.service.origin}/#task=${alpha.id}`);
-    await page.getByRole('button', {name: '启动 mock Run', exact: true}).click();
+    await page.getByRole('button', {name: '开始演示', exact: true}).click();
     await expect.poll(() => f.state.writes.length).toBe(1);
     return {...f, started, release: response.resolve};
   } catch (err) {
@@ -978,7 +978,7 @@ test('V1: a late start response leaves a draft on another task in place', async 
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await edit(page, 'Draft for a different task');
     f.release();
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeVisible();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeVisible();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await expect(page.getByLabel('目标', {exact: true})).toHaveValue('Draft for a different task');
     await expect(unsaved(page)).not.toBeVisible();
@@ -1057,7 +1057,7 @@ test('W1: Cancel pending and a 200 running response never claim confirmed cancel
     f.state.cancelHold = null; release();
     await expect(page.getByTestId('cancel-status')).toContainText('停止未确认');
     await expect(page.getByTestId('run-state')).toHaveText('Codex 执行中');
-    await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     await page.reload();
     await expect(page.getByTestId('run-state')).toHaveText('Codex 执行中');
     await expect(page.getByTestId('cancel-status')).toHaveCount(0);
@@ -1090,7 +1090,7 @@ for (const terminal of ['interrupted', 'succeeded']) test(`W1: failed Cancel ret
     await expect(page.getByTestId('cancel-status')).toHaveCount(0);
     if (terminal === 'interrupted') {
       await expect(page.getByTestId('current-resource')).toContainText('持锁');
-      await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
+      await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     }
     expect(f.state.writes).toHaveLength(2);
   } finally {await f.close();}

@@ -6,6 +6,7 @@ import { migrate } from './migrations.js';
 import { ApiError, parseTaskInput, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
 type Row = Record<string, SQLOutputValue>;
+type ActiveRun = Pick<Run, 'id' | 'task_id' | 'state' | 'phase'>;
 const now = () => new Date().toISOString();
 export class Store {
   readonly db: DatabaseSync;
@@ -64,8 +65,15 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Run 不存在'); return this.run(row);
   }
-  activeRun(): Run | null {
-    const row = this.db.prepare("SELECT * FROM runs WHERE state IN ('running','waiting_review')").get(); return row ? this.run(row) : null;
+  activeRun(): ActiveRun | null {
+    const row = this.db.prepare("SELECT id, task_id, state, phase FROM runs WHERE state IN ('running','waiting_review')").get();
+    return row ? row as ActiveRun : null;
+  }
+  activity() {
+    const active = this.activeRun();
+    const lock = this.resourceLock();
+    const owner = active?.task_id ?? (lock?.run_id ? this.getRun(lock.run_id).task_id : lock?.task_id);
+    return {busy: !!(active || lock), lock, activeWorkId: owner?.startsWith('work_') ? owner : null};
   }
   startRun(taskId: string, value: unknown): { run: Run; replay: boolean } {
     const input = parseStartInput(value);
