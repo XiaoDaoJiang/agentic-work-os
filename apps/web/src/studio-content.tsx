@@ -147,7 +147,7 @@ function FilePreview({ file }: { file: Output }) {
 }
 
 export function ResultContent({ result }: { result: WorkResult }) {
-  const [index, setIndex] = useState(-1);
+  const [index, setIndex] = useState(() => result.outputs.findIndex(output => imageTypes.has(output.mimeType)));
   const file = result.outputs[index];
   return <>
     {result.outputs.length > 0 && <div className="file-tabs" role="group" aria-label="成果文件">

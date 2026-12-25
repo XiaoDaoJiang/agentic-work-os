@@ -84,8 +84,8 @@ export class WorkService {
     const owner = active?.task_id ?? (lock?.run_id ? this.store.getRun(lock.run_id).task_id : lock?.task_id);
     const works = this.store.listTasks().flatMap(task => {
       if (!task.work) return [];
-      const runs = this.records.runs(task.id);
-      return runs.length ? [this.summary({task: {...task, work: task.work}, runs, archivedAt: this.records.archive(task.id)})] : [];
+      const latest = this.records.latest(task.id);
+      return latest ? [this.summary({task: {...task, work: task.work}, runs:[latest], archivedAt: this.records.archive(task.id)})] : [];
     });
     works.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return {
@@ -99,16 +99,23 @@ export class WorkService {
     const latest = work.runs.at(-1)!;
     const run = runId === undefined ? latest : work.runs.find(item => item.id === runId);
     if (!run) throw missing();
-    const view = this.view(work, run);
+    const view = this.view(run);
     const {attempt, result, pkg} = view;
     const lock = this.store.resourceLock();
     let notice: string | null = null;
     if (lock && (run.state !== 'running' || lock.run_id !== run.id)) {
       notice = '本机资源仍被锁定。已有结果可以查看，等待资源检查后再继续。';
+    } else if (run.execution_mode === 'real' && run.state !== 'running' && !this.canReview(run)) {
+      notice = '这次工作使用的本机配置已变化。你仍可查看历史，暂时无法操作这份成果。';
     } else if (run.terminal_reason === 'work_result_missing') {
       notice = '没有收到正文或文件，请换个说法后重试。';
     } else if ((attempt.state === 'ready' || attempt.state === 'accepted') && !result) {
       notice = '本次成果暂时无法读取，请保留记录并检查本机成果。';
+    } else if (run.state === 'waiting_review') {
+      notice = '请先验收、继续修改或退回这次成果，再开始其他工作。';
+    } else if (run.state === 'failed') {
+      notice = run.terminal_reason === 'agent_timeout' ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
+        : '这次未能完成。请检查本机 Codex 的连接和登录状态，或调整要求后再试。';
     }
     return {
       work: this.summary(work),
@@ -147,7 +154,6 @@ export class WorkService {
         }, payload);
       }
       const started = await this.start(this.store.getTask(request.task_id), input.mode, request);
-      this.records.complete(request);
       return this.detail(started.task_id, started.id);
     });
   }
@@ -171,7 +177,7 @@ export class WorkService {
       if (action !== 'download' && action !== 'cleanup' && work.runs.at(-1)!.id !== run.id) {
         throw new ApiError(409, 'STALE_WORK_ATTEMPT', '工作已有更新的尝试，请打开最新版继续');
       }
-      const view = this.view(work, run);
+      const view = this.view(run);
       if (['revise', 'accept', 'reject', 'download', 'cleanup'].includes(action) && input.packageHash !== (view.pkg?.sha256 ?? null)) {
         throw new ApiError(409, 'PACKAGE_MISMATCH', '成果版本已变化，请刷新后重试');
       }
@@ -184,7 +190,7 @@ export class WorkService {
       if (!this.actions(work, view).includes(action)) throw unavailable();
       request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
       if (action === 'revise') {
-        const parent = view.result ? run : work.runs.slice(0, -1).reverse().find(candidate => this.result(work, candidate) !== null);
+        const parent = view.result ? run : work.runs.slice(0, -1).reverse().find(candidate => this.result(candidate) !== null);
         if (run.state === 'waiting_review') {
           await this.review(view, request, 'reject', input.instruction!);
           this.assertStart(work.task.work.mode);
@@ -192,10 +198,10 @@ export class WorkService {
         const task = this.records.revise(work.task, {
           mode: work.task.work.mode,
           instruction: input.instruction!,
+          ...(work.task.work.exampleId ? {exampleId: work.task.work.exampleId} : {}),
           ...(parent ? {parentRunId: parent.id} : {})
         });
         const started = await this.start(task, work.task.work.mode, request);
-        this.records.complete(request);
         return this.detail(id, started.id);
       }
       if (action === 'cancel') {
@@ -212,7 +218,7 @@ export class WorkService {
         }
       }
       if (action === 'download') {
-        const result = this.result(work, run);
+        const result = this.result(run);
         if (!result) throw unavailable();
         this.records.complete(request);
         return result;
@@ -254,7 +260,7 @@ export class WorkService {
     const {task, archivedAt} = work;
     const latest = work.runs.at(-1)!;
     return {
-      id: task.id, title: task.goal.replace(/\s+/g, ' ').slice(0, 80),
+      id: task.id, title: this.options.examples.find(item=>item.id === task.work.exampleId)?.title ?? task.goal.replace(/\s+/g, ' ').slice(0, 80),
       state: this.state(latest), mode: task.work.mode, archivedAt, latestRunId: latest.id,
       updatedAt: [latest.finished_at ?? latest.created_at, this.records.changedAt(task.id)].sort().at(-1)!
     };
@@ -276,18 +282,21 @@ export class WorkService {
     };
   }
 
-  private view(work: WorkRecord, run: Run): WorkView {
+  private view(run: Run): WorkView {
     return {
-      run, attempt: this.attempt(run), result: this.result(work, run),
+      run, attempt: this.attempt(run), result: this.result(run),
       pkg: run.execution_mode === 'real' ? this.store.artifacts(run.id).find(artifact => artifact.type === 'change_package') : undefined
     };
   }
 
-  private result(work: WorkRecord, run: Run): WorkResult | null {
+  private result(run: Run): WorkResult | null {
     if (run.execution_mode === 'real') {
       return run.state === 'waiting_review' || run.state === 'completed' ? this.options.result(run) : null;
     }
-    if (run.state !== 'succeeded') return null;
+    return run.state === 'succeeded' ? this.records.demoResult(run.id) : null;
+  }
+
+  private renderDemo(work: WorkRecord, run: Run) {
     const revisions: string[] = [];
     let current: Run | undefined = run;
     while (current) {
@@ -316,7 +325,7 @@ export class WorkService {
     const lock = this.store.resourceLock();
     const deliverable = !lock && active?.state !== 'running';
     const canStart = !lock && (!active || active.id === run.id && active.state === 'waiting_review');
-    const realAccess = !demo && (this.options.canReview?.(run) ?? this.options.canRun());
+    const realAccess = !demo && this.canReview(run);
     const reviewable = realAccess && Boolean(pkg);
     const actions: WorkAction[] = [];
     if (result && (demo || attempt.state === 'accepted' && reviewable && deliverable)) actions.push('download');
@@ -324,13 +333,17 @@ export class WorkService {
       && !this.records.cleaned(run.id) && !this.options.isCleaned?.(run)) actions.push('cleanup');
     if (!latest) return actions;
     if (work.archivedAt) return [...actions, 'restore'];
-    actions.push('archive');
+    if (run.state !== 'waiting_review') actions.push('archive');
     if (canStart && (demo || realAccess && (attempt.state !== 'ready' || reviewable))) actions.push('revise');
     if (attempt.state === 'ready') {
       if (demo || reviewable) actions.push('reject');
       if (result && (demo || reviewable && canStart && this.store.getRunEvidence(run.id).verification?.version_match === 'match')) actions.push('accept');
     }
     return actions;
+  }
+
+  private canReview(run: Run) {
+    return this.options.canReview?.(run) ?? this.options.canRun();
   }
 
   private assertStart(mode: WorkContext['mode'], reviewingRunId?: string) {
@@ -346,9 +359,11 @@ export class WorkService {
   private async start(task: Task, mode: WorkContext['mode'], request: WorkRequest) {
     if (mode === 'codex') {
       const {run} = await this.real.start(task.id, request.operation_id, {verify: true, expected_task_revision: task.revision});
+      this.records.complete(request);
       return run;
     }
     const {run, replay} = this.store.startRun(task.id, {execution_mode: 'mock', scenario: 'success', request_id: request.operation_id});
+    this.records.complete(request, this.renderDemo(this.load(task.id), run));
     if (!replay) this.mock.start(run);
     return run;
   }

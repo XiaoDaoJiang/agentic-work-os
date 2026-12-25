@@ -188,8 +188,8 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
     </form>
     <p className="mode-note" id="mode-note">
       <Icon name="info" />
-      {mode === 'demo' ? '演示使用本地示例或模板，不调用 Codex。'
-        : available ? '本机 Codex 按此设备的权限处理工作。只提交你信任的内容。' : '本机 Codex 当前不可用。'}
+      {mode === 'demo' ? available ? '演示只用示例和模板。要完成自己的工作，请切换到本机 Codex。' : '演示使用本地示例或模板，不调用 Codex。'
+        : available ? 'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。' : '本机 Codex 当前不可用。'}
     </p>
     <section className="examples" aria-label="示例">
       <div className="section-heading"><h2>从示例开始</h2><span>选择后可以编辑</span></div>
@@ -287,7 +287,9 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
           if (revision.trim()) onAction('revise', revision.trim());
         }}>
           <label htmlFor="revision">这次想改什么？</label>
-          <p>{demo ? '这会开启一次新的演示。' : '这会在本机开启一次新的 Codex 工作。'}</p>
+          <p>{demo ? '演示可以试试「精简一点」「提炼要点」或「改成表格」。' : current.state === 'ready'
+            ? '本次成果会标为退回。Codex 将按你的要求做出新版本，原版仍可查看。'
+            : 'Codex 会开始新的一次处理，之前的成果仍可查看。'}</p>
           <textarea id="revision" rows={3} maxLength={4000} autoFocus placeholder="写下要调整或补充的地方…" value={revision} onChange={event => setRevision(event.target.value)} />
           <div><button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditor(undefined)}>收起</button>
             <button type="submit" className="button button-primary" disabled={busy || !revision.trim()}>{demo ? '开始修改（演示）' : '开始修改'}</button></div>

@@ -161,6 +161,7 @@ CREATE TABLE work_requests (
   action TEXT NOT NULL CHECK(action IN ('create','cancel','revise','accept','reject','archive','restore','cleanup','download')),
   target_run_id TEXT REFERENCES runs(id),
   input_json TEXT NOT NULL CHECK(json_valid(input_json)),
+  demo_result_json TEXT CHECK(demo_result_json IS NULL OR json_valid(demo_result_json)),
   completed_at TEXT,
   CHECK((action='create')=(target_run_id IS NULL))
 ) STRICT;

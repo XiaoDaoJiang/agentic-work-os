@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError, type Run, type Task, type TaskInput } from './contracts.js';
 import type { Store } from './store.js';
-import type { WorkAction, WorkContext } from './work-contract.js';
+import type { WorkAction, WorkContext, WorkResult } from './work-contract.js';
 
 export interface WorkRequest {
   request_id: string;
@@ -62,9 +62,20 @@ export class WorkStore {
       .map(row => this.store.getRun(String(row.id)));
   }
 
-  complete(request: WorkRequest) {
-    this.store.db.prepare('UPDATE work_requests SET completed_at=? WHERE request_id=? AND completed_at IS NULL')
-      .run(new Date().toISOString(), request.request_id);
+  latest(taskId: string) {
+    const row = this.store.db.prepare('SELECT id FROM runs WHERE task_id=? ORDER BY rowid DESC LIMIT 1').get(taskId);
+    return row && this.store.getRun(String(row.id));
+  }
+
+  complete(request: WorkRequest, demo?: WorkResult) {
+    this.store.db.prepare('UPDATE work_requests SET completed_at=?,demo_result_json=? WHERE request_id=? AND completed_at IS NULL')
+      .run(new Date().toISOString(), demo ? JSON.stringify(demo) : null, request.request_id);
+  }
+
+  demoResult(runId: string): WorkResult | null {
+    const row = this.store.db.prepare(`SELECT w.demo_result_json FROM runs r
+      JOIN work_requests w ON w.operation_id=r.request_id WHERE r.id=?`).get(runId);
+    return row?.demo_result_json ? JSON.parse(String(row.demo_result_json)) : null;
   }
 
   archive(taskId: string) {

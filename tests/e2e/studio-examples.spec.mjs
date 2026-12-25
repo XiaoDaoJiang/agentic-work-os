@@ -33,12 +33,12 @@ test('each of the eight examples can be opened, reviewed and saved from the actu
       await page.getByRole('button',{name:new RegExp(example.title)}).click();
       await expect(page.getByRole('textbox',{name:'你想完成什么？'})).toHaveValue(example.instruction);
       await button('开始演示').click();
-      await expect(page.getByRole('heading',{name:example.instruction})).toBeVisible();
+      await expect(page.getByRole('heading',{name:example.title})).toBeVisible();
       await expect(button('确认演示')).toBeEnabled({timeout:10000});
       await expect(page.getByRole('heading',{name:'工作进展'})).toBeVisible();
       if(example.category==='艺术'){
         const art=button('seaside-book-swap.svg');
-        await art.click();
+        await expect(art).toHaveAttribute('aria-pressed','true');
         const poster=page.getByRole('img',{name:'seaside-book-swap.svg'});
         await expect.poll(()=>poster.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
         await shot('poster');

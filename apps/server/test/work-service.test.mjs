@@ -94,6 +94,18 @@ test('demo versions and decisions survive reopening and requests replay without 
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
 });
 
+test('changing the demo templates cannot rewrite a saved result', async t => {
+  let text = '第一版';
+  const {reopen} = fixture(t, {demoResult: () => ({summary:text,outputs:[]})});
+  const {work} = reopen();
+  const created = await work.create({mode:'demo',instruction:'给我一份行程',requestId:randomUUID()});
+  const detail = await settled(work,created.work.id);
+  await work.change(created.work.id,'accept',change(detail.current));
+  text = '更新的模板';
+  const again = await reopen().work.detail(created.work.id);
+  assert.equal(again.result.summary,'第一版');
+});
+
 test('foreign attempts cannot be read or acted on, and an interrupted demo can be revised', async t => {
   const { reopen } = fixture(t);
   let { work } = reopen();
@@ -199,6 +211,8 @@ test('real review and delivery keep the same package across rejection, retry and
   const first = await work.create(input);
   const id = first.work.id;
   assert.equal(first.current.state, 'ready');
+  assert.ok(!first.actions.includes('archive'));
+  await assert.rejects(work.change(id, 'archive', change(first.current)), {code:'WORK_ACTION_UNAVAILABLE'});
   await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项确认', requestId: randomUUID() }), { code: 'ACTIVE_RUN' });
   await assert.rejects(work.create({ ...input, mode: 'demo' }), { code: 'IDEMPOTENCY_CONFLICT' });
   await assert.rejects(work.change(id, 'accept', change(first.current, { packageHash: 'f'.repeat(64) })), { code: 'PACKAGE_MISMATCH' });
