@@ -18,7 +18,7 @@ async function fixture(page){
    state.writes++;
    if(state.writeError){await route.fulfill({status:503,json:{message:state.writeError}});return;}
    if(route.request().method()==='PATCH'&&path===`/api/tasks/${task.id}`){savedTask={...savedTask,...route.request().postDataJSON(),revision:savedTask.revision+1};await route.fulfill({json:savedTask});return;}
-   if(path.endsWith('/review')){state.review={...state.review,decision:{decision:route.request().postDataJSON().decision,decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'}};state.runs=state.runs.map(item=>path.includes(item.id)?{...item,state:'completed',phase:'complete'}:item);await route.fulfill({json:{run:state.runs.find(item=>path.includes(item.id))}});return;}
+   if(path.endsWith('/review')){state.review={...state.review,actions:route.request().postDataJSON().decision==='accept'?['download','cleanup']:[],decision:{decision:route.request().postDataJSON().decision,decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'}};state.runs=state.runs.map(item=>path.includes(item.id)?{...item,state:'completed',phase:'complete'}:item);await route.fulfill({json:{run:state.runs.find(item=>path.includes(item.id))}});return;}
    await route.fulfill({json:path.endsWith('/cancel')?{...state.runs[0],state:'cancelled'}:task});return;
   }
   if(path==='/api/session'){await route.fulfill({json:{session_token:'ui-only',real_execution:false,accept:false,codex_profile:{reason:'UI fixture，不是真实执行'}}});return;}
@@ -236,7 +236,7 @@ test('W3 accessibility: 关闭交付预览与 Escape 都返回打开按钮', asy
  const pkg = {id: 'package-preview', sha256: sha, type: 'change_package', run_id: 'run-first'};
  state.runs = [{...runs[0], execution_mode: 'real', state: 'completed', phase: 'complete'}];
  state.review = {package: pkg, artifacts: [{artifact: pkg, status: 'healthy'}], decision: {decision: 'accept', decided_at: '2026-12-12T08:00:00Z'},
-  blockers: [], diff: 'frozen reviewed changes', last_check: {drift: 'clear'}, delivery_integrity: {value: 'healthy'}};
+  actions: ['download','cleanup'], blockers: [], diff: 'frozen reviewed changes', last_check: {drift: 'clear'}, delivery_integrity: {value: 'healthy'}};
  try {
   await page.goto(`${service.origin}/#task=${task.id}&run=run-first`);
   await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
@@ -315,7 +315,7 @@ test('W3 accessibility: 375px 和减少动效下可读取完整长路径、Diff 
 test('UI injection: keyboard reaches task, editor, history, review and download from initial focus',async({page})=>{
  const {service,state}=await fixture(page);
  state.runs=[runs[0],{...run('keyboard-review','键盘审核'),execution_mode:'real',state:'waiting_review',phase:'review'}];
- state.review={package:{id:'keyboard-package',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'keyboard fixture',last_check:{drift:'clear'},delivery_integrity:null};
+ state.review={actions:['accept','reject'],package:{id:'keyboard-package',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'keyboard fixture',last_check:{drift:'clear'},delivery_integrity:null};
  try{
   await page.goto(service.origin + '/?view=code');await expect(page.getByRole('button',{name:'查看 Task 下一次目标',exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
@@ -345,7 +345,7 @@ test('UI injection: long frozen goal, DoD and request error fit a 375px viewport
 test('UI injection: review read failure closes stale actions and recovery clears the read error',async({page},info)=>{
  const {service,state}=await fixture(page);
  state.runs=[{...run('review-run','审核冻结目标'),execution_mode:'real',state:'waiting_review',phase:'review'}];
- state.review={package:{id:'package-ui',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'diff --git a/long b/long\n+'+'long'.repeat(500),last_check:{drift:'clear'},delivery_integrity:null};
+ state.review={actions:['accept','reject'],package:{id:'package-ui',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'diff --git a/long b/long\n+'+'long'.repeat(500),last_check:{drift:'clear'},delivery_integrity:null};
  try{
   await page.goto(`${service.origin}/#task=${task.id}&run=review-run`);
   const accept=page.getByRole('button',{name:'接受交付物',exact:true});
@@ -361,14 +361,14 @@ test('UI injection: review read failure closes stale actions and recovery clears
   await expect(page.getByTestId('review-diff')).toContainText('long');
   state.reviewOffline=false;await expect(accept).toBeEnabled();await expect(page.getByTestId('review-read-status')).toHaveCount(0);
   state.runs=[{...state.runs[0],state:'completed',phase:'complete'}];
-  state.review={...state.review,decision:{decision:'accept',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'},blockers:['上次检查存在漂移或无法确认'],last_check:{drift:'unavailable',replay:null}};
+  state.review={...state.review,actions:['download','cleanup'],decision:{decision:'accept',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'},blockers:['上次检查存在漂移或无法确认'],last_check:{drift:'unavailable',replay:null}};
   const download=page.getByRole('button',{name:'检查并下载交付物',exact:true});
   await expect(download).toBeEnabled();await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
   await expect(page.getByTestId('review-next-step')).toContainText('检查并下载');
   state.offline=true;await expect(page.getByTestId('current-resource')).toContainText('无法确认');await expect(download).toBeDisabled();await expect(page.getByTestId('delivery-integrity')).toContainText('无法确认');state.offline=false;
   await expect(download).toBeEnabled();
   for(const [value,text] of [['missing','当前交付物缺失'],['corrupt','当前交付物损坏']]){
-   state.review={...state.review,delivery_integrity:{value}};
+   state.review={...state.review,actions:[],delivery_integrity:{value}};
    await expect(page.getByTestId('delivery-integrity')).toContainText(text);await expect(download).toBeDisabled();await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
    await expect(page.getByTestId('review-next-step')).toContainText('不可下载');
   }
@@ -377,7 +377,7 @@ test('UI injection: review read failure closes stale actions and recovery clears
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(await page.getByTestId('review-diff').evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('narrow-corrupt.png'),fullPage:true});expect(state.writes).toBe(0);
-  state.review={...state.review,decision:{decision:'reject',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:null};
+  state.review={...state.review,actions:[],decision:{decision:'reject',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:null};
   await expect(page.getByTestId('review-next-step')).toContainText('调整任务');
   await expect(page.getByTestId('next-step')).toHaveCount(0);
   await expect(page.getByTestId('package-integrity')).toContainText('当前封存证据完整');
@@ -393,7 +393,7 @@ for(const scenario of ['Start','Accept','Download','Cancel'])test(`UI injection:
  const labels={Start:'启动 mock Run',Accept:'接受交付物',Download:'检查并下载交付物',Cancel:'请求取消 Codex'};
  if(scenario!=='Start'){
   state.runs=[{...run('pending-run','挂起读取'),execution_mode:'real',state:scenario==='Cancel'?'running':scenario==='Download'?'completed':'waiting_review',phase:scenario==='Cancel'?'agent':scenario==='Download'?'complete':'review'}];
-  state.review={package:{id:'pending-package',sha256:'a'.repeat(64)},decision:scenario==='Download'?{decision:'accept',decided_at:'2026-10-19T00:00:00Z'}:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'fixture',last_check:{drift:'clear'},delivery_integrity:scenario==='Download'?{value:'healthy'}:null};
+  state.review={actions:scenario==='Download'?['download','cleanup']:['accept','reject'],package:{id:'pending-package',sha256:'a'.repeat(64)},decision:scenario==='Download'?{decision:'accept',decided_at:'2026-10-19T00:00:00Z'}:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'fixture',last_check:{drift:'clear'},delivery_integrity:scenario==='Download'?{value:'healthy'}:null};
  }
  try{
   await page.goto(`${service.origin}/#task=${task.id}&run=${state.runs[0].id}`);

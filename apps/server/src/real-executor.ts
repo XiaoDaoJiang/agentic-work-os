@@ -275,8 +275,8 @@ export class RealExecutor {
         if(createHash('sha256').update(bytes).digest('hex')!==artifact.sha256)throw new Error('artifact hash mismatch');
         return bytes;
     }
-    private packageBytes(run:Run) {
-        const pkg=this.store.artifacts(run.id).find(item=>item.type==='change_package');
+    private packageBytes(run:Run, rows = this.store.artifacts(run.id)) {
+        const pkg=rows.find(item=>item.type==='change_package');
         if(!pkg)throw new ApiError(409,'PACKAGE_REQUIRED','缺少本次 Run 的封存交付物');
         let bytes:Buffer,manifest:ReturnType<typeof validateChangePackageBytes>;
         try {bytes=this.artifactBytes(pkg);manifest=validateChangePackageBytes(bytes);}
@@ -285,12 +285,16 @@ export class RealExecutor {
         if(manifest.base_revision!==x.base_revision||JSON.stringify(manifest.verification_invocation)!==JSON.stringify(run.input_snapshot.verification))throw new ApiError(409,'PACKAGE_INVALID','封存包与本次冻结输入不符');
         return {pkg,bytes,manifest};
     }
-    private sealed(run:Run,verification?:VerificationResult) {
-        const result=this.packageBytes(run), rows=this.store.artifacts(run.id), evidence=this.store.getRunEvidence(run.id);
-        verification ??= evidence.verification ?? undefined;
+    private sealed(run:Run, evidence = this.store.getRunEvidence(run.id), rows = this.store.artifacts(run.id)) {
+        const result=this.packageBytes(run, rows);
+        const verification = evidence.verification;
         const after=evidence.captures.find(item=>item.point==='after')?.version;
         if(rows.length!==4||!after||!verification||result.manifest.result_tree_hash!==after.resultTreeHash||result.manifest.git_object_format!==after.objectFormat)throw new ApiError(409,'EVIDENCE_INVALID','封存版本证据不完整');
-        const metadata=result.manifest.entries.map(raw=>{const {content_base64,...entry}=raw as Record<string,unknown>;return entry;});
+        const metadata=result.manifest.entries.map(raw=>{
+            if (raw.op === 'delete') return raw;
+            const {content_base64: _content, ...entry} = raw;
+            return entry;
+        });
         if(JSON.stringify(metadata)!==JSON.stringify(after.entries))throw new ApiError(409,'EVIDENCE_INVALID','交付物文件清单与捕获版本不符');
         let diff='', summary='';
         for(const type of ['agent_log','diff','verification_result']) {
@@ -318,19 +322,43 @@ export class RealExecutor {
         return {summary: summary || '文件已生成，请查看本次成果。', outputs};
     }
     async reviewContext(id:string):Promise<ReviewContext> {
-        const run=this.store.getRun(id),rows=this.store.artifacts(id),decision=this.store.getReviewDecision(id),check=this.store.lastResourceCheck(id);
-        const blockers:string[]=[];let diff:string|null=null;
-        const artifacts=rows.map(artifact=>{try {this.artifactBytes(artifact);return {artifact,status:'healthy' as const};}catch(error){return {artifact,status:(error as NodeJS.ErrnoException).code==='ENOENT'?'missing' as const:'corrupt' as const};}});
-        try {diff=this.sealed(run).diff;}catch(error){blockers.push(error instanceof Error?error.message:'封存证据不可用');}
-        if(!run.input_snapshot.execution?.review_identity||this.reviewGate()!==run.input_snapshot.execution.review_identity)blockers.push('当前 G2 未开放；已封存历史只读');
-        if(this.store.resourceLock())blockers.push('资源状态未知或检查中，保持全局锁');
-        if(this.store.getRunEvidence(id).verification?.version_match!=='match')blockers.push('验证前后版本不一致，拒绝后创建新的执行');
+        const run=this.store.getRun(id), rows=this.store.artifacts(id), decision=this.store.getReviewDecision(id);
+        const evidence=this.store.getRunEvidence(id), check=this.store.lastResourceCheck(id);
+        const blockers:string[]=[];
+        let diff:string|null=null;
+        let artifacts: ReviewContext['artifacts'];
+        try {
+            diff=this.sealed(run, evidence, rows).diff;
+            artifacts=rows.map(artifact=>({artifact,status:'healthy'}));
+        } catch(error) {
+            blockers.push(error instanceof Error?error.message:'封存证据不可用');
+            artifacts=rows.map(artifact=>{
+                try { this.artifactBytes(artifact); return {artifact, status:'healthy'}; }
+                catch (reason) { return {artifact,status:(reason as NodeJS.ErrnoException).code==='ENOENT'?'missing':'corrupt'}; }
+            });
+        }
+        const identity=run.input_snapshot.execution?.review_identity;
+        const qualified=!!identity && this.reviewGate()===identity;
+        const unlocked=!this.store.resourceLock();
+        const matches=evidence.verification?.version_match==='match';
+        if(!qualified)blockers.push('当前 G2 未开放；已封存历史只读');
+        if(!unlocked)blockers.push('资源状态未知或检查中，保持全局锁');
+        if(!matches)blockers.push('验证前后版本不一致，拒绝后创建新的执行');
         if(check?.drift!=='clear')blockers.push('上次检查存在漂移或无法确认，接受或下载前将重新检查');
         const replay=this.store.lastSuccessfulReplay(id);
         const delivery_integrity=await computeDeliveryIntegrity({store:{root:this.artifactRoot()},db:this.store.db,runId:id,
             manifestValidator:()=>{try{this.sealed(run);return true;}catch{return false;}},
             replayValidator:bytes=>{try {const manifest=validateChangePackageBytes(bytes);return replay?.package_sha256===createHash('sha256').update(bytes).digest('hex')&&replay.replay?.base_revision===manifest.base_revision&&replay.replay.result_tree_hash===manifest.result_tree_hash;}catch{return false;}}});
-        return {package:rows.find(row=>row.type==='change_package')??null,decision,artifacts,blockers,diff,last_check:check,delivery_integrity};
+        const actions: ReviewContext['actions']=[];
+        const pkg=artifacts.find(item=>item.artifact.type==='change_package');
+        if (qualified && run.state==='waiting_review' && !decision && pkg?.status==='healthy') {
+            if (unlocked && matches && diff!==null) actions.push('accept');
+            actions.push('reject');
+        }
+        if (qualified && unlocked && decision?.decision==='accept' && delivery_integrity?.value==='healthy') {
+            actions.push('download','cleanup');
+        }
+        return {package:pkg?.artifact??null,decision,artifacts,actions,blockers,diff,last_check:check,delivery_integrity};
     }
     private assertReviewGate(run:Run) {
         if(!run.input_snapshot.execution?.review_identity||this.reviewGate()!==run.input_snapshot.execution.review_identity)throw new ApiError(403,'CAPABILITY_DISABLED','当前身份 G2 尚未开放；封存历史只读');
@@ -353,11 +381,11 @@ export class RealExecutor {
         }
         const built=buildChangePackage({baseRevision:after.baseRevision,objectFormat:after.objectFormat,resultTreeHash:after.resultTreeHash,changes:payload,evidence:refs,verificationInvocation:run.input_snapshot.verification});
         await sealUniqueChangePackage({db:this.store.db,store,runId:run.id,artifactId:`package_${randomUUID()}`,packageBytes:built.bytes});
-        const sealed=this.sealed(run,verification);
+        const sealed=this.sealed(run,{...evidence,verification});
         const check=await this.checkPackage(run,sealed.pkg,'seal');
         if(this.active?.cancelRequested){this.store.finishRealRun(run.id,check.resource_state==='safe'?'cancelled':'interrupted','cancelled_during_seal',{...check,resource_lock:check.resource_state==='safe'?'releasable':'held'},check.resource_state==='safe',verification);return;}
         if(check.resource_state!=='safe'||!check.replay) {this.store.finishRealRun(run.id,check.resource_state==='safe'?'failed':'interrupted','package_check_failed',{...check,resource_lock:check.resource_state==='safe'?'releasable':'held'},check.resource_state==='safe',verification);return;}
-        this.sealed(run,verification);
+        this.sealed(run,{...this.store.getRunEvidence(run.id),verification});
         this.store.enterReview(run.id,sealed.pkg,verification,{resource_state:'safe',resource_lock:'releasable'});
     }
     private async checkPackage(run:Run,pkg:Artifact,purpose:'seal'|'accept'|'delivery',quarantinedWorkspace?:string):Promise<ResourceCheck> {
@@ -387,15 +415,15 @@ export class RealExecutor {
         const operation=(async()=>{
             const run=this.store.getRun(id);this.assertReviewGate(run);
             if(run.state!=='waiting_review')throw new ApiError(409,'REVIEW_UNAVAILABLE','仅待审核 Run 可提交决定');
-            const initial=this.packageBytes(run);
+            const evidence=request.decision==='accept'?this.store.getRunEvidence(id):null;
+            const initial=evidence?this.sealed(run,evidence):this.packageBytes(run);
             if(initial.pkg.id!==request.package_id||initial.pkg.sha256!==request.package_sha256)throw new ApiError(409,'PACKAGE_MISMATCH','决定必须绑定当前同一封存包');
-            if(request.decision==='accept') {
-                this.sealed(run);
-                if(this.store.getRunEvidence(id).verification?.version_match!=='match')throw new ApiError(409,'VERSION_CHANGED','验证前后版本不一致，请拒绝后创建新执行');
+            if(evidence) {
+                if(evidence.verification?.version_match!=='match')throw new ApiError(409,'VERSION_CHANGED','验证前后版本不一致，请拒绝后创建新执行');
                 const check=await this.checkPackage(run,initial.pkg,'accept');
                 if(check.resource_state!=='safe'||check.drift!=='clear'||!check.replay)throw new ApiError(409,'CHECK_FAILED','当前资源、漂移或重放检查未通过，保持历史并处理阻塞原因');
                 this.assertReviewGate(run);this.sealed(run);
-            } else this.packageBytes(run);
+            }
             return this.store.decideReview(id,request);
         })();
         this.operation=operation;void operation.finally(()=>{this.operation=undefined;}).catch(()=>{});return operation;

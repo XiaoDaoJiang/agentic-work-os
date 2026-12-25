@@ -21,6 +21,7 @@ export interface Artifact {id:string; run_id:string; type:string; content_locati
 export interface ReviewDecision {run_id:string; request_id:string; decision:'accept'|'reject'; change_package_artifact_id:string; change_package_sha256:string; note:string; decided_at:string}
 export interface ResourceCheck {operation_id:string; package_sha256:string; checked_at:string; resource_state:'safe'|'unknown'; drift:'clear'|'detected'|'unavailable'; replay:{base_revision:string;result_tree_hash:string}|null; reason:string}
 export interface ReviewContext {
+  actions: ('accept' | 'reject' | 'download' | 'cleanup')[];
   package:Artifact|null; decision:ReviewDecision|null; artifacts:Array<{artifact:Artifact;status:'healthy'|'missing'|'corrupt'}>;
   blockers:string[]; diff:string|null; last_check:ResourceCheck|null;
   delivery_integrity:{value:'healthy'|'missing'|'corrupt';reasonCodes:string[];checkedAt:string}|null;

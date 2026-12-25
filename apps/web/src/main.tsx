@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
-import { ApiError, agentTimeoutMs, parseTaskInput, type Task, type TaskInput, type Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
+import { ApiError, agentTimeoutMs, type Task, type TaskInput, type Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
 import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
 import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import './style.css';
@@ -71,8 +71,8 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (saving) return; onSaving(true); setError(''); setFields({}); setSaving(true);
     try {
-      const input: TaskInput = parseTaskInput({ goal, definition_of_done: dod.split('\n'), repository_path: repository,
-        verification_draft: { command, timeout_seconds: Number(timeout) } });
+      const input: TaskInput = { goal, definition_of_done: dod.split('\n'), repository_path: repository,
+        verification_draft: { command, timeout_seconds: Number(timeout) } };
       const result = await api<Task>(task ? `/api/tasks/${task.id}` : '/api/tasks', task ? 'PATCH' : 'POST', input);
       baseline.current = values; onDirty(false); onSaved(result);
     } catch (err) { onFailure(); setError(message(err)); if (err instanceof ApiError) setFields(err.fields ?? {}); }
@@ -118,14 +118,18 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
   const [previewOpen,setPreviewOpen] = useState(false);
   useEffect(()=>{if(previewOpen) preview.current?.showModal();},[previewOpen]);
   const pending=useRef<{decision:'accept'|'reject';request_id:string}|null>(null);
+  const currentRead=resourcesReady && !!context && !readError;
+  const can = (action: ReviewContext['actions'][number]) =>
+    currentRead && !busy && (!resourceLock || action === 'reject') && context.actions.includes(action);
   async function decide(decision:'accept'|'reject') {
-    if(!context?.package||!resourcesReady||readError||busy||(decision==='accept'&&!!resourceLock))return;setBusy(true);setError('');
+    if(!context?.package || !can(decision)) return;
+    setBusy(true);setError('');
     if(pending.current?.decision!==decision)pending.current={decision,request_id:crypto.randomUUID()};
     try {const result=await api<{run:Run}>(`/api/runs/${run.id}/review`,'POST',{...pending.current,package_id:context.package.id,package_sha256:context.package.sha256,note:''});pending.current=null;onChanged(result.run);setContext(await api<ReviewContext>(`/api/runs/${run.id}/review`));}
     catch(err){setError(message(err));}finally{setBusy(false);}
   }
   async function download() {
-    if(!resourcesReady||resourceLock||readError||busy)return;
+    if(!can('download'))return;
     setBusy(true);setError('');
     try {if(!sessionToken)await readSession();
       const response=await fetch(`/api/runs/${run.id}/delivery`,{method:'POST',headers:{'Content-Type':'application/json','X-WorkOS-Session':sessionToken},body:'{}'});
@@ -134,6 +138,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     }catch(err){setError(message(err));}finally{setBusy(false);}
   }
   async function cleanupWorkspace() {
+    if (!can('cleanup') || workspaceCleaned) return;
     if (!window.confirm('清理这条 Run 的临时工作副本？工作副本会移到同目录的 workspace.recovery，可手动恢复。接受记录和封包将继续保留。')) return;
     setBusy(true);setError('');
     try {
@@ -141,12 +146,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       setWorkspaceCleaned(true);
     }catch(err){setError(message(err));}finally{setBusy(false);}
   }
-  const packageReadable=context?.artifacts.some(item=>item.artifact.type==='change_package'&&item.status==='healthy');
   const sealedHealthy=!!context?.package&&context.artifacts.length>0&&context.artifacts.every(item=>item.status==='healthy');
-  const gateClosed=context?.blockers.some(reason=>reason.includes('G2'));
-  const resourceHeld=context?.blockers.some(reason=>reason.includes('保持全局锁'));
-  const currentRead=resourcesReady&&!!context&&!readError;
-  const acceptBlocked=!currentRead||!!resourceLock||!context||context.blockers.some(reason=>!reason.startsWith('上次检查'));
   const result=evidence?.verification;
   return <section className="review-panel" aria-label="交付物审核">
     <h3>交付物审核</h3>
@@ -163,8 +163,8 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       {context.delivery_integrity&&<p data-testid="delivery-integrity" className={!currentRead?'warning':context.delivery_integrity.value==='healthy'?'notice':'error'}>{!currentRead?'当前交付完整性无法确认。上次读取结果 · ':''}{(currentRead?{healthy:'当前封存对象完整',missing:'当前交付物缺失',corrupt:'当前交付物损坏'}:{healthy:'封存对象完整',missing:'交付物缺失',corrupt:'交付物损坏'})[context.delivery_integrity.value]}。接受记录不会因此改写。</p>}
       {context.decision.decision==='accept'&&<div className="review-actions">
         {context.package && <button type="button" ref={previewButton} onClick={()=>setPreviewOpen(true)}>预览交付物</button>}
-        <button type="button" className="primary" disabled={busy||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
-        <button type="button" disabled={busy||workspaceCleaned||!currentRead||!!resourceLock||gateClosed||resourceHeld||context.delivery_integrity?.value!=='healthy'} onClick={()=>void cleanupWorkspace()}>{workspaceCleaned?'工作副本已清理':'清理工作副本'}</button>
+        <button type="button" className="primary" disabled={!can('download')} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
+        <button type="button" disabled={workspaceCleaned||!can('cleanup')} onClick={()=>void cleanupWorkspace()}>{workspaceCleaned?'工作副本已清理':'清理工作副本'}</button>
         {previewOpen && <dialog className="delivery-preview" ref={preview} aria-label="交付物预览" onClose={()=>{setPreviewOpen(false);previewButton.current?.focus();}}>
           <h3>交付物预览</h3>
           <p>本次审核已接受的封包 · <code>{run.id}</code></p>
@@ -175,7 +175,10 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
           <button type="button" onClick={()=>preview.current?.close()}>关闭预览</button>
         </dialog>}
       </div>}
-    </div>:<div className="review-actions"><button type="button" className="primary" disabled={busy||acceptBlocked||run.state!=='waiting_review'} onClick={()=>void decide('accept')}>{busy?'检查与提交中…':context?.last_check?.drift==='clear'?'接受交付物':'重新检查并接受'}</button><button type="button" className="danger" disabled={busy||!currentRead||gateClosed||!packageReadable||run.state!=='waiting_review'} onClick={()=>void decide('reject')}>拒绝本次结果</button></div>}
+    </div>:<div className="review-actions">
+      <button type="button" className="primary" disabled={!can('accept')} onClick={()=>void decide('accept')}>{busy?'检查与提交中…':context?.last_check?.drift==='clear'?'接受交付物':'重新检查并接受'}</button>
+      <button type="button" className="danger" disabled={!can('reject')} onClick={()=>void decide('reject')}>拒绝本次结果</button>
+    </div>}
     <p className="hint">接受表示获得同一 Run 的可重放交付物，不会 merge、push 或发布。资源状态未知时继续阻止新运行。</p>
     {error&&<p role="alert" className="error">{error}</p>}
     <details><summary>封存身份与上次重放检查</summary><p className="hint">普通刷新只检查封存对象。接受和下载会重新检查当前漂移并重放。</p><pre>{JSON.stringify({package:context?.package,last_check:context?.last_check},null,2)}</pre></details>

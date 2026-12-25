@@ -59,10 +59,15 @@ test('waiting review checks every prerequisite, current drift, concurrent decisi
  try{
   f.executor.launch(f.run);await waitForFixture(()=>f.store.getRun(f.run.id).state!=='running',f.pipelineBudget,'review boundary pipeline');assert.equal(f.store.getRun(f.run.id).state,'waiting_review');
   const context=await f.executor.reviewContext(f.run.id),saved=counts(f.store,f.run.id);let checks=0;
+  assert.deepEqual(context.actions,['accept','reject']);
   const check=f.executor.checkPackage.bind(f.executor);f.executor.checkPackage=(...args)=>{checks++;return check(...args);};
   for(const {artifact} of context.artifacts){
    const file=join(root,'runs','artifacts',artifact.content_location),bytes=readFileSync(file),backup=file+'.fixture-backup';
-   renameSync(file,backup);await assert.rejects(f.executor.review(f.run.id,request(context)),/缺失|损坏/);renameSync(backup,file);
+   renameSync(file,backup);
+   const missing=await f.executor.reviewContext(f.run.id);
+   assert.deepEqual(missing.actions,artifact.type==='change_package'?[]:['reject']);
+   await assert.rejects(f.executor.review(f.run.id,request(context)),/缺失|损坏/);
+   renameSync(backup,file);
    writeFileSync(file,'corrupt prerequisite');await assert.rejects(f.executor.review(f.run.id,request(context)),/缺失|损坏/);writeFileSync(file,bytes);
    assert.equal(f.store.getReviewDecision(f.run.id),null);
   }

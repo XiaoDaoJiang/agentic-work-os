@@ -404,7 +404,7 @@ test('W2: captured file entries and raw diffs stay distinct from the sealed revi
     {point: 'after', version: {...version, resultTreeHash: '2'.repeat(40), entries: [], diff: ''}},
   ]};
   const artifact = {run_id: run.id, id: 'sealed-alpha-package', type: 'change_package', sha256: 'd'.repeat(64)};
-  f.state.reviews[run.id] = {package: artifact, artifacts: [{artifact, status: 'healthy'}], blockers: [], decision: null, diff: sealed, last_check: null, delivery_integrity: null};
+  f.state.reviews[run.id] = {package: artifact, artifacts: [{artifact, status: 'healthy'}], blockers: [], actions:['accept','reject'], decision: null, diff: sealed, last_check: null, delivery_integrity: null};
   try {
     await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
     await evidenceNav(page).getByRole('button', {name: '变更', exact: true}).click({timeout: 5000});
@@ -428,7 +428,7 @@ test('W2: captured file entries and raw diffs stay distinct from the sealed revi
     }
     await page.setViewportSize({width: 1440, height: 1000});
     await page.screenshot({path: testInfo.outputPath('w2-sealed-and-captured-diffs.png'), fullPage: true});
-    f.state.reviews[run.id] = {...f.state.reviews[run.id], diff: null, artifacts: [{artifact, status: 'missing'}]};
+    f.state.reviews[run.id] = {...f.state.reviews[run.id], actions:[], diff: null, artifacts: [{artifact, status: 'missing'}]};
     await expect(finalDiff).toHaveCount(0);
     await expect(page.getByText(/封存变更尚不可读取|封存变更不可读|封存 Diff 不可读/).first()).toBeVisible();
     expect(f.state.writes).toEqual([]);
@@ -442,7 +442,7 @@ test('W2: delivery inspection preserves acceptance and marks integrity unknown w
   f.state.runs[1] = run;
   const artifact = {run_id: run.id, id: 'accepted-alpha-package', type: 'change_package', sha256: 'a'.repeat(64)};
   f.state.reviews[run.id] = {
-    package: artifact, artifacts: [{artifact, status: 'healthy'}], diff: 'accepted change', blockers: [], last_check: null,
+    package: artifact, artifacts: [{artifact, status: 'healthy'}], diff: 'accepted change', actions:['download','cleanup'], blockers: [], last_check: null,
     decision: {run_id: run.id, decision: 'accept', decided_at: '2026-11-06T02:00:00Z',
       change_package_artifact_id: artifact.id, change_package_sha256: artifact.sha256},
     delivery_integrity: {value: 'healthy', reasonCodes: [], checkedAt: '2026-11-06T02:01:00Z'},
@@ -553,7 +553,7 @@ test('terminal package history distinguishes an unreadable record from a confirm
   run.terminal_reason = 'resource_unknown';
   run.input_snapshot.execution = {review_identity: 'fixture-profile'};
   f.state.runs[1] = run;
-  f.state.reviews[run.id] = {...sealedReview(run), package: null, artifacts: [], diff: null};
+  f.state.reviews[run.id] = {...sealedReview(run), actions:[], package: null, artifacts: [], diff: null};
   let reviewAvailable = false;
   await page.route(`**/api/runs/${run.id}/review`, route => reviewAvailable
     ? route.fallback() : route.fulfill({status: 503, json: {message: 'fixture read unavailable'}}));
@@ -571,7 +571,7 @@ test('terminal package history distinguishes an unreadable record from a confirm
 function sealedReview(run, accepted = false) {
   const artifact = {run_id: run.id, id: `package-${run.id}`, type: 'change_package', sha256: 'c'.repeat(64)};
   return {package: artifact, artifacts: [{artifact, status: 'healthy'}], diff: `sealed diff for ${run.id}`,
-    last_check: {drift: 'clear'}, blockers: [],
+    last_check: {drift: 'clear'}, blockers: [], actions: accepted ? ['download','cleanup'] : ['accept','reject'],
     decision: accepted ? {decision: 'accept', run_id: run.id, decided_at: '2026-11-06T01:30:00Z', change_package_artifact_id: artifact.id, change_package_sha256: artifact.sha256} : null,
     delivery_integrity: accepted ? {value: 'healthy', reasonCodes: []} : null,
   };
@@ -675,13 +675,35 @@ test('W3: a different Run holds the lock while an accepted history stays readabl
     await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
     await expect(download).toBeDisabled();
     await expect(page.getByRole('button', {name: '启动 mock Run', exact: true})).toBeDisabled();
-    f.state.reviews[accepted.id] = {...f.state.reviews[accepted.id], delivery_integrity: {value: 'corrupt', reasonCodes: ['HASH_MISMATCH']}};
+    f.state.reviews[accepted.id] = {...f.state.reviews[accepted.id], actions: [], delivery_integrity: {value: 'corrupt', reasonCodes: ['HASH_MISMATCH']}};
     await expect(page.getByTestId('delivery-integrity')).toContainText('当前交付物损坏');
     await expect(stagePanel(page)).toContainText('损坏');
     await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
     await expect(download).toBeDisabled();
     await page.getByRole('button', {name: '查看阻塞 Run', exact: true}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
+test('review actions follow server facts even when explanatory text changes', async ({page}) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[0], 'candidate', 'waiting_review', 'review');
+  f.state.runs[0] = run;
+  const review = {...sealedReview(run), actions: ['accept', 'reject'], blockers: ['稍后还会核对文件。']};
+  f.state.reviews[run.id] = review;
+  f.state.evidence[run.id] = {...emptyEvidence, verification: {outcome: 'passed', exit_code: 0, version_match: 'match'}};
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    const accept = page.getByRole('button', {name:'接受交付物', exact:true});
+    const reject = page.getByRole('button', {name:'拒绝本次结果', exact:true});
+    await expect(accept).toBeEnabled();
+    await expect(reject).toBeEnabled();
+    f.state.reviews[run.id] = {...review, actions: ['reject'], blockers: []};
+    await expect(accept).toBeDisabled();
+    await expect(reject).toBeEnabled();
+    f.state.reviews[run.id] = {...review, actions: [], blockers: ['当前只读。']};
+    await expect(reject).toBeDisabled();
     expect(f.state.writes).toEqual([]);
   } finally {await f.close();}
 });
@@ -705,15 +727,15 @@ test('W3: rechecking previous drift, rejecting changed versions and blocking unr
     await expect(accept).toBeEnabled();
     await expect(reject).toBeEnabled();
     f.state.evidence[run.id].verification.version_match = 'changed';
-    f.state.reviews[run.id] = {...review, blockers: [drift, changed]};
+    f.state.reviews[run.id] = {...review, actions:['reject'], blockers: [drift, changed]};
     await expect(panel).toContainText(changed);
     await expect(accept).toBeDisabled();
     await expect(reject).toBeEnabled();
-    f.state.reviews[run.id] = {...review, blockers: [oldGate, drift, changed]};
+    f.state.reviews[run.id] = {...review, actions:[], blockers: [oldGate, drift, changed]};
     await expect(panel).toContainText(oldGate);
     await expect(accept).toBeDisabled();
     await expect(reject).toBeDisabled();
-    f.state.reviews[run.id] = {...review, blockers: ['封存对象校验失败', drift, changed], diff: null,
+    f.state.reviews[run.id] = {...review, actions:[], blockers: ['封存对象校验失败', drift, changed], diff: null,
       artifacts: [{artifact: review.package, status: 'corrupt'}]};
     await expect(panel).toContainText('change_package 损坏');
     await expect(accept).toBeDisabled();
@@ -826,7 +848,7 @@ test('W1: a filtered-out review occupies the global Run slot, and an unknown loc
   const f = await fixture(page);
   f.state.runs[2] = {...f.state.runs[2], execution_mode: 'real', state: 'waiting_review', phase: 'review', input_snapshot: {...f.state.runs[2].input_snapshot, execution: {review_identity: 'ui-only'}, verification: {requested_command: 'DO_NOT_EXECUTE'}}};
   f.state.evidence['beta-old'] = {...emptyEvidence, verification: {outcome: 'passed', exit_code: 0, version_match: 'match'}};
-  f.state.reviews['beta-old'] = {package: {id: 'package-beta', sha256: 'b'.repeat(64)}, decision: null, artifacts: [{artifact: {type: 'change_package'}, status: 'healthy'}], blockers: [], diff: 'Beta sealed diff', last_check: {drift: 'clear'}, delivery_integrity: null};
+  f.state.reviews['beta-old'] = {actions:['accept','reject'], package: {id: 'package-beta', sha256: 'b'.repeat(64)}, decision: null, artifacts: [{artifact: {type: 'change_package'}, status: 'healthy'}], blockers: [], diff: 'Beta sealed diff', last_check: {drift: 'clear'}, delivery_integrity: null};
   try {
     await page.goto(`${f.service.origin}/#task=${alpha.id}&run=alpha-old`);
     await page.getByLabel('仓库筛选', {exact: true}).selectOption(alpha.repository_path);
