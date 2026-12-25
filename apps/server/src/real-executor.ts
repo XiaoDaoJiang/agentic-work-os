@@ -1,11 +1,12 @@
 import { spawn, execFileSync, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync, renameSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync, renameSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createArtifactStore, sealArtifact } from '../../../experiments/milestone-0/src/artifact-store.mjs';
 import { buildChangePackage, validateChangePackageBytes } from '../../../experiments/milestone-0/src/change-package.mjs';
+import { replayChangePackage } from '../../../experiments/milestone-0/src/change-package-replay.mjs';
 import { sealUniqueChangePackage } from '../../../experiments/milestone-0/src/change-package-seal.mjs';
 import { computeDeliveryIntegrity } from '../../../experiments/milestone-0/src/delivery-integrity.mjs';
 import { ensureRepositoryMarker } from '../../../experiments/milestone-0/src/repository-marker.mjs';
@@ -14,6 +15,8 @@ import { Store } from './store.js';
 import { codexInvocation, codexProfile } from './codex-adapter.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationArgv, verificationEnvironment } from './verification.js';
+import { workAnswer, workFiles, workPrompt } from './work-output.js';
+import type { WorkResult } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
 type CaptureEntry=CapturedVersion['entries'][number]&{bytes?:Buffer};
@@ -22,6 +25,24 @@ export function gitEnvironment() {
 }
 function git(cwd: string, args: string[]) {
     return execFileSync('git', ['-c', 'core.hooksPath=NUL', '-c', 'core.fsmonitor=false', '-C', cwd, ...args], { encoding: 'utf8', env: gitEnvironment(), windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }).trim();
+}
+export function ensureWorkRepository(dataDir: string) {
+    const base = join(realpathSync(dataDir), 'work-base');
+    try {
+        if (!lstatSync(base, {throwIfNoEntry:false})) {
+            const staging = mkdtempSync(join(dataDir, 'work-base-'));
+            git(staging, ['init', '--quiet', '--initial-branch=work', '--template=']);
+            git(staging, ['-c', 'user.name=Work OS', '-c', 'user.email=work@local.invalid', 'commit', '--allow-empty', '-m', 'Empty work directory']);
+            renameSync(staging, base);
+        }
+        if (realpathSync(base) !== base || !lstatSync(join(base,'.git')).isDirectory() ||
+            readdirSync(base).some(name => name !== '.git') || git(base,['ls-tree','--name-only','HEAD'])) {
+            throw new Error('Not an empty work directory');
+        }
+        return base;
+    } catch {
+        throw new ApiError(409,'WORK_BASE_UNAVAILABLE','无法准备空白工作目录。请检查本机 Git 和数据目录，已有文件会保留。');
+    }
 }
 export function assertBaseline(source: string, base?: string) {
     const canonical = realpathSync(source);
@@ -114,11 +135,25 @@ export class RealExecutor {
                 throw new ApiError(503, 'CLOSING', '服务关闭期间不再启动执行');
             const directory = join(this.directory, randomUUID());
             mkdirSync(directory, { recursive: true });
+            const reviewIdentity = verification && this.reviewGate();
             const execution: RealSnapshot = { profile_id: codexProfile.id, model: this.profile!.model, base_revision: source.head,
                 repository_identity: repository.repositoryIdentity, source_path: source.canonical, workspace_path: join(directory, 'workspace'),
-                receipt_path: join(directory, 'receipt.json'), runtime_id: randomUUID(), spawn_nonce: randomUUID(), timeout_ms: agentTimeoutMs,
-                executable: this.profile!.executable, codex_version: this.profile!.codex_version, helper_revision: this.profile!.helper_revision, ...(verification&&this.reviewGate()?{review_identity:this.reviewGate()!}:{}) };
-            const invocation = codexInvocation(execution.workspace_path, this.prompt(task), execution.model, this.profile!.executable);
+                receipt_path: join(directory, 'receipt.json'), runtime_id: randomUUID(), spawn_nonce: randomUUID(), timeout_ms: task.work ? 60 * 60_000 : agentTimeoutMs,
+                executable: this.profile!.executable, codex_version: this.profile!.codex_version, helper_revision: this.profile!.helper_revision, ...(reviewIdentity ? { review_identity:reviewIdentity } : {}) };
+            let previous;
+            if (task.work) {
+                if (task.work.mode !== 'codex' || !execution.review_identity)
+                    throw new ApiError(403, 'CAPABILITY_DISABLED', '本机还不能交付这项工作。');
+                if (task.work.parentRunId) {
+                    const parent = this.store.getRun(task.work.parentRunId);
+                    if (parent.task_id !== taskId || parent.input_snapshot.task.work?.mode !== 'codex' ||
+                        parent.state !== 'completed' || parent.input_snapshot.execution?.base_revision !== source.head)
+                        throw new ApiError(409,'WORK_PARENT_INVALID','无法接续这一次成果，请重新打开工作。');
+                    previous = this.sealed(parent);
+                }
+            }
+            const prompt = task.work ? workPrompt(task, previous?.summary) : this.prompt(task);
+            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable);
             if (Buffer.byteLength(JSON.stringify(invocation.argv)) > 50000)
                 throw new ApiError(400, 'INPUT_TOO_LARGE', '当前执行输入超出原生请求大小限制');
             execution.driver_program = invocation.program;
@@ -137,7 +172,7 @@ export class RealExecutor {
                 return { run: this.store.getRun(result.run.id), replay: false };
             }
             try {
-                this.launch(result.run);
+                this.launch(result.run, previous?.bytes);
             }
             catch {
                 this.store.finishRealRun(result.run.id, 'interrupted', 'launch_unknown', { resource_state: 'unknown', resource_lock: 'held' }, false);
@@ -157,19 +192,22 @@ export class RealExecutor {
     private prompt(task: Run['input_snapshot']['task']) {
         return `Work only in this trusted-local disposable working copy. Do not push, access production credentials, or modify the source repository. Complete the goal below. Verification is coordinator-owned; do not run the verification draft.\nGoal:\n${task.goal}\nDefinition of done:\n${task.definition_of_done.join('\n')}`;
     }
-    private launch(run: Run) {
+    private launch(run: Run, previous?: Buffer) {
         const active = {run,child:undefined as ChildProcessWithoutNullStreams|undefined,done:Promise.resolve(),cancelRequested:false};
         this.active=active;
-        active.done=this.execute(run).catch(()=>{
+        active.done=this.execute(run, previous).catch(()=>{
             try {this.store.finishRealRun(run.id,'interrupted','coordinator_error',{resource_state:'unknown',resource_lock:'held'},false,
                 run.input_snapshot.verification ? {outcome:'interrupted',exit_code:null,version_match:'unknown',reason:'coordinator_error'} : undefined);}
             catch {console.error('Execution evidence could not be persisted; durable resource lock retained.');}
         }).finally(()=>{this.active=undefined;});
     }
-    private async execute(run: Run) {
+    private async execute(run: Run, previous?: Buffer) {
         const x=run.input_snapshot.execution!;
-        const agent=codexInvocation(x.workspace_path,this.prompt(run.input_snapshot.task),x.model,x.executable ?? this.profile!.executable);
-        let last=await this.executeBoundary(run,{stage:'agent',program:x.driver_program ?? agent.program,argv:x.argv ?? agent.argv,timeout:x.timeout_ms,names:x.environment_names ?? agent.inheritNames});
+        if (previous) await replayChangePackage({bytes:previous,checkout:x.workspace_path});
+        const agent=x.driver_program && x.argv && x.environment_names
+            ? {program:x.driver_program, argv:x.argv, inheritNames:x.environment_names}
+            : codexInvocation(x.workspace_path,this.prompt(run.input_snapshot.task),x.model,x.executable ?? this.profile!.executable);
+        let last=await this.executeBoundary(run,{stage:'agent',program:agent.program,argv:agent.argv,timeout:x.timeout_ms,names:agent.inheritNames});
         if(!run.input_snapshot.verification) {
             let safe=last.safe, drift=false;
             try {assertBaseline(x.source_path,x.base_revision); drift=git(x.workspace_path,['rev-parse','HEAD'])!==x.base_revision;}
@@ -246,24 +284,37 @@ export class RealExecutor {
         if(manifest.base_revision!==x.base_revision||JSON.stringify(manifest.verification_invocation)!==JSON.stringify(run.input_snapshot.verification))throw new ApiError(409,'PACKAGE_INVALID','封存包与本次冻结输入不符');
         return {pkg,bytes,manifest};
     }
-    private sealed(run:Run,verification=this.store.getRunEvidence(run.id).verification) {
+    private sealed(run:Run,verification?:VerificationResult) {
         const result=this.packageBytes(run), rows=this.store.artifacts(run.id), evidence=this.store.getRunEvidence(run.id);
+        verification ??= evidence.verification ?? undefined;
         const after=evidence.captures.find(item=>item.point==='after')?.version;
         if(rows.length!==4||!after||!verification||result.manifest.result_tree_hash!==after.resultTreeHash||result.manifest.git_object_format!==after.objectFormat)throw new ApiError(409,'EVIDENCE_INVALID','封存版本证据不完整');
         const metadata=result.manifest.entries.map(raw=>{const {content_base64,...entry}=raw as Record<string,unknown>;return entry;});
         if(JSON.stringify(metadata)!==JSON.stringify(after.entries))throw new ApiError(409,'EVIDENCE_INVALID','交付物文件清单与捕获版本不符');
-        let diff='';
+        let diff='', summary='';
         for(const type of ['agent_log','diff','verification_result']) {
             const ref=result.manifest.evidence[type],row=rows.find(item=>item.id===ref?.artifact_id&&item.type===type&&item.sha256===ref.sha256);
             if(!row)throw new ApiError(409,'EVIDENCE_INVALID','证据引用与本次 Run 不符');
             let bytes:Buffer;try {bytes=this.artifactBytes(row);}catch {throw new ApiError(409,'EVIDENCE_INVALID','封存证据缺失或损坏');}
+            if(type==='agent_log' && run.input_snapshot.task.work) {
+                const agentOutput = evidence.output.filter(frame => frame.stage === 'agent');
+                if (bytes.toString('utf8') !== JSON.stringify(agentOutput))
+                    throw new ApiError(409,'EVIDENCE_INVALID','回答和本次保存的内容不同，暂时无法读取。');
+                summary = workAnswer(agentOutput);
+            }
             if(type==='diff'){diff=bytes.toString('utf8');if(diff!==after.diff)throw new ApiError(409,'EVIDENCE_INVALID','Diff 与捕获版本不符');}
             if(type==='verification_result') {
                 const expected={result:verification,captures:evidence.captures,output:evidence.output.filter(row=>row.stage==='verification'),invocation:run.input_snapshot.verification};
                 if(bytes.toString('utf8')!==JSON.stringify(expected))throw new ApiError(409,'EVIDENCE_INVALID','验证记录与封存证据不符');
             }
         }
-        return {...result,diff};
+        return {...result,diff,summary};
+    }
+    workResult(run: Run): WorkResult | null {
+        if (run.input_snapshot.task.work?.mode !== 'codex' || !['waiting_review','completed'].includes(run.state)) return null;
+        const {summary, manifest} = this.sealed(run);
+        const outputs = workFiles(manifest.entries);
+        return {summary: summary || '文件已生成，请查看本次成果。', outputs};
     }
     async reviewContext(id:string):Promise<ReviewContext> {
         const run=this.store.getRun(id),rows=this.store.artifacts(id),decision=this.store.getReviewDecision(id),check=this.store.lastResourceCheck(id);
@@ -285,9 +336,15 @@ export class RealExecutor {
     }
     private async sealReview(run:Run,after:CapturedVersion,payload:CaptureEntry[],verification:VerificationResult) {
         this.assertReviewGate(run);
+        const evidence=this.store.getRunEvidence(run.id);
+        const agentOutput=evidence.output.filter(row=>row.stage==='agent');
+        if (run.input_snapshot.task.work && !workAnswer(agentOutput) && !payload.some(entry=>entry.op==='upsert')) {
+            this.store.finishRealRun(run.id,'failed','work_result_missing',{resource_state:'safe'},true,verification);
+            return;
+        }
         const store=await createArtifactStore(this.artifactRoot()),refs:Record<string,{artifact_id:string;sha256:string}>={};
-        const values={agent_log:JSON.stringify(this.store.getRunEvidence(run.id).output.filter(row=>row.stage==='agent')),diff:after.diff,
-            verification_result:JSON.stringify({result:verification,captures:this.store.getRunEvidence(run.id).captures,output:this.store.getRunEvidence(run.id).output.filter(row=>row.stage==='verification'),invocation:run.input_snapshot.verification})};
+        const values={agent_log:JSON.stringify(agentOutput),diff:after.diff,
+            verification_result:JSON.stringify({result:verification,captures:evidence.captures,output:evidence.output.filter(row=>row.stage==='verification'),invocation:run.input_snapshot.verification})};
         for(const [type,bytes] of Object.entries(values)) {
             if(this.active?.cancelRequested){this.store.finishRealRun(run.id,'cancelled','cancelled_before_seal',{resource_state:'safe'},true,verification);return;}
             const artifact=await sealArtifact({store,db:this.store.db,runId:run.id,artifactId:`artifact_${randomUUID()}`,type,bytes,producerStopped:true,outputDrained:true});

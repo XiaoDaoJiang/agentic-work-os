@@ -1,11 +1,66 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { codexInvocation } from '../dist/codex-adapter.js';
+import { ensureWorkRepository, assertBaseline } from '../dist/real-executor.js';
+import { workAnswer, workFiles, workProgress, workPrompt } from '../dist/work-output.js';
+
+const output = (text, stream = 'stdout') => ({ stage: 'agent', stream, text });
+const plain = {goal: '制作一张海报', work: {mode: 'codex', instruction: '制作一张海报'}};
+
+test('ordinary work can start without a user project and never silently adopts existing files', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'work-space-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const repo = ensureWorkRepository(dir);
+  assert.deepEqual(readdirSync(repo), ['.git']);
+  const {head} = assertBaseline(repo);
+  assert.equal(assertBaseline(ensureWorkRepository(dir)).head, head);
+  writeFileSync(join(repo,'foreign.txt'), 'untouched');
+  assert.throws(() => ensureWorkRepository(dir));
+  assert.ok(readdirSync(repo).includes('foreign.txt'));
+});
+
+test('the saved response survives split frames and excludes command output and diagnostics', () => {
+  const logs = [
+    output('{"type":"text-delta","text":"草稿"}\n{"type":"tool-result","text":"工具输出"}\n{"typ'),
+    output('{"type":"answer","text":"错误输出"}\n', 'stderr'),
+    output('e":"answer","text":"第一行\\n第二行"}\n')
+  ];
+  assert.equal(workAnswer(logs), '第一行\n第二行');
+  assert.equal(workAnswer([output('{"type":"text-delta","text":"还在写"}\n')]), '');
+  assert.equal(workAnswer([output('{"type":"answer","text":"截断')]), '');
+});
+
+test('a correction includes the original request and the preceding result, not an internal id', () => {
+  const prompt = workPrompt({...plain,work:{...plain.work,instruction:'改用暖色',parentRunId:'run_previous'}}, '蓝绿色海报');
+  for (const content of ['制作一张海报', '改用暖色', '蓝绿色海报']) assert.ok(prompt.includes(content));
+  assert.ok(!prompt.includes('run_previous'));
+  assert.ok(workPrompt(plain).includes(plain.goal));
+});
+
+test('deliverable files keep exact bytes and useful names including non-ASCII', () => {
+  const base64 = Buffer.from('<svg></svg>').toString('base64');
+  assert.deepEqual(workFiles([
+    {op:'delete',path:'old.txt'},
+    {op:'upsert',path:'图片/晨光.svg', content_base64:base64},
+    {op:'upsert',path:'note.md', content_base64:'YQ=='}
+  ]), [
+    {name:'图片/晨光.svg',mimeType:'image/svg+xml',base64},
+    {name:'note.md',mimeType:'text/markdown',base64:'YQ=='}
+  ]);
+});
+
+test('only observable progress is shown, failures stop before any review step', () => {
+  const events = [output('{"type":"reasoning-delta","text":"private-data"}\n{"type":"activity","text":"在整理路线"}\n')];
+  const labels = workProgress({state:'failed',phase:'agent'}, events);
+  assert.ok(labels.some(item=>item.label.includes('在整理路线')));
+  assert.equal(labels.at(-1).status,'error');
+  assert.doesNotMatch(JSON.stringify(labels),/private-data|验收|已完成/);
+});
 
 for (const [model, text] of [['success','hello'], ['work-result','给你的最终回答。']]) {
   test('Codex delivers one final response, without progress notes: ' + model, t => {

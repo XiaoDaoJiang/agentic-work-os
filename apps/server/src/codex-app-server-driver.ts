@@ -35,6 +35,7 @@ async function main() {
         const item = event.params?.item;
         if (event.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string') {
           if (item.phase === 'final_answer' || item.phase === 'partial_answer') answers.push(item.text);
+          else if (item.phase === 'commentary') await emit({type:'activity', text:item.text});
           else if (!item.phase) lastMessage = item.text;
         }
         if (event.method === 'turn/started' || event.method === 'turn/completed') {
