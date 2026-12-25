@@ -40,6 +40,11 @@ const finish = () => {
   if (model === 'malformed') process.stdout.write('not-json\n');
   if (model === 'invalid-notification') send({ method: 'item/completed', params: { broken: true } });
   if (model === 'approval') send({ method: 'item/completed', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: command('declined') } });
+  if (model === 'work-result') {
+    send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase:'commentary', id:'note', text:'还在准备' } } });
+    send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase:'final_answer', id:'final', text:'给你的最终回答。' } } });
+    return send({ method:'turn/completed', params:{ threadId:'thread-fixture', turn:turn('completed') } });
+  }
   send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'message', delta: 'hello' } });
   send({ method: 'item/completed', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: { id: 'message', type: 'agentMessage', text: 'hello' } } });
   send({ method: 'turn/completed', params: { threadId: 'thread-fixture', turn: turn(model === 'failed' ? 'failed' : 'completed') } });

@@ -21,12 +21,22 @@ async function main() {
     logger: { debug() {}, info() {}, warn: rejectProtocol, error: rejectProtocol },
   } });
   let completed = false;
+  const answers: string[] = [];
+  let lastMessage = '';
   try {
     const result = streamText({ model: provider(input.model), prompt: input.prompt, maxRetries: 0, include: { rawChunks: true } });
     for await (const part of result.fullStream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'raw') {
-        const event = part.rawValue as { method?: string; params?: { threadId?: string; turn?: { id?: string; status?: string } } };
+        const event = part.rawValue as { method?: string; params?: {
+          threadId?: string; turn?: { id?: string; status?: string };
+          item?: { type?: string; text?: string; phase?: string | null };
+        } };
+        const item = event.params?.item;
+        if (event.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string') {
+          if (item.phase === 'final_answer' || item.phase === 'partial_answer') answers.push(item.text);
+          else if (!item.phase) lastMessage = item.text;
+        }
         if (event.method === 'turn/started' || event.method === 'turn/completed') {
           const turn = event.params?.turn;
           await emit({ type: event.method.replace('/', '.'), thread_id: event.params?.threadId, turn_id: turn?.id, status: turn?.status });
@@ -41,6 +51,8 @@ async function main() {
   }
   // The provider can silently discard malformed messages after warning; never accept that stream.
   if (protocolWarning) throw new Error('Codex Provider reported an incomplete or invalid protocol stream');
+  const text = (answers.length ? answers.join('\n\n') : lastMessage).trim();
+  if (text) await emit({type: 'answer', text});
 }
 
 // An unresolved SDK stream does not keep Node alive after its child crashes.
