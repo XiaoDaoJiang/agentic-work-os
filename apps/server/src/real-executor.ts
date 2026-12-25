@@ -1,7 +1,7 @@
 import { spawn, execFileSync, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync, readFileSync, realpathSync, statSync, lstatSync, renameSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createArtifactStore, sealArtifact } from '../../../experiments/milestone-0/src/artifact-store.mjs';
@@ -15,8 +15,8 @@ import { Store } from './store.js';
 import { codexInvocation, codexProfile } from './codex-adapter.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationArgv, verificationEnvironment } from './verification.js';
-import { workAnswer, workCheck, workFiles, workPrompt } from './work-output.js';
-import type { WorkResult } from './work-contract.js';
+import { workAnswer, workCheck, workFiles, workProgress, workPrompt } from './work-output.js';
+import type { WorkOutput } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
 type CaptureEntry=CapturedVersion['entries'][number]&{bytes?:Buffer};
@@ -320,11 +320,26 @@ export class RealExecutor {
         }
         return {...result,diff,summary};
     }
-    workResult(run: Run): WorkResult | null {
-        if (run.input_snapshot.task.work?.mode !== 'codex' || !['waiting_review','completed'].includes(run.state)) return null;
-        const {summary, manifest} = this.sealed(run);
-        const outputs = workFiles(manifest.entries);
-        return {summary: summary || '文件已生成，请查看本次成果。', outputs};
+    inspectWork(run: Run): WorkOutput {
+        const evidence=this.store.getRunEvidence(run.id);
+        const progress=workProgress(run, evidence.output);
+        if (run.state!=='waiting_review' && run.state!=='completed') return {progress,result:null};
+        const rows=this.store.artifacts(run.id);
+        const pkg=rows.find(row=>row.type==='change_package');
+        const checked=evidence.verification;
+        const dir=run.input_snapshot.execution!.workspace_path;
+        const cleaned=!existsSync(dir) && !existsSync(dir+'.cleanup');
+        try {
+            const {summary, manifest}=this.sealed(run,evidence,rows);
+            return {
+                progress,pkg,cleaned,
+                check: checked?.version_match!=='match'?'changed':checked.outcome==='passed'?'passed':'failed',
+                result:{summary:summary || '文件已生成，请查看本次成果。', outputs:workFiles(manifest.entries)}
+            };
+        } catch(error) {
+            if (!(error instanceof ApiError)) throw error;
+            return {progress, result:null, pkg:error.code==='EVIDENCE_INVALID'?pkg:undefined};
+        }
     }
     async reviewContext(id:string):Promise<ReviewContext> {
         const run=this.store.getRun(id), rows=this.store.artifacts(id), decision=this.store.getReviewDecision(id);

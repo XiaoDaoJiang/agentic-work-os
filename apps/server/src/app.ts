@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
@@ -12,7 +12,6 @@ import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
-import { workProgress } from './work-output.js';
 
 const maxBodyBytes = 32 * 1024;
 function readJson(req: IncomingMessage): Promise<unknown> {
@@ -69,18 +68,6 @@ export async function createApplication(options: ApplicationOptions) {
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
-    result: run => {
-      try { return realExecutor.workResult(run); }
-      catch (error) {
-        if (error instanceof ApiError) return null;
-        throw error;
-      }
-    },
-    progress: workProgress,
-    isCleaned: run => {
-      const dir = run.input_snapshot.execution!.workspace_path;
-      return !existsSync(dir) && !existsSync(dir + '.cleanup');
-    },
     examples, demoResult, demoSteps
   });
   const capabilities = () => {

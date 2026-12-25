@@ -23,8 +23,6 @@ function fixture(t, options = {}, executor = () => ({})) {
     return {
       store, work: new WorkService(store, mock, executor(store), {
         canRun: () => false,
-        result: () => null,
-        progress: () => [],
         examples: [],
         demoResult: (instruction, revisions) => ({
           summary: [instruction, ...revisions].join(' / '), outputs: []
@@ -192,6 +190,7 @@ test('a revision following cancellation resumes from the most recent readable re
 test('a safely failed preflight can retry the same request and locked history stays readable', async t => {
   let launches = 0;
   const { reopen } = fixture(t, { canRun: () => true }, store => ({
+    inspectWork: () => ({progress:[],result:null}),
     async start(id, requestId, selection) {
       launches += 1;
       assert.equal(selection.expected_task_revision, store.getTask(id).revision);
@@ -231,9 +230,16 @@ test('real review and delivery keep the same package across rejection, retry and
   const { reopen } = fixture(t, {
     canRun: () => true,
     canReview: () => reviewOpen,
-    progress: (_run, frames) => frames.map(frame => ({label: frame.text, status:'complete'})),
-    result: run => resultReadable ? output(run) : null
   }, store => ({
+    inspectWork(run) {
+      const proof = store.getRunEvidence(run.id);
+      return {
+        progress: proof.output.map(frame=>({label:frame.text,status:'complete'})),
+        result: resultReadable ? output(run) : null,
+        pkg: store.artifacts(run.id).find(item=>item.type==='change_package'),
+        check:proof.verification?.version_match === 'match' ? 'passed' : 'changed',
+      };
+    },
     async start(id, requestId, selection) {
       starts += 1;
       if (starts === 2) throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture preparation failure');

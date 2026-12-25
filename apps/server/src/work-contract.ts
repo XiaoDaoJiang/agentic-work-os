@@ -44,6 +44,14 @@ export interface WorkStep {
   status: 'active' | 'complete' | 'error';
 }
 
+export interface WorkOutput {
+  result: WorkResult | null;
+  progress: WorkStep[];
+  pkg?: {id:string; sha256:string};
+  check?: 'passed' | 'failed' | 'changed';
+  cleaned?: boolean;
+}
+
 export interface WorkDetail {
   work: WorkSummary;
   history: WorkAttempt[];

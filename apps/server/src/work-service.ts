@@ -1,22 +1,19 @@
-import { ApiError, type Artifact, type Run, type RunEvidence, type Task } from './contracts.js';
+import { ApiError, type Run, type Task } from './contracts.js';
 import type { MockExecutor } from './mock-executor.js';
 import type { RealExecutor } from './real-executor.js';
 import type { Store } from './store.js';
 import type {
   WorkAction, WorkAttempt, WorkChange, WorkContext, WorkDetail, WorkExample,
-  WorkInput, WorkList, WorkResult, WorkState, WorkStep, WorkSummary
+  WorkInput, WorkList, WorkOutput, WorkResult, WorkState, WorkStep, WorkSummary
 } from './work-contract.js';
 import { WorkStore, type WorkRequest, type WorkRun, type WorkRunSummary, type WorkTask } from './work-store.js';
 
 export interface WorkOptions {
   canRun: () => boolean;
   canReview?: (run: Run) => boolean;
-  result: (run: Run) => WorkResult | null;
-  progress: (run: Run, output: RunEvidence['output']) => WorkStep[];
   examples: WorkExample[];
   demoResult: (original: string, revisions: string[], exampleId?: string) => WorkResult;
   demoSteps: (exampleId?: string) => string[];
-  isCleaned?: (run: Run) => boolean;
 }
 
 const workActions: readonly WorkAction[] = ['cancel', 'revise', 'accept', 'reject', 'archive', 'restore', 'cleanup', 'download'];
@@ -27,8 +24,8 @@ const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不�
 const unavailable = () => new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
 const disabled = () => new ApiError(403, 'CAPABILITY_DISABLED', '当前本机配置未开放真实执行和交付');
 type WorkRecord = {task: WorkTask; runs: WorkRun[]; latest: WorkRun; run: WorkRun};
-type WorkView = {
-  run: Run; attempt: WorkAttempt; result: WorkResult | null; pkg: Artifact | undefined;
+type WorkView = WorkOutput & {
+  run: Run; attempt: WorkAttempt;
   lock: ReturnType<Store['resourceLock']>; realAccess: boolean;
 };
 
@@ -71,8 +68,8 @@ export class WorkService {
 
   constructor(
     private readonly store: Store,
-    private readonly mock: MockExecutor,
-    private readonly real: RealExecutor,
+    private readonly mock: Pick<MockExecutor, 'assertHealthy' | 'start' | 'cancel'>,
+    private readonly real: Pick<RealExecutor, 'inspectWork' | 'start' | 'cancel' | 'delivery' | 'review'>,
     private readonly options: WorkOptions
   ) {
     this.records = new WorkStore(store);
@@ -99,7 +96,6 @@ export class WorkService {
     const {run, latest} = work;
     const view = this.view(run);
     const {attempt, result, pkg, lock, realAccess} = view;
-    const evidence = run.execution_mode === 'real' ? this.store.getRunEvidence(run.id) : undefined;
     let notice: string | null = null;
     if (lock && (run.state !== 'running' || lock.run_id !== run.id)) {
       notice = '本机资源仍被锁定。已有结果可以查看，等待资源检查后再继续。';
@@ -110,9 +106,8 @@ export class WorkService {
     } else if (['ready','accepted','rejected'].includes(attempt.state) && !result) {
       notice = '本次成果暂时无法读取，请保留记录并检查本机成果。';
     } else if (run.state === 'waiting_review') {
-      const check = evidence?.verification;
-      notice = check?.version_match !== 'match' ? '检查期间文件发生变化。请退回这次结果或继续修改。'
-        : check.outcome !== 'passed' ? '文件检查未通过。请仔细核对成果后再决定。'
+      notice = view.check === 'changed' ? '检查期间文件发生变化。请退回这次结果或继续修改。'
+        : view.check !== 'passed' ? '文件检查未通过。请仔细核对成果后再决定。'
         : '请先验收、继续修改或退回这次成果，再开始其他工作。';
     } else if (run.state === 'failed') {
       notice = run.terminal_reason === 'agent_timeout' ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
@@ -122,8 +117,8 @@ export class WorkService {
       work: this.summary(work.task, latest),
       history: work.runs.map(item => item === run ? attempt : this.attempt(item)),
       current: attempt,
-      progress: evidence ? this.options.progress(run, evidence.output) : this.demoProgress(run),
-      result, actions: this.actions(work, view, evidence), notice, packageHash: pkg?.sha256 ?? null
+      progress: view.progress,
+      result, actions: this.actions(work, view), notice, packageHash: pkg?.sha256 ?? null
     };
   }
 
@@ -179,7 +174,7 @@ export class WorkService {
       if (!this.actions(work, view).includes(action)) throw unavailable();
       request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
       if (action === 'revise') {
-        const parent = view.result ? run : work.runs.slice(0, -1).reverse().find(candidate => this.result(candidate) !== null);
+        const parent = view.result ? run : work.runs.slice(0, -1).reverse().find(candidate => this.output(candidate).result !== null);
         if (run.state === 'waiting_review') {
           await this.review(view, request, 'reject', input.instruction!);
           this.assertStart(work.task.work.mode);
@@ -207,10 +202,9 @@ export class WorkService {
         }
       }
       if (action === 'download') {
-        const result = this.result(run);
-        if (!result) throw unavailable();
+        if (!view.result) throw unavailable();
         this.records.complete(request);
-        return result;
+        return view.result;
       }
       this.records.complete(request);
       return this.detail(id, run.id);
@@ -275,18 +269,15 @@ export class WorkService {
   private view(run: WorkRun): WorkView {
     const real = run.execution_mode === 'real';
     return {
-      run, attempt: this.attempt(run), result: this.result(run),
-      pkg: real ? this.store.artifacts(run.id).find(artifact => artifact.type === 'change_package') : undefined,
+      run, attempt: this.attempt(run), ...this.output(run),
       lock: this.store.resourceLock(),
       realAccess: real && run.state !== 'running' && (this.options.canReview?.(run) ?? this.options.canRun())
     };
   }
 
-  private result(run: Run): WorkResult | null {
-    if (run.execution_mode === 'real') {
-      return run.state === 'waiting_review' || run.state === 'completed' ? this.options.result(run) : null;
-    }
-    return run.state === 'succeeded' ? this.records.demoResult(run.id) : null;
+  private output(run: Run): WorkOutput {
+    if (run.execution_mode === 'real') return this.real.inspectWork(run);
+    return {progress:this.demoProgress(run), result:run.state === 'succeeded' ? this.records.demoResult(run.id) : null};
   }
 
   private renderDemo(task: Task, history: Run[]) {
@@ -311,7 +302,7 @@ export class WorkService {
     }));
   }
 
-  private actions(work: WorkRecord, view: WorkView, evidence?: RunEvidence): WorkAction[] {
+  private actions(work: WorkRecord, view: WorkView): WorkAction[] {
     const {run, attempt, result, pkg, lock, realAccess} = view;
     const latest = work.latest.id === run.id;
     if (attempt.state === 'running') return latest ? ['cancel'] : [];
@@ -323,7 +314,7 @@ export class WorkService {
     const actions: WorkAction[] = [];
     if (result && (demo || attempt.state === 'accepted' && reviewable && deliverable)) {
       actions.push('download');
-      if (!demo && !this.records.cleaned(run.id) && !this.options.isCleaned?.(run)) actions.push('cleanup');
+      if (!demo && !view.cleaned && !this.records.cleaned(run.id)) actions.push('cleanup');
     }
     if (!latest) return actions;
     if (work.task.archivedAt) return [...actions, 'restore'];
@@ -332,7 +323,7 @@ export class WorkService {
     if (canStart && (result || retryable) && (demo || realAccess)) actions.push('revise');
     if (attempt.state === 'ready' && (demo || reviewable)) {
       actions.push('reject');
-      if (result && (demo || canStart && (evidence ?? this.store.getRunEvidence(run.id)).verification?.version_match === 'match')) {
+      if (result && (demo || canStart && (view.check === 'passed' || view.check === 'failed'))) {
         actions.push('accept');
       }
     }
