@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { WorkAction, WorkChange, WorkDetail, WorkInput, WorkList, WorkResult } from '../../server/src/work-contract';
+import type {
+  WorkAction,
+  WorkChange,
+  WorkDetail,
+  WorkInput,
+  WorkList,
+  WorkResult,
+} from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import type { DownloadChoice } from './studio-content';
 import { Archive, Composer, Icon, Sidebar, WorkView, workHref } from './studio-view';
@@ -15,10 +22,10 @@ interface Session {
 
 let sessionRequest: Promise<Session> | null = null;
 function openSession() {
-  return sessionRequest ??= json<Session>('/api/session').catch(error => {
+  return (sessionRequest ??= json<Session>('/api/session').catch((error) => {
     sessionRequest = null;
     throw error;
-  });
+  }));
 }
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
@@ -36,7 +43,8 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 
 function message(error: unknown) {
   return error instanceof Error && !(error instanceof TypeError)
-    ? error.message : '无法连接本地服务，请检查服务是否正在运行。';
+    ? error.message
+    : '无法连接本地服务，请检查服务是否正在运行。';
 }
 
 const actionMessages: Partial<Record<WorkAction, string>> = {
@@ -52,7 +60,7 @@ function readRoute() {
 
 function App() {
   const [route, setRoute] = useState(readRoute);
-  const [draft, setDraft] = useState<Pick<WorkInput, 'instruction' | 'exampleId'>>({instruction: ''});
+  const [draft, setDraft] = useState<Pick<WorkInput, 'instruction' | 'exampleId'>>({ instruction: '' });
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
   const [session, setSession] = useState<Session>();
@@ -71,16 +79,18 @@ function App() {
   const actionFocus = useRef<Element | null>(null);
   const focusPage = useRef(false);
   const { workId, runId, archive } = route;
-  const current = detail?.work.id === workId &&
-    detail.current.id === (runId ?? detail.work.latestRunId) ? detail : undefined;
+  const current =
+    detail?.work.id === workId && detail.current.id === (runId ?? detail.work.latestRunId)
+      ? detail
+      : undefined;
 
   function refreshData() {
     reading.current++;
-    setRefresh(value => value + 1);
+    setRefresh((value) => value + 1);
   }
 
   function focusMain() {
-    main.current?.focus({preventScroll: true});
+    main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
 
@@ -119,8 +129,13 @@ function App() {
   }, [route]);
 
   useEffect(() => {
-    if (!pending && (actionError || feedback) && document.activeElement === document.body && actionFocus.current instanceof HTMLElement) {
-      actionFocus.current.focus({preventScroll: true});
+    if (
+      !pending &&
+      (actionError || feedback) &&
+      document.activeElement === document.body &&
+      actionFocus.current instanceof HTMLElement
+    ) {
+      actionFocus.current.focus({ preventScroll: true });
     }
   }, [pending, actionError, feedback]);
 
@@ -132,18 +147,23 @@ function App() {
 
   useEffect(() => {
     let mounted = true;
-    openSession().then(value => {
-      if (mounted) {
-        setSession(value);
-        setSessionError('');
-      }
-    }, error => {
-      if (mounted) {
-        setSession(undefined);
-        setSessionError(message(error));
-      }
-    });
-    return () => { mounted = false; };
+    openSession().then(
+      (value) => {
+        if (mounted) {
+          setSession(value);
+          setSessionError('');
+        }
+      },
+      (error) => {
+        if (mounted) {
+          setSession(undefined);
+          setSessionError(message(error));
+        }
+      },
+    );
+    return () => {
+      mounted = false;
+    };
   }, [sessionRefresh]);
 
   useEffect(() => {
@@ -155,12 +175,12 @@ function App() {
     async function read() {
       let delay = 4000;
       try {
-        const options = {signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])};
+        const options = { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) };
         const next = await json<WorkList>('/api/works', options);
         if (!live()) return;
         setList(next);
         setReadError('');
-        const selected = next.works.find(work=>work.id === workId);
+        const selected = next.works.find((work) => work.id === workId);
         const version = JSON.stringify([selected, next.busy, next.activeWorkId]);
         if (selected?.state === 'running') delay = 850;
         if (workId && (version !== displayed || selected?.state === 'running')) {
@@ -178,7 +198,9 @@ function App() {
       }
       if (live()) timer = window.setTimeout(read, delay);
     }
-    const onVisible = () => { if (!document.hidden) refreshData(); };
+    const onVisible = () => {
+      if (!document.hidden) refreshData();
+    };
     document.addEventListener('visibilitychange', onVisible);
     void read();
     return () => {
@@ -188,7 +210,12 @@ function App() {
     };
   }, [workId, runId, archive, refresh]);
 
-  async function write(path: string, data: Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>, action: WorkAction | 'create', choice?: DownloadChoice) {
+  async function write(
+    path: string,
+    data: Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>,
+    action: WorkAction | 'create',
+    choice?: DownloadChoice,
+  ) {
     if (inFlight.current) return;
     inFlight.current = true;
     actionFocus.current = document.activeElement;
@@ -209,17 +236,19 @@ function App() {
         body: JSON.stringify({ ...data, requestId }),
       };
       const next = choice
-        ? await json<WorkResult>(path, options).then(result => saveResult(result, choice))
+        ? await json<WorkResult>(path, options).then((result) => saveResult(result, choice))
         : await json<WorkDetail>(path, options);
       retryIds.current.delete(key);
-      if (action === 'create') setDraft(old => old.instruction.trim() === data.instruction ? {instruction:''} : old);
+      if (action === 'create')
+        setDraft((old) => (old.instruction.trim() === data.instruction ? { instruction: '' } : old));
       if (window.location.search === destination) {
         if (next) {
           if (action === 'create' || action === 'revise') navigate(workHref(next.work.id));
           else focusMain();
           setDetail(next);
         }
-        if (choice?.kind === 'copy') setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
+        if (choice?.kind === 'copy')
+          setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
         else if (action !== 'create') setFeedback(actionMessages[action] ?? '');
       }
       refreshData();
@@ -227,7 +256,7 @@ function App() {
       if (window.location.search === destination) setActionError(message(error));
       if (!sessionRequest) {
         setSession(undefined);
-        setSessionRefresh(value => value + 1);
+        setSessionRefresh((value) => value + 1);
       }
       refreshData();
     } finally {
@@ -247,40 +276,98 @@ function App() {
   }
 
   function retryRead() {
-    if (sessionError || !session) setSessionRefresh(value => value + 1);
+    if (sessionError || !session) setSessionRefresh((value) => value + 1);
     refreshData();
   }
 
   const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
   const dataError = detailError || readError || sessionError;
-  const announcement = feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
-  return <div className="studio-shell">
-    <a className="skip-link" href="#main">跳到主要内容</a>
-    <Sidebar list={list} route={route} navigate={navigate} />
-    <main className="studio-main" id="main" tabIndex={-1} ref={main}>
-      <header className="topbar">
-        <div className="breadcrumb">{workId ? <><Icon name="work" /><span>{current?.work.archivedAt ? '已归档' : '工作记录'}</span>{current && <><Icon name="chevron" /><span>{current.work.title}</span></>}</>
-          : archive ? <><Icon name="archive" /><span>已归档</span></> : <><Icon name="compose" /><span>新工作</span></>}</div>
-        <div className="connection">
-          <i className={dataError ? 'offline' : list ? 'online' : ''} />
-          <span>{dataError ? '读取异常' : list ? '本地工作台' : '正在连接'}</span>
+  const announcement =
+    feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
+  return (
+    <div className="studio-shell">
+      <a className="skip-link" href="#main">
+        跳到主要内容
+      </a>
+      <Sidebar list={list} route={route} navigate={navigate} />
+      <main className="studio-main" id="main" tabIndex={-1} ref={main}>
+        <header className="topbar">
+          <div className="breadcrumb">
+            {workId ? (
+              <>
+                <Icon name="work" />
+                <span>{current?.work.archivedAt ? '已归档' : '工作记录'}</span>
+                {current && (
+                  <>
+                    <Icon name="chevron" />
+                    <span>{current.work.title}</span>
+                  </>
+                )}
+              </>
+            ) : archive ? (
+              <>
+                <Icon name="archive" />
+                <span>已归档</span>
+              </>
+            ) : (
+              <>
+                <Icon name="compose" />
+                <span>新工作</span>
+              </>
+            )}
+          </div>
+          <div className="connection">
+            <i className={dataError ? 'offline' : list ? 'online' : ''} />
+            <span>{dataError ? '读取异常' : list ? '本地工作台' : '正在连接'}</span>
+          </div>
+        </header>
+        <div className={workId ? 'page page-work' : 'page'}>
+          {(actionError || dataError) && (
+            <div className="notice notice-error" role="alert">
+              <Icon name="info" />
+              <p>{dataError || actionError}</p>
+              {dataError && (
+                <button type="button" className="plain-link" onClick={retryRead}>
+                  重新读取
+                </button>
+              )}
+            </div>
+          )}
+          <div className="action-feedback" role="status">
+            {!dataError && announcement}
+          </div>
+          {workId ? (
+            current ? (
+              <WorkView
+                key={current.current.id}
+                detail={current}
+                navigate={navigate}
+                pending={pending}
+                onAction={onAction}
+                refreshError={Boolean(detailError || readError)}
+              />
+            ) : (
+              !detailError && <p className="loading-note">正在读取工作…</p>
+            )
+          ) : archive ? (
+            <Archive list={list} navigate={navigate} />
+          ) : (
+            <Composer
+              list={list}
+              available={available}
+              sessionReady={!!session || !!sessionError}
+              unavailable={!!readError}
+              draft={draft}
+              onDraft={setDraft}
+              pending={pending}
+              navigate={navigate}
+              onStart={(input) => write('/api/works', input, 'create')}
+            />
+          )}
         </div>
-      </header>
-      <div className={workId ? 'page page-work' : 'page'}>
-        {(actionError || dataError) && <div className="notice notice-error" role="alert">
-          <Icon name="info" /><p>{dataError || actionError}</p>
-          {dataError && <button type="button" className="plain-link" onClick={retryRead}>重新读取</button>}
-        </div>}
-        <div className="action-feedback" role="status">{!dataError && announcement}</div>
-        {workId ? current ? <WorkView key={current.current.id} detail={current} navigate={navigate}
-          pending={pending} onAction={onAction} refreshError={Boolean(detailError || readError)} />
-          : !detailError && <p className="loading-note">正在读取工作…</p>
-          : archive ? <Archive list={list} navigate={navigate} />
-          : <Composer list={list} available={available} sessionReady={!!session || !!sessionError} unavailable={!!readError}
-            draft={draft} onDraft={setDraft} pending={pending} navigate={navigate} onStart={input => write('/api/works', input, 'create')} />}
-      </div>
-    </main>
-  </div>;
+      </main>
+    </div>
+  );
 }
 
 function detailUrl(id: string, runId: string | null) {

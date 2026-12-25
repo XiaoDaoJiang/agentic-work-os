@@ -1,6 +1,21 @@
 export type WorkMode = 'demo' | 'codex';
-export type WorkState = 'running' | 'ready' | 'accepted' | 'rejected' | 'failed' | 'cancelled' | 'interrupted';
-export type WorkAction = 'cancel' | 'revise' | 'accept' | 'reject' | 'archive' | 'restore' | 'cleanup' | 'download';
+export type WorkState =
+  | 'running'
+  | 'ready'
+  | 'accepted'
+  | 'rejected'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+export type WorkAction =
+  | 'cancel'
+  | 'revise'
+  | 'accept'
+  | 'reject'
+  | 'archive'
+  | 'restore'
+  | 'cleanup'
+  | 'download';
 
 export interface WorkExample {
   id: string;
@@ -47,7 +62,7 @@ export interface WorkStep {
 export interface WorkOutput {
   result: WorkResult | null;
   progress: WorkStep[];
-  pkg?: {id:string; sha256:string};
+  pkg?: { id: string; sha256: string };
   check?: 'passed' | 'failed' | 'changed';
   cleaned?: boolean;
 }

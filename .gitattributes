@@ -1,0 +1,8 @@
+apps/server/src/work-*.ts text eol=lf
+apps/web/src/studio* text eol=lf
+apps/web/src/theme.css text eol=lf
+tools/check.mjs text eol=lf
+tools/oxlint-work.mjs text eol=lf
+tools/test-quality.mjs text eol=lf
+.ox*.json text eol=lf
+*.cmd text eol=crlf

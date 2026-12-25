@@ -13,9 +13,12 @@ export interface WorkRequest {
   completed_at: string | null;
 }
 
-export type WorkTask = Task & {work: WorkContext; archivedAt: string | null; changedAt: string | null};
-export type WorkRun = Run & {decision: 'accept' | 'reject' | 'revise' | null};
-export type WorkRunSummary = Pick<WorkRun, 'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'>;
+export type WorkTask = Task & { work: WorkContext; archivedAt: string | null; changedAt: string | null };
+export type WorkRun = Run & { decision: 'accept' | 'reject' | 'revise' | null };
+export type WorkRunSummary = Pick<
+  WorkRun,
+  'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'
+>;
 
 const workTasks = `
   SELECT t.*,
@@ -38,68 +41,98 @@ export class WorkStore {
   constructor(private readonly store: Store) {}
 
   request(id: string) {
-    return this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as WorkRequest | undefined;
+    return this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as
+      | WorkRequest
+      | undefined;
   }
 
-  addRequest(id: string, taskId: string, action: WorkRequest['action'], targetRunId: string | null, input: string) {
-    return this.store.db.prepare(`INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json)
-      VALUES (?,?,?,?,?,?) RETURNING *`).get(id, randomUUID(), taskId, action, targetRunId, input) as unknown as WorkRequest;
+  addRequest(
+    id: string,
+    taskId: string,
+    action: WorkRequest['action'],
+    targetRunId: string | null,
+    input: string,
+  ) {
+    return this.store.db
+      .prepare(`INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json)
+      VALUES (?,?,?,?,?,?) RETURNING *`)
+      .get(id, randomUUID(), taskId, action, targetRunId, input) as unknown as WorkRequest;
   }
 
   create(id: string, work: WorkContext, input: string) {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
-      this.store.insertTask(taskId, {goal: work.instruction, work});
+      this.store.insertTask(taskId, { goal: work.instruction, work });
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }
 
   revise(task: Task, work: WorkContext) {
-    const input = {goal: task.goal, work};
-    const result = this.store.db.prepare('UPDATE tasks SET revision=revision+1,input_json=?,updated_at=? WHERE id=? AND revision=?')
+    const input = { goal: task.goal, work };
+    const result = this.store.db
+      .prepare('UPDATE tasks SET revision=revision+1,input_json=?,updated_at=? WHERE id=? AND revision=?')
       .run(JSON.stringify(input), new Date().toISOString(), task.id, task.revision);
     if (!result.changes) throw new ApiError(409, 'TASK_CHANGED', '工作要求已变化，请刷新后继续');
     return this.store.getTask(task.id);
   }
 
   replayRun(request: WorkRequest) {
-    const row = this.store.db.prepare('SELECT id FROM runs WHERE task_id=? AND request_id=?').get(request.task_id, request.operation_id);
+    const row = this.store.db
+      .prepare('SELECT id FROM runs WHERE task_id=? AND request_id=?')
+      .get(request.task_id, request.operation_id);
     if (!row) return null;
     if (!request.completed_at) this.complete(request);
     return String(row.id);
   }
 
   tasks(taskId?: string): WorkTask[] {
-    const rows = taskId === undefined ? this.store.db.prepare(workTasks).all()
-      : this.store.db.prepare(`${workTasks} AND t.id=?`).all(taskId);
-    return rows.map(row => this.store.task(row) as WorkTask);
+    const rows =
+      taskId === undefined
+        ? this.store.db.prepare(workTasks).all()
+        : this.store.db.prepare(`${workTasks} AND t.id=?`).all(taskId);
+    return rows.map((row) => this.store.task(row) as WorkTask);
   }
 
   runs(taskId: string): WorkRun[] {
-    return this.store.db.prepare(`SELECT r.*, ${decision} FROM runs r WHERE r.task_id=? ORDER BY r.rowid`).all(taskId)
-      .map(row => this.store.run(row) as WorkRun);
+    return this.store.db
+      .prepare(`SELECT r.*, ${decision} FROM runs r WHERE r.task_id=? ORDER BY r.rowid`)
+      .all(taskId)
+      .map((row) => this.store.run(row) as WorkRun);
   }
 
   latestByTask() {
-    const rows = this.store.db.prepare(`
+    const rows = this.store.db
+      .prepare(`
       SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
       FROM runs r WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
-      AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`).all() as WorkRunSummary[];
-    return new Map(rows.map(run => [run.task_id, run]));
+      AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`)
+      .all() as WorkRunSummary[];
+    return new Map(rows.map((run) => [run.task_id, run]));
   }
 
   complete(request: WorkRequest, demo?: WorkResult) {
-    this.store.db.prepare('UPDATE work_requests SET completed_at=?,demo_result_json=? WHERE request_id=? AND completed_at IS NULL')
+    this.store.db
+      .prepare(
+        'UPDATE work_requests SET completed_at=?,demo_result_json=? WHERE request_id=? AND completed_at IS NULL',
+      )
       .run(new Date().toISOString(), demo ? JSON.stringify(demo) : null, request.request_id);
   }
 
   demoResult(runId: string): WorkResult | null {
-    const row = this.store.db.prepare(`SELECT w.demo_result_json FROM runs r
-      JOIN work_requests w ON w.operation_id=r.request_id WHERE r.id=?`).get(runId);
+    const row = this.store.db
+      .prepare(`SELECT w.demo_result_json FROM runs r
+      JOIN work_requests w ON w.operation_id=r.request_id WHERE r.id=?`)
+      .get(runId);
     return row?.demo_result_json ? JSON.parse(String(row.demo_result_json)) : null;
   }
 
   cleaned(runId: string) {
-    return Boolean(this.store.db.prepare("SELECT 1 FROM work_requests WHERE target_run_id=? AND action='cleanup' AND completed_at IS NOT NULL").get(runId));
+    return Boolean(
+      this.store.db
+        .prepare(
+          "SELECT 1 FROM work_requests WHERE target_run_id=? AND action='cleanup' AND completed_at IS NOT NULL",
+        )
+        .get(runId),
+    );
   }
 }
