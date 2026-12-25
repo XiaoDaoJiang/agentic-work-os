@@ -26,6 +26,9 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     if (error?.code === 'LOCAL_SESSION_REQUIRED' || response.status === 403) sessionRequest = null;
+    if (error?.code === 'LOCAL_SESSION_REQUIRED') throw new Error('工作台已重启。请重新尝试刚才的操作。');
+    if (error?.code === 'RESOURCE_HELD') throw new Error('上一项工作还没有确认停止，暂时不能开始新工作。');
+    if (error?.code === 'CAPABILITY_DISABLED') throw new Error('本机 Codex 暂时不可用，请核对本机配置。');
     throw new Error(typeof error?.message === 'string' ? error.message : '暂时无法完成请求，请重试。');
   }
   return response.json();
@@ -37,13 +40,13 @@ function message(error: unknown) {
 }
 
 const actionMessages: Record<WorkAction, string> = {
-  cancel: '已更新停止状态。',
+  cancel: '已请求停止，正在等待本次工作结束。',
   revise: '已开始修改。',
   accept: '已确认当前成果。',
   reject: '已退回当前成果。',
   archive: '工作已归档。',
   restore: '工作已移出归档。',
-  cleanup: '已更新本地工作副本状态。',
+  cleanup: '已移走本地副本，原有成果和记录仍可查看。',
   download: '文件已交给浏览器下载。',
 };
 
@@ -54,6 +57,7 @@ function readRoute() {
 
 function App() {
   const [route, setRoute] = useState(readRoute);
+  const [draft, setDraft] = useState<Pick<WorkInput, 'instruction' | 'exampleId'>>({instruction: ''});
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
   const [session, setSession] = useState<Session>();
@@ -135,30 +139,38 @@ function App() {
     const generation = reading.current;
     const live = () => !controller.signal.aborted && generation === reading.current;
     let timer: number | undefined;
+    let displayed = '';
     async function read() {
-      const options = { signal: controller.signal };
-      const [nextList, nextDetail] = await Promise.allSettled([
-        json<WorkList>('/api/works', options),
-        workId ? json<WorkDetail>(detailUrl(workId, runId), options) : Promise.resolve(undefined),
-      ]);
-      if (!live()) return;
-      if (nextList.status === 'fulfilled') {
-        setList(nextList.value);
+      let delay = 4000;
+      try {
+        const options = {signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])};
+        const next = await json<WorkList>('/api/works', options);
+        if (!live()) return;
+        setList(next);
         setReadError('');
-      } else {
-        setReadError(message(nextList.reason));
+        const selected = next.works.find(work=>work.id === workId);
+        const version = JSON.stringify([selected, next.busy, next.activeWorkId]);
+        if (selected?.state === 'running') delay = 850;
+        if (workId && (version !== displayed || selected?.state === 'running')) {
+          const value = await json<WorkDetail>(detailUrl(workId, runId), options);
+          if (!live()) return;
+          setDetail(value);
+          setDetailError('');
+          displayed = version;
+        }
+      } catch (error) {
+        if (!live()) return;
+        displayed = '';
+        if (workId) setDetailError(message(error));
+        else setReadError(message(error));
       }
-      if (nextDetail.status === 'fulfilled') {
-        setDetail(nextDetail.value);
-        setDetailError('');
-      } else {
-        setDetailError(message(nextDetail.reason));
-      }
-      const busy = nextList.status === 'fulfilled' && nextList.value.busy;
-      timer = window.setTimeout(read, busy ? 850 : 4000);
+      if (live()) timer = window.setTimeout(read, delay);
     }
+    const onVisible = () => { if (!document.hidden) refreshData(); };
+    document.addEventListener('visibilitychange', onVisible);
     void read();
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       controller.abort();
       window.clearTimeout(timer);
     };
@@ -187,12 +199,13 @@ function App() {
         ? await json<WorkResult>(path, options).then(result => saveResult(result, choice))
         : await json<WorkDetail>(path, options);
       retryIds.current.delete(key);
+      if (action === 'create') setDraft(old => old.instruction.trim() === data.instruction ? {instruction:''} : old);
       if (window.location.search === destination) {
         if (next) {
           if (action === 'create' || action === 'revise') navigate(workHref(next.work.id));
           setDetail(next);
         }
-        setFeedback(action === 'create' ? '工作已开始。' : actionMessages[action]);
+        setFeedback(choice?.kind === 'copy' ? '已复制正文。' : action === 'create' ? '工作已开始。' : actionMessages[action]);
       }
       refreshData();
     } catch (error) {
@@ -225,6 +238,8 @@ function App() {
 
   const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
   const dataError = detailError || readError || sessionError;
+  const announcement = feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
+  const showFeedback = ['已复制正文。', actionMessages.download, actionMessages.cleanup, actionMessages.cancel].includes(announcement);
   return <div className="studio-shell">
     <a className="skip-link" href="#main">跳到主要内容</a>
     <Sidebar list={list} route={route} navigate={navigate} />
@@ -242,13 +257,13 @@ function App() {
           <Icon name="info" /><p>{dataError}</p><button type="button" className="plain-link" onClick={retryRead}>重试</button>
         </div>}
         {actionError && <div className="notice notice-error" role="alert"><Icon name="info" /><p>{actionError}</p></div>}
-        <div className={feedback === actionMessages.download ? 'download-feedback' : 'sr-only'} role="status">{feedback}</div>
+        <div className={showFeedback ? 'download-feedback' : 'sr-only'} role="status">{announcement}</div>
         {workId ? current ? <WorkView key={current.current.id} detail={current} navigate={navigate}
           pending={pending} onAction={onAction} refreshError={Boolean(detailError || readError)} />
           : !detailError && <p className="loading-note">正在读取工作…</p>
           : archive ? <Archive list={list} navigate={navigate} />
           : <Composer list={list} available={available} sessionReady={!!session || !!sessionError} unavailable={!!readError}
-            pending={pending} navigate={navigate} onStart={input => write('/api/works', input, 'create')} />}
+            draft={draft} onDraft={setDraft} pending={pending} navigate={navigate} onStart={input => write('/api/works', input, 'create')} />}
       </div>
     </main>
   </div>;

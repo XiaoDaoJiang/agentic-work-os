@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { FormEvent, MouseEvent, ReactNode } from 'react';
-import type { WorkAction, WorkDetail, WorkExample, WorkInput, WorkList, WorkMode, WorkState } from '../../server/src/work-contract';
+import type { WorkAction, WorkDetail, WorkInput, WorkList, WorkMode, WorkState } from '../../server/src/work-contract';
 import { ResultContent } from './studio-content';
 import type { DownloadChoice } from './studio-content';
 
@@ -50,6 +50,13 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
 
 function stateLabel(state: WorkState, mode: WorkMode) {
   return state === 'accepted' && mode === 'demo' ? '演示已确认' : labels[state];
+}
+
+function heading(title: string) {
+  const characters = Array.from(title);
+  if (characters.length <= 32) return title;
+  const first = title.split(/[。！？!?]/, 1)[0]?.trim();
+  return first && first.length >= 5 && first.length <= 32 ? first : characters.slice(0, 32).join('') + '…';
 }
 
 function dateLabel(date: string) {
@@ -129,13 +136,15 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   </section>;
 }
 
-export function Composer({ list, available, sessionReady, unavailable, pending, navigate, onStart }: {
+type Draft = Pick<WorkInput, 'instruction' | 'exampleId'>;
+
+export function Composer({ list, available, sessionReady, unavailable, pending, navigate, onStart, draft, onDraft }: {
   list?: WorkList; available: boolean; sessionReady: boolean; unavailable: boolean; pending?: string;
+  draft: Draft; onDraft: (draft: Draft) => void;
   navigate: Navigate; onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const [instruction, setInstruction] = useState('');
+  const {instruction,exampleId} = draft;
   const [mode, setMode] = useState<WorkMode>('demo');
-  const [example, setExample] = useState<WorkExample>();
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
   const valid = !locked && Boolean(instruction.trim()) && (mode === 'demo' || available);
@@ -143,7 +152,7 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
     event.preventDefault();
     if (!valid) return;
     onStart({ instruction: instruction.trim(), mode,
-      ...(mode === 'demo' && example && instruction === example.instruction ? { exampleId: example.id } : {}) });
+      ...(mode === 'demo' && exampleId ? {exampleId} : {}) });
   }
   return <section className="composer-page">
     <div className="page-heading home-heading">
@@ -160,7 +169,7 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
       <label htmlFor="instruction" className="sr-only">你想完成什么？</label>
       <textarea id="instruction" ref={input} rows={4} maxLength={4000} aria-keyshortcuts="Control+Enter Meta+Enter"
         placeholder="例如：帮我做一份周末出游计划，包含路线、预算和下雨时的备选安排。"
-        value={instruction} onChange={event => { setInstruction(event.target.value); setExample(undefined); }}
+        value={instruction} readOnly={!!pending} onChange={event => onDraft({instruction:event.target.value})}
         onKeyDown={event => {
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -168,15 +177,11 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
           }
         }} />
       <div className="compose-actions">
-        <label className="mode-select">
-          <Icon name={mode === 'demo' ? 'layers' : 'terminal'} />
-          <span className="sr-only">执行方式</span>
-          <select value={mode} disabled={!!pending} aria-describedby="mode-note" onChange={event => setMode(event.target.value as WorkMode)}>
-            <option value="demo">演示</option>
-            <option value="codex" disabled={!available}>本机 Codex{sessionReady && !available ? '（暂未开放）' : ''}</option>
-          </select>
-          <Icon name="down" />
-        </label>
+        <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
+          <button type="button" aria-pressed={mode === 'demo'} disabled={!!pending} onClick={()=>setMode('demo')}>演示</button>
+          <button type="button" aria-pressed={mode === 'codex'} disabled={!available || !!pending}
+            title={!sessionReady ? '正在检查本机能力' : available ? '使用本机登录的 Codex' : '本机尚未开启 Codex'} onClick={()=>setMode('codex')}>本机 Codex</button>
+        </div>
         <div className="compose-submit">
           {instruction.length > 0 && <span className="character-count">{instruction.length} / 4000</span>}
           <span className="shortcut-hint"><kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd></span>
@@ -188,14 +193,16 @@ export function Composer({ list, available, sessionReady, unavailable, pending, 
     </form>
     <p className="mode-note" id="mode-note">
       <Icon name="info" />
-      {mode === 'demo' ? available ? '演示只用示例和模板。要完成自己的工作，请切换到本机 Codex。' : '演示使用本地示例或模板，不调用 Codex。'
-        : available ? 'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。' : '本机 Codex 当前不可用。'}
+      {mode === 'codex' ? 'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。'
+        : !sessionReady ? '正在检查本机能否使用 Codex…'
+        : available ? '演示只用示例和模板。要完成自己的工作，请选择本机 Codex。'
+        : '本机尚未启用 Codex。可以先用下方示例体验整个过程。'}
     </p>
     <section className="examples" aria-label="示例">
       <div className="section-heading"><h2>从示例开始</h2><span>选择后可以编辑</span></div>
       <div className="example-grid">
         {list?.examples.map(item => <button type="button" key={item.id} className="example"
-          onClick={() => { setInstruction(item.instruction); setExample(item); input.current?.focus(); }}>
+          disabled={!!pending} onClick={() => { onDraft({instruction:item.instruction,exampleId:item.id}); input.current?.focus(); }}>
           <span className={`example-icon category-${categoryIcons[item.category] ?? 'file'}`}><Icon name={categoryIcons[item.category] ?? 'file'} /></span>
           <span className="example-text"><small>{item.category}</small><strong>{item.title}</strong></span>
           <Icon name="corner" />
@@ -234,7 +241,7 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
     <div className="work-heading">
       <div className="work-meta"><span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>{status(current.state, work.mode)}
         {work.archivedAt && <span className="archived-label"><Icon name="archive" />已归档</span>}</div>
-      <h1>{work.title}</h1>
+      <h1>{heading(work.title)}</h1>
       <p>第 {version} 次工作 · {dateLabel(current.createdAt)}</p>
     </div>
     {notice && <div className="notice work-notice" role="status"><Icon name="info" /><p>{notice}</p></div>}
@@ -247,6 +254,8 @@ export function WorkView({ detail, navigate, pending, onAction, refreshError }: 
         {version > 1 && <p className="revision-caption">{current.instruction}</p>}
         <section className="result-panel" aria-labelledby="result-heading">
           <header className="panel-heading"><h2 id="result-heading">成果</h2>
+            {result?.summary && can('download') && <button type="button" className="button button-quiet copy-text"
+              disabled={busy} onClick={()=>download({kind:'copy'})}>复制正文</button>}
             {result && can('download') && <div className="download-wrap" onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setOpenDownload(false);
             }} onKeyDown={event => {

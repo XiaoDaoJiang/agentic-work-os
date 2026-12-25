@@ -91,14 +91,19 @@ function RichText({ text }: { text: string }) {
   return <div className="rich-text">{blocks}</div>;
 }
 
-export type DownloadChoice = { kind: 'summary' | 'all' } | { kind: 'file'; name: string };
+export type DownloadChoice = { kind: 'summary' | 'all' | 'copy' } | { kind: 'file'; name: string };
 type Output = WorkResult['outputs'][number];
 
 function bytes(base64: string) {
   return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 }
 
-export function saveResult(result: WorkResult, choice: DownloadChoice) {
+export async function saveResult(result: WorkResult, choice: DownloadChoice) {
+  if (choice.kind === 'copy') {
+    try { await navigator.clipboard.writeText(result.summary); }
+    catch { throw new Error('浏览器无法复制正文，请选择文字复制或下载总结。'); }
+    return;
+  }
   let file: Blob;
   let name: string;
   if (choice.kind === 'file') {

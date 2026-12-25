@@ -93,3 +93,67 @@ test('stopping returns the user to a retryable work and keeps the code workspace
     await server.close();
   }
 });
+
+test('a draft survives looking at the archive and the two execution choices are explicit', async ({page})=>{
+  const server=await studio();
+  try {
+    await page.setViewportSize({width:320,height:680});
+    await page.goto(server.origin);
+    await expect(page.getByRole('button',{name:'演示',exact:true})).toHaveAttribute('aria-pressed','true');
+    await expect(page.getByRole('button',{name:'本机 Codex',exact:true})).toBeDisabled();
+    const input=page.getByRole('textbox',{name:'你想完成什么？'});
+    await input.fill('写一个森林里的故事');
+    await page.getByRole('link',{name:'已归档',exact:true}).click();
+    await page.goBack();
+    await expect(input).toHaveValue('写一个森林里的故事');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.getByRole('button',{name:'开始演示'}).click();
+    await expect(page.getByRole('button',{name:'确认演示'})).toBeEnabled();
+    await page.getByRole('navigation',{name:'工作分类'}).getByRole('link',{name:'新工作'}).click();
+    await expect(input).toHaveValue('');
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+test('finished work is not repeatedly transferred while idle and its text can be copied', async ({page})=>{
+  const server=await studio();
+  const requests=[];
+  page.on('request',request=>{if(request.method()==='GET')requests.push(new URL(request.url()).pathname);});
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+  });
+  try {
+    await page.goto(server.origin);
+    await page.getByRole('button',{name:/回家/}).click();
+    await page.getByRole('button',{name:'开始演示'}).click();
+    await expect(page.getByRole('button',{name:'确认演示'})).toBeEnabled();
+    requests.length=0;
+    await expect.poll(()=>requests.filter(path=>path==='/api/works').length,{timeout:8000}).toBeGreaterThan(0);
+    expect(requests.filter(path=>path.startsWith('/api/works/'))).toHaveLength(0);
+    await page.getByRole('button',{name:'复制正文'}).click();
+    await expect.poll(()=>page.evaluate(()=>window.copied)).toContain('回家');
+    await expect(page.getByText('已复制正文。')).toBeVisible();
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+test('long requests use a short heading and retain the complete request',async ({page})=>{
+  const server=await studio();
+  try {
+    const title='为读书会准备周六计划';
+    const original=title+'。请把上午、下午和傍晚的安排分开写，保留两段自由交流的时间。'.repeat(5);
+    await page.goto(server.origin);
+    await page.getByRole('textbox',{name:'你想完成什么？'}).fill(original);
+    await page.getByRole('button',{name:'开始演示'}).click();
+    await expect(page.getByRole('heading',{level:1})).toHaveText(title);
+    await page.getByText('工作要求',{exact:true}).click();
+    await expect(page.getByText(original,{exact:true})).toBeVisible();
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
