@@ -15,7 +15,7 @@ export interface WorkRequest {
 
 export type WorkTask = Task & {work: WorkContext; archivedAt: string | null; changedAt: string | null};
 export type WorkRun = Run & {decision: 'accept' | 'reject' | 'revise' | null};
-export type LatestRun = Pick<WorkRun, 'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'>;
+export type WorkRunSummary = Pick<WorkRun, 'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'>;
 
 const workTasks = `
   SELECT t.*,
@@ -84,7 +84,8 @@ export class WorkStore {
   latestByTask() {
     const rows = this.store.db.prepare(`
       SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
-      FROM runs r WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)`).all() as LatestRun[];
+      FROM runs r WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
+      AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`).all() as WorkRunSummary[];
     return new Map(rows.map(run => [run.task_id, run]));
   }
 

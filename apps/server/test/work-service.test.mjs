@@ -216,6 +216,7 @@ test('real review and delivery keep the same package across rejection, retry and
   const { reopen } = fixture(t, {
     canRun: () => true,
     canReview: () => reviewOpen,
+    progress: (_run, frames) => frames.map(frame => ({label: frame.text, status:'complete'})),
     result: run => resultReadable ? output(run) : null
   }, store => ({
     async start(id, requestId, selection) {
@@ -227,6 +228,7 @@ test('real review and delivery keep the same package across rejection, retry and
         runtime_id: 'fixture', spawn_nonce: 'fixture', timeout_ms: 1, review_identity: 'fixture'
       }, selection.expected_task_revision, selection);
       const hash = starts.toString(16).repeat(64);
+      store.appendOutput(run.id, 'agent', 'stdout', '完成检查 ' + starts);
       for (const type of ['change_package', 'diff', 'agent_log', 'verification_result']) {
         store.db.prepare('INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)')
           .run(run.id + '-' + type, run.id, type, type, hash, 1, new Date().toISOString());
@@ -247,6 +249,7 @@ test('real review and delivery keep the same package across rejection, retry and
   const first = await work.create(input);
   const id = first.work.id;
   assert.equal(first.current.state, 'ready');
+  assert.deepEqual(first.progress, [{label:'完成检查 1', status:'complete'}]);
   assert.ok(!first.actions.includes('archive'));
   await assert.rejects(work.change(id, 'archive', change(first.current)), {code:'WORK_ACTION_UNAVAILABLE'});
   await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项确认', requestId: randomUUID() }), { code: 'ACTIVE_RUN' });
@@ -284,6 +287,7 @@ test('real review and delivery keep the same package across rejection, retry and
   const third = await work.change(id, 'revise', change(second.current, { packageHash: second.packageHash, instruction: '加入标题' }));
   const history = await work.detail(id, second.current.id);
   assert.equal(history.current.state, 'accepted');
+  assert.deepEqual(history.progress, [{label:'完成检查 3', status:'complete'}]);
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   await work.change(id, 'reject', change(third.current, {packageHash: third.packageHash}));
