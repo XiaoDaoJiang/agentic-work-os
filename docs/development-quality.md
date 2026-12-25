@@ -15,7 +15,7 @@
 
 ## 在项目根目录验证
 
-使用 Node.js 24 和锁定的 npm 依赖。新环境运行 `npm ci`，浏览器测试首次运行前安装 Chromium 或指定已有 Chrome，见[使用说明](../README.md#验证)。
+使用 Node.js 24 和锁定的 npm 依赖。新环境运行 `npm ci`。浏览器测试优先使用指定的浏览器路径，其次使用 Playwright 的 Chromium。Windows 缺少 Chromium 时会尝试标准安装路径的 Chrome，使用隔离的测试会话。其他环境先安装 Chromium，见[使用说明](../README.md#验证)。
 
 | 场景 | 命令与范围 |
 | --- | --- |

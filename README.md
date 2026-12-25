@@ -58,7 +58,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-使用已安装的 Chrome 时可以指定浏览器路径。
+Windows 已安装标准路径的 Chrome 时，可以跳过安装 Chromium。使用其他安装位置时可手动指定浏览器路径。
 
 ```powershell
 $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
