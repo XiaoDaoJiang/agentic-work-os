@@ -8,7 +8,10 @@ import { affectedChecks } from './check.mjs';
 
 test('a shared or unclassified runtime change runs both UIs, independent edits stay focused', () => {
   assert.deepEqual(affectedChecks(['apps/web/src/studio-view.tsx']), ['studio']);
-  assert.deepEqual(affectedChecks(['apps/web/src/main.tsx']), ['engineering']);
+  assert.deepEqual(affectedChecks(['apps/web/src/run-evidence.tsx']), ['engineering']);
+  for (const entry of ['index.html', 'src/main.tsx', 'src/style.css', 'src/workbench-navigation.ts']) {
+    assert.deepEqual(affectedChecks(['apps/web/' + entry]), ['studio', 'engineering'], entry);
+  }
   assert.deepEqual(affectedChecks(['apps/server/test/store.test.mjs']), ['server']);
   assert.deepEqual(affectedChecks(['tests/e2e/studio-journey.spec.mjs']), ['studio']);
   for (const changed of [

@@ -9,10 +9,11 @@ export function affectedChecks(files) {
   for (const file of files) {
     if (file.startsWith('apps/server/test/')) needed.add('server');
     else if (/^(apps\/web\/(src\/)?studio[.-]|tests\/e2e\/studio-)/.test(file)) needed.add('studio');
-    else if (
-      /^apps\/web\/(src\/(main\.tsx|style\.css|run-evidence\.tsx|workbench-navigation\.ts)|index\.html)$/.test(
-        file,
-      ) ||
+    else if (/^apps\/web\/(index\.html|src\/(main\.tsx|style\.css|workbench-navigation\.ts))$/.test(file)) {
+      needed.add('studio');
+      needed.add('engineering');
+    } else if (
+      file === 'apps/web/src/run-evidence.tsx' ||
       /^tests\/e2e\/(fmvp-|workbench\.|session-readiness\.)/.test(file)
     )
       needed.add('engineering');
