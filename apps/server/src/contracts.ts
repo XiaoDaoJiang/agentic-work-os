@@ -1,4 +1,5 @@
 // Pure input/types module: no filesystem, process, credentials or runtime imports.
+import type { WorkContext } from './work-contract.js';
 export const agentTimeoutMs = 600000;
 export interface TaskInput {
   goal: string;
@@ -7,6 +8,7 @@ export interface TaskInput {
   verification_draft: { command: string; timeout_seconds: number };
 }
 export interface Task extends TaskInput {
+  work?: WorkContext;
   id: string; revision: number; state: 'ready' | 'review' | 'done' | 'blocked'; execution_mode: 'mock';
   created_at: string; updated_at: string;
 }
