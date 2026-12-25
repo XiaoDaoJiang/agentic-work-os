@@ -1,37 +1,39 @@
 # Agentic Work OS
 
-项目原生的人机协同工作控制面：组织目标、调用本地 Coding Agent、审核交付物，并保留可恢复的工作历史。
+在首页写下想做的事，就可以交给本机 Codex。随时回来看看进展，读回答、看文件，在同一项工作里继续修改，满意后再验收、归档。
 
-## 当前阶段：Founder MVP 六个切片已完成限定 Windows 验收
+## 在 Windows 上开始
 
-本地实现栈已完成 FMVP-01 至 FMVP-06，目标基线为 `mvp/founder-foundation`。2026-10-30 执行层迁移到 AI SDK + Codex App Server，当前 Windows profile 的新 G1/G2 已通过，详见[迁移记录](docs/mvp/07-ai-sdk-migration.md)。真实 Codex 与单次 Verification 仅在本机 G1 记录匹配时开放；审核与交付还要求匹配G2，默认仍为mock。这不是原 Product / Technical Gate PASS，也不表示已合并到基线或 main。
+双击 [打开工作台.cmd](打开工作台.cmd)。使用时保留打开的窗口。如果浏览器没有自动打开，请访问[工作首页](http://127.0.0.1:4317/)。
 
-已支持 Task 创建/编辑、独立 Run 输入快照、模拟日志、成功/失败/取消、本地持久化和重开恢复。进行中的 mock 在服务重启后标为 interrupted，不自动续跑或补写成功。
+- **先试一下**　选择「做一张海边换书会海报」，点「开始演示」。看到海报后，点「继续修改」，输入「改成暖色」。可以回到第 1 次查看原图。
+- **做自己的工作**　选择「本机 Codex」，输入要求，点「开始工作」。例如「把下面的会议记录整理成三条决定和下周的待办」，然后贴上材料。普通工作不需要填写仓库、命令或表单。
+- **带走成果**　查看本次结果，决定「继续修改」「退回成果」或「验收成果」。验收后可以复制正文、保存单个文件或下载完整结果。归档后仍能查看各次版本，也可以移出归档。
+- **修改已有代码**　从侧栏进入[代码工作台](http://127.0.0.1:4317/?view=code)，选择本机 Git 仓库并指定检查方式。接受改动不会自动合并、推送或发布。
 
-真实路径支持独立 Git 工作副本、Codex 输出持久化、取消与未知资源持锁。明确选择“本次执行验证”后，Agent 成功且安全退出才运行冻结的命令，展示 stdout/stderr、退出结果和验证前后 Diff。G2匹配时将同次证据与Change Package封存，人工接受后才使对应Task变为done。接受与下载均强制受控漂移/重放检查；删除Workspace后仍可交付，原source须保有frozen base。done不表示merge、push或发布。未选择验证仍为“Agent 已退出 · 尚未验证”。
+演示使用内置样例和模板，不调用模型。选中示例后再改写要求，演示会生成一张待填写的行动卡。真实工作使用这台电脑已登录的 Codex 服务，可能消耗账户额度。请只提交可信、允许交给该服务处理的内容。
 
-## 启动
+## 本机使用范围
 
-使用 Node 24 LTS。首次安装和启动：
+- Windows 启动器需要 Node.js 24。第一次使用会在缺少依赖目录时运行 `npm ci`。双击启动默认使用 `.workos/home/`，保留以前的 `.workos/` 数据。请沿用同一种启动方式找回历史。
+- 新安装可以直接使用演示。本机 Codex 选项需要 Git、可用的 Codex、Windows 执行助手及与当前构建匹配的执行和交付验收记录。如果选项不可用，仍可查看历史或使用演示。[本机验证说明](docs/plans/2026-12-26-local-work-design.md)
+- 一次输入最多 4,000 个字符。普通工作每次最多运行 60 分钟。结果可以只有文字，普通文件合计上限为 8 MiB。系统核对文件和版本，内容质量由你判断。研究和旅行示例使用虚构资料，不查询实时信息或代办预订。
+- 同一数据目录一次处理一项工作。真实工作等你验收时，请先处理该结果再开始另一项。关闭网页不会停止执行。使用「停止工作」可请求停止，等待确认后再开始。
+- 「归档」只整理工作列表。「清理本地副本」会移走已验收的临时目录，保留恢复副本和交付记录。**请勿手动删除数据目录**。工作输入、输出和历史保存在本机。
+
+## 开发和启动
+
+在项目根目录使用 Node.js 24。
 
 ```powershell
 npm ci
-npm run dev
+npm run build
+node tools/start-work.mjs
 ```
 
-浏览器打开 `http://127.0.0.1:4317`。再次启动已构建的应用可使用 `npm start`。数据默认保存于仓库内 `.workos/`；关闭页面不清除历史。通过 `WORKOS_DATA_DIR` 指定其他本地目录，`WORKOS_PORT` 指定端口。同一数据目录只允许一个服务持有。
+上述命令与双击入口使用同一个数据目录。打开[工作首页](http://127.0.0.1:4317/)。可使用 `WORKOS_PORT` 和 `WORKOS_DATA_DIR` 指定端口与目录。同一目录只允许一个服务持有。
 
-默认运行明确标记 `mock`，不读取用户仓库。保存 Verification 草稿不会执行；真实 Run 中另行明确选择才运行。模拟成功不会把 Task 标为真实交付 done。
-
-本机 Windows x64 的 Codex CLI 0.177.3 已生成 G1/G2 清单。在仓库根目录启动时，可为该服务会话显式指定两份清单。[版本及验收记录](docs/plans/2026-11-06-mvp-workbench/verification.md#codex-01773-真实验收)
-
-```powershell
-$env:WORKOS_G1_EVIDENCE = (Resolve-Path verification-output/fmvp-04/workos-g1-A1DVgR/g1.json).Path
-$env:WORKOS_G2_EVIDENCE = (Resolve-Path verification-output/codex-0.177.3/g2/g2.json).Path
-npm start
-```
-
-以上manifest是本机忽略目录内的验收产物，新克隆不会自带。页面仍默认mock，保存Task后选择Codex，并明确选择本次验证。要求干净的普通Git根仓库，不支持submodule；Agent最长十分钟，验证使用所选超时。验证路径按frozen base捕获Agent提交和未提交变更；未验证路径仍对HEAD变化报漂移。捕获限普通文件和8MiB，允许不改变文件字节的tracked .gitattributes；拒绝实际字节转换、遗漏属性与filter等内容转换。证据仅适用于所记录执行代码、CLI、helper、PowerShell与环境，不匹配即关闭对应真实能力。验收与限制见[FMVP-04记录](docs/mvp/04-fmvp-04-implementation.md)。
+`npm run dev` 构建并在原有 `.workos/` 目录启动，`npm start` 直接启动现有构建。两者默认仅演示，需要显式设置 `WORKOS_G1_EVIDENCE` 和 `WORKOS_G2_EVIDENCE` 才会启用与本机记录匹配的真实能力。旧记录不自动升级。代码工作台沿用[既有代码交付规则](docs/mvp/04-fmvp-04-implementation.md)。
 
 ## 验证
 
@@ -43,20 +45,24 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-也可使用已有 Chrome 执行界面验收：
+使用已安装的 Chrome 时可以指定浏览器路径。
 
 ```powershell
 $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 npm run test:e2e
 ```
 
-测试使用临时数据目录。未提供G1/G2时真实UI用例会跳过，不计为真实验收。实际profile测试会调用Codex，应串行执行：02/03只设置G1并移除G2，04同时设置两份当前证据。
+测试使用临时数据目录。未提供匹配记录时会跳过真实执行。以下命令会调用本机 Codex，只在已完成本机构建和执行验收后串行运行。
 
 ```powershell
+$g2 = (Resolve-Path verification-output/work-core/g2/g2.json).Path
+$env:WORKOS_G1_EVIDENCE = (Get-Content -Raw $g2 | ConvertFrom-Json).g1_evidence_path
 Remove-Item Env:WORKOS_G2_EVIDENCE -ErrorAction SilentlyContinue
 node tools/test-e2e.mjs tests/e2e/fmvp-02.spec.mjs tests/e2e/fmvp-03.spec.mjs
-$env:WORKOS_G2_EVIDENCE = (Resolve-Path verification-output/fmvp-06/g2-7ae2ba7-20261019/g2.json).Path
+$env:WORKOS_G2_EVIDENCE = $g2
 node tools/test-e2e.mjs tests/e2e/fmvp-04.spec.mjs
+$env:WORKOS_TEST_LOCAL_CODEX = '1'
+node tools/test-e2e.mjs tests/e2e/studio-codex.spec.mjs
 ```
 
 Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测试关闭该转换器，应用TypeScript构建不受影响。详细证据见各切片实施记录，当前汇总见[FMVP-04](docs/mvp/04-fmvp-04-implementation.md)。
@@ -67,11 +73,11 @@ Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测�
 
 此入口适用于当前 G2 身份匹配的已接受 Run。资源持锁期间继续阻止清理和新 Run。
 
-## Founder 自用结果
+## 历史自用记录
 
 [FMVP-06](docs/mvp/06-fmvp-06-implementation.md)记录发起者选择、助理通过真实界面执行的Power Tool安装包URL后缀修复。最终4项冻结验证通过，同版本封包、重放及页面重开均已核对；当前waiting_review，尚无人工接受或原仓回写。前三次超时和相应产品修正保留，不计为独立复用。
 
-本次现有实例可[打开审核](http://127.0.0.1:57095/#task=task_d523c6f3-55ce-4845-b8e9-06127913ab55&run=run_8c59a84c-8743-47a4-82e3-e377d257878b)。数据在 `.workos/founder-20261019-power-tool-budget`，没有自动迁入默认 `.workos`；之后重开同一记录需将 `WORKOS_DATA_DIR` 指向该目录，并提供上面的当前G1/G2。相同数据目录只运行一个服务。
+当时的独立实例数据在 `.workos/founder-20261019-power-tool-budget`，未自动迁入其他目录。历史执行身份不匹配时只读。后续使用记录见 [Windows 人工验收](docs/plans/2026-11-06-mvp-workbench/2026-12-23-manual-acceptance.md)和[工作台自用记录](docs/plans/2026-11-06-mvp-workbench/2026-12-24-windows-self-use.md)。
 
 本次兼容输入在Temp目录，须连同本地数据保留到审核交付结束。原仓含不支持的gitlink，输入保留全部普通文件并单独记录指针；业务候选不含该来源适配。没有第二项独立任务、外部用户或满意度证据。后续由人工审核和下一项真实工作决定，不扩展通用Workflow或多Runtime。
 

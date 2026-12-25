@@ -1,5 +1,9 @@
 # Founder MVP — 开工入口
 
+当前切片为[一句话开始一项本地工作](../plans/2026-12-26-local-work-design.md)。普通工作以用户要求为起点，项目上下文可选。原代码工作台保留在「代码工作台」入口。使用方法见[首页说明](../../README.md)。主动事件和外部工作流继续延期。
+
+以下为六个原始切片的范围和历史记录。
+
 > 更新：2026-10-30
 > 授权：FOUNDER_MVP_DEVELOPMENT_ALLOWED  
 > 实现状态：FMVP-01 至 FMVP-06 DONE，限定已验收 Windows 本机 profile
