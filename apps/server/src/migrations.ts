@@ -153,6 +153,25 @@ AND NOT (NEW.type IN ('resource.reconciliation.started','resource.reconciliation
 BEGIN SELECT RAISE(ABORT,'sealed business events are immutable'); END;
 CREATE UNIQUE INDEX one_review_ready ON events(run_id) WHERE type='review.ready';
 CREATE UNIQUE INDEX one_review_decided ON events(run_id) WHERE type='review.decided';
+` }, {version:7,name:'work_requests',sql:`
+CREATE TABLE work_requests (
+  request_id TEXT PRIMARY KEY,
+  operation_id TEXT NOT NULL UNIQUE,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  action TEXT NOT NULL CHECK(action IN ('create','cancel','revise','accept','reject','archive','restore','cleanup','download')),
+  target_run_id TEXT REFERENCES runs(id),
+  input_json TEXT NOT NULL CHECK(json_valid(input_json)),
+  completed_at TEXT,
+  CHECK((action='create')=(target_run_id IS NULL))
+) STRICT;
+CREATE INDEX work_requests_by_task ON work_requests(task_id,action);
+CREATE INDEX work_requests_by_attempt ON work_requests(target_run_id,action);
+CREATE TRIGGER immutable_work_request_input BEFORE UPDATE OF request_id,operation_id,task_id,action,target_run_id,input_json ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+CREATE TRIGGER immutable_completed_work_request BEFORE UPDATE ON work_requests WHEN OLD.completed_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT,'completed work request is immutable'); END;
+CREATE TRIGGER immutable_work_request_delete BEFORE DELETE ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
 ` }];
 
 export function migrate(db: DatabaseSync): void {
