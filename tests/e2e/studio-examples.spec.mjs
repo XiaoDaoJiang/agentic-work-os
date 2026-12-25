@@ -41,9 +41,11 @@ test('each of the eight examples can be opened, reviewed and saved from the actu
         await expect(art).toHaveAttribute('aria-pressed','true');
         const poster=page.getByRole('img',{name:'seaside-book-swap.svg'});
         await expect.poll(()=>poster.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+        await expect(button('确认演示')).toBeInViewport({ratio:1});
         await shot('poster');
         await page.setViewportSize({width:375,height:812});
         await fit();
+        await expect(button('继续修改')).toBeInViewport({ratio:1});
         await shot('poster-mobile');
         await page.setViewportSize({width:1440,height:900});
       }
@@ -172,6 +174,43 @@ test('a compact phone displays a revision as a table with readable headers',asyn
     await expect(header).toBeVisible();
     expect(await header.evaluate(th=>th.getBoundingClientRect().width)).toBeGreaterThanOrEqual(50);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+test('a failed edit stays visible and can be retried with the keyboard on a phone', async ({page}) => {
+  const server = await studio();
+  const button = name => page.getByRole('button', {name, exact:true});
+  try {
+    await page.setViewportSize({width:375, height:812});
+    await page.goto(server.origin);
+    await page.getByRole('button', {name:/海边换书会海报/}).click();
+    await page.getByRole('textbox').press('Control+Enter');
+    await button('继续修改').click();
+    const input = page.getByRole('textbox', {name:'这次想改什么？'});
+    await expect(input).toBeFocused();
+    await input.fill('改成表格');
+    await page.route('**/revise', route => route.abort('failed'), {times:1});
+    const retry = button('开始修改（演示）');
+    await retry.click();
+    await expect(page.getByRole('alert')).toBeInViewport({ratio:1});
+    await expect(input).toHaveValue('改成表格');
+    await expect(retry).toBeFocused();
+    await input.press('Escape');
+    await expect(button('继续修改')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(input).toHaveValue('改成表格');
+    await page.setViewportSize({width:320, height:684});
+    await input.press('Control+Enter');
+    await expect(page.getByRole('columnheader', {name:'要点'})).toBeVisible();
+    await expect(page.getByText('改成表格', {exact:true})).toBeInViewport();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(button('确认演示')).toBeInViewport({ratio:1});
+    await page.getByRole('link', {name:/第 1 次/}).click();
+    await expect(page.getByRole('link', {name:'查看最新版本'})).toBeInViewport();
+    await expect(button('确认演示')).toHaveCount(0);
   } finally {
     await page.close();
     await server.close();

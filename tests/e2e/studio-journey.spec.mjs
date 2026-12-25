@@ -69,8 +69,10 @@ test('examples are previews, edited examples are custom work, and retries preser
     await expect(input).toHaveValue(examples[0].instruction);
     expect(attempts).toHaveLength(0);
     await input.fill(`${examples[0].instruction} 请用更简洁的语言。`);
+    await expect(input).toHaveAccessibleDescription(/行动卡/);
     await page.getByRole('button', { name: '开始演示' }).click();
-    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('alert')).toBeInViewport();
+    await expect(input).toHaveValue(`${examples[0].instruction} 请用更简洁的语言。`);
     await page.getByRole('button', { name: '开始演示' }).click();
     await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled(demoReady);
     expect(attempts).toHaveLength(2);
