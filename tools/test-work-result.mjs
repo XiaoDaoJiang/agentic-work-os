@@ -10,91 +10,127 @@ import { sha256File } from '../apps/server/dist/execution-profile.js';
 import { fixturePipelineBudget, waitForFixture } from './verify-verification.mjs';
 
 function fixture(t, program) {
-  const root = mkdtempSync(join(tmpdir(),'workos-g1-work-'));
+  const root = mkdtempSync(join(tmpdir(), 'workos-g1-work-'));
   const helper = resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
-  const store = new Store(join(root,'work.sqlite'));
-  const profile = {model:'fixture',executable:process.execPath,helper,helper_revision:sha256File(helper),source_identity:'local-only'};
-  const executor = new RealExecutor(store,join(root,'runs'),profile,root,()=>profile.source_identity);
+  const store = new Store(join(root, 'work.sqlite'));
+  const profile = {
+    model: 'fixture',
+    executable: process.execPath,
+    helper,
+    helper_revision: sha256File(helper),
+    source_identity: 'local-only',
+  };
+  const executor = new RealExecutor(store, join(root, 'runs'), profile, root, () => profile.source_identity);
   t.after(async () => {
     await executor.close();
     store.close();
-    rmSync(root,{recursive:true,force:true,maxRetries:3});
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   });
   const boundary = executor.executeBoundary.bind(executor);
-  executor.executeBoundary = (run,command) => boundary(run, command.stage === 'agent'
-    ? {...command,program:process.execPath,argv:['-e',program(run)],timeout:10000} : command);
+  executor.executeBoundary = (run, command) =>
+    boundary(
+      run,
+      command.stage === 'agent'
+        ? { ...command, program: process.execPath, argv: ['-e', program(run)], timeout: 10000 }
+        : command,
+    );
   const taskId = 'work_' + randomUUID();
-  store.insertTask(taskId, {goal:'制作卡片',work:{mode:'codex',instruction:'制作卡片'}});
+  store.insertTask(taskId, { goal: '制作卡片', work: { mode: 'codex', instruction: '制作卡片' } });
   async function execute(instruction, parentRunId) {
-    store.db.prepare('UPDATE tasks SET revision=revision+1,input_json=json_set(input_json,\'$.work\',json(?)) WHERE id=?')
-      .run(JSON.stringify({mode:'codex',instruction,parentRunId}), taskId);
-    const {run} = await executor.start(taskId,randomUUID(),{verify:true,expected_task_revision:store.getTask(taskId).revision});
+    store.db
+      .prepare(
+        "UPDATE tasks SET revision=revision+1,input_json=json_set(input_json,'$.work',json(?)) WHERE id=?",
+      )
+      .run(JSON.stringify({ mode: 'codex', instruction, parentRunId }), taskId);
+    const { run } = await executor.start(taskId, randomUUID(), {
+      verify: true,
+      expected_task_revision: store.getTask(taskId).revision,
+    });
     assert.ok(!('repository_path' in run.input_snapshot.task));
     assert.ok(!('verification_draft' in run.input_snapshot.task));
     assert.ok(run.input_snapshot.verification);
-    await waitForFixture(()=>store.getRun(run.id).state !== 'running', fixturePipelineBudget({review:true}), 'work output');
+    await waitForFixture(
+      () => store.getRun(run.id).state !== 'running',
+      fixturePipelineBudget({ review: true }),
+      'work output',
+    );
     return store.getRun(run.id);
   }
   const decide = async (run, decision) => {
-    const pkg = store.artifacts(run.id).find(item=>item.type==='change_package');
-    await executor.review(run.id,{decision,request_id:randomUUID(),package_id:pkg.id,package_sha256:pkg.sha256,note:''});
+    const pkg = store.artifacts(run.id).find((item) => item.type === 'change_package');
+    await executor.review(run.id, {
+      decision,
+      request_id: randomUUID(),
+      package_id: pkg.id,
+      package_sha256: pkg.sha256,
+      note: '',
+    });
   };
-  return {root,store,executor,execute,decide};
+  return { root, store, executor, execute, decide };
 }
 
-test('a pure answer is sealed and readable after cleanup, and corruption stops delivery', async t => {
-  const {root,store,executor,execute,decide}=fixture(t,()=>'console.log(JSON.stringify({type:"answer",text:"周六去看海。"}))');
-  const run=await execute('制作卡片');
-  assert.equal(run.state,'waiting_review',run.terminal_reason);
-  const expected={summary:'周六去看海。',outputs:[]};
-  const snapshot=executor.inspectWork(run);
+test('a pure answer is sealed and readable after cleanup, and corruption stops delivery', async (t) => {
+  const { root, store, executor, execute, decide } = fixture(
+    t,
+    () => 'console.log(JSON.stringify({type:"answer",text:"周六去看海。"}))',
+  );
+  const run = await execute('制作卡片');
+  assert.equal(run.state, 'waiting_review', run.terminal_reason);
+  const expected = { summary: '周六去看海。', outputs: [] };
+  const snapshot = executor.inspectWork(run);
   assert.deepEqual(snapshot.result, expected);
   assert.equal(snapshot.check, 'passed');
   assert.equal(snapshot.cleaned, false);
-  assert.ok(snapshot.progress.some(step=>step.label.includes('最终回答')));
-  await decide(run,'accept');
-  await executor.delivery(run.id,true);
-  const cleaned=executor.inspectWork(store.getRun(run.id));
-  assert.equal(cleaned.cleaned,true);
-  assert.deepEqual(cleaned.result,expected);
-  const log=store.artifacts(run.id).find(a=>a.type==='agent_log');
-  const path=join(root,'runs','artifacts',log.content_location);
-  const bytes=readFileSync(path);
-  bytes[0]^=1;
-  writeFileSync(path,bytes);
-  assert.equal(executor.inspectWork(store.getRun(run.id)).result,null);
-  await assert.rejects(executor.delivery(run.id), {code:'EVIDENCE_INVALID'});
-  assert.equal(store.getReviewDecision(run.id).decision,'accept');
+  assert.ok(snapshot.progress.some((step) => step.label.includes('最终回答')));
+  await decide(run, 'accept');
+  await executor.delivery(run.id, true);
+  const cleaned = executor.inspectWork(store.getRun(run.id));
+  assert.equal(cleaned.cleaned, true);
+  assert.deepEqual(cleaned.result, expected);
+  const log = store.artifacts(run.id).find((a) => a.type === 'agent_log');
+  const path = join(root, 'runs', 'artifacts', log.content_location);
+  const bytes = readFileSync(path);
+  bytes[0] ^= 1;
+  writeFileSync(path, bytes);
+  assert.equal(executor.inspectWork(store.getRun(run.id)).result, null);
+  await assert.rejects(executor.delivery(run.id), { code: 'EVIDENCE_INVALID' });
+  assert.equal(store.getReviewDecision(run.id).decision, 'accept');
 });
 
-test('revision starts in a separate directory with the prior text and files, preserving the previous package', async t=>{
-  const {executor,execute,decide}=fixture(t,run=>{
+test('revision starts in a separate directory with the prior text and files, preserving the previous package', async (t) => {
+  const { executor, execute, decide } = fixture(t, (run) => {
     if (!run.input_snapshot.task.work.parentRunId)
       return 'require("node:fs").writeFileSync("day.txt","first");console.log(JSON.stringify({type:"answer",text:"第一版"}))';
-    const prompt=readFileSync(join(run.input_snapshot.execution.workspace_path,'..','instruction.txt'),'utf8');
-    assert.match(prompt,/第一版/);
-    assert.match(prompt,/修改时间/);
+    const prompt = readFileSync(
+      join(run.input_snapshot.execution.workspace_path, '..', 'instruction.txt'),
+      'utf8',
+    );
+    assert.match(prompt, /第一版/);
+    assert.match(prompt, /修改时间/);
     return 'const fs=require("node:fs");require("node:assert/strict").equal(fs.readFileSync("day.txt","utf8"),"first");fs.writeFileSync("day.txt","updated");console.log(JSON.stringify({type:"answer",text:"第二版"}))';
   });
-  const first=await execute('制作卡片');
-  assert.equal(first.state,'waiting_review',first.terminal_reason);
-  const original=executor.inspectWork(first).result;
-  await decide(first,'reject');
-  const later=await execute('修改时间',first.id);
-  assert.equal(later.state,'waiting_review',later.terminal_reason);
-  assert.notEqual(first.input_snapshot.execution.workspace_path,later.input_snapshot.execution.workspace_path);
-  const result=executor.inspectWork(later).result;
-  assert.equal(result.summary,'第二版');
-  assert.equal(Buffer.from(result.outputs[0].base64,'base64').toString(),'updated');
-  assert.deepEqual(executor.inspectWork(first).result,original);
-  await decide(later,'accept');
+  const first = await execute('制作卡片');
+  assert.equal(first.state, 'waiting_review', first.terminal_reason);
+  const original = executor.inspectWork(first).result;
+  await decide(first, 'reject');
+  const later = await execute('修改时间', first.id);
+  assert.equal(later.state, 'waiting_review', later.terminal_reason);
+  assert.notEqual(
+    first.input_snapshot.execution.workspace_path,
+    later.input_snapshot.execution.workspace_path,
+  );
+  const result = executor.inspectWork(later).result;
+  assert.equal(result.summary, '第二版');
+  assert.equal(Buffer.from(result.outputs[0].base64, 'base64').toString(), 'updated');
+  assert.deepEqual(executor.inspectWork(first).result, original);
+  await decide(later, 'accept');
 });
 
-test('silent exit with no file cannot become a result', async t=>{
-  const {store,execute}=fixture(t,()=> 'console.log(JSON.stringify({type:"turn.completed"}))');
-  const run=await execute('制作卡片');
-  assert.equal(run.state,'failed');
-  assert.equal(run.terminal_reason,'work_result_missing');
-  assert.equal(store.resourceLock(),null);
-  assert.equal(store.artifacts(run.id).length,0);
+test('silent exit with no file cannot become a result', async (t) => {
+  const { store, execute } = fixture(t, () => 'console.log(JSON.stringify({type:"turn.completed"}))');
+  const run = await execute('制作卡片');
+  assert.equal(run.state, 'failed');
+  assert.equal(run.terminal_reason, 'work_result_missing');
+  assert.equal(store.resourceLock(), null);
+  assert.equal(store.artifacts(run.id).length, 0);
 });

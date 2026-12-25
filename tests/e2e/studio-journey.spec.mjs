@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestService } from '../../tools/test-service.mjs';
 
-const demoReady = {timeout: 10_000};
+const demoReady = { timeout: 10_000 };
 
 test('a one-line work reopens with its original result, revision, and archive decision', async ({ page }) => {
   const directory = mkdtempSync(join(tmpdir(), 'workos-studio-'));
@@ -47,7 +47,9 @@ test('a one-line work reopens with its original result, revision, and archive de
   }
 });
 
-test('examples are previews, edited examples are custom work, and retries preserve the request', async ({ page }) => {
+test('examples are previews, edited examples are custom work, and retries preserve the request', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-studio-mobile-')));
   const attempts = [];

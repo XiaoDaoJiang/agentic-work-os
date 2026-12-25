@@ -7,7 +7,7 @@ import test from 'node:test';
 import { demoResult, demoSteps, examples } from '../dist/work-examples.js';
 
 function example(category) {
-  const item = examples.find(item => item.category === category);
+  const item = examples.find((item) => item.category === category);
   assert.ok(item, category);
   return item;
 }
@@ -24,9 +24,12 @@ function decode(output) {
 }
 
 test('eight examples deliver distinct readable results using UTF-8 attachments', () => {
-  assert.deepEqual(examples.map(item => item.category), ['写作', '旅行', '艺术', '编程', '研究', '日常', '创意', '综合']);
-  assert.equal(new Set(examples.map(item => item.id)).size, 8);
-  assert.equal(new Set(examples.map(item => item.instruction)).size, 8);
+  assert.deepEqual(
+    examples.map((item) => item.category),
+    ['写作', '旅行', '艺术', '编程', '研究', '日常', '创意', '综合'],
+  );
+  assert.equal(new Set(examples.map((item) => item.id)).size, 8);
+  assert.equal(new Set(examples.map((item) => item.instruction)).size, 8);
   const summaries = new Set();
   let withFiles = 0;
   for (const item of examples) {
@@ -34,9 +37,9 @@ test('eight examples deliver distinct readable results using UTF-8 attachments',
     assert.match(actual.summary, /演示/);
     assert.match(actual.summary, /[\u4e00-\u9fff]/);
     assert.equal(demoSteps(item.id).length, 3);
-    assert.ok(demoSteps(item.id).some(step => step.includes('演示')));
+    assert.ok(demoSteps(item.id).some((step) => step.includes('演示')));
     assert.deepEqual(demoResult(item.instruction, [], item.id), actual);
-    assert.equal(new Set(actual.outputs.map(output => output.name)).size, actual.outputs.length);
+    assert.equal(new Set(actual.outputs.map((output) => output.name)).size, actual.outputs.length);
     summaries.add(actual.summary);
     if (actual.outputs.length) withFiles++;
     for (const output of actual.outputs) {
@@ -91,7 +94,7 @@ test('custom input and an edited example receive an editable card with explicit 
 });
 
 test('poster download is standalone SVG and can switch palette independently of format', () => {
-  const findPoster = result => result.outputs.find(output => output.mimeType === 'image/svg+xml');
+  const findPoster = (result) => result.outputs.find((output) => output.mimeType === 'image/svg+xml');
   const poster = findPoster(result('艺术'));
   const warm = findPoster(result('艺术', '改成暖色', '提炼要点'));
   assert.ok(poster && warm);
@@ -100,12 +103,15 @@ test('poster download is standalone SVG and can switch palette independently of 
   assert.match(svg, /^<svg [^>]*viewBox="0 0 \d+ \d+"/);
   assert.match(svg, /<\/svg>\s*$/);
   assert.match(svg, /换书/);
-  assert.doesNotMatch(svg.replace('http://www.w3.org/2000/svg', ''), /<script|<foreignObject|\son\w+=|(?:href|src)=|https?:/i);
+  assert.doesNotMatch(
+    svg.replace('http://www.w3.org/2000/svg', ''),
+    /<script|<foreignObject|\son\w+=|(?:href|src)=|https?:/i,
+  );
   assert.notEqual(decode(warm), svg);
 });
 
-test('downloaded code runs with Node and outputs a correct synthetic total', t => {
-  const file = result('编程').outputs.find(output => output.name.endsWith('.mjs'));
+test('downloaded code runs with Node and outputs a correct synthetic total', (t) => {
+  const file = result('编程').outputs.find((output) => output.name.endsWith('.mjs'));
   assert.ok(file);
   const directory = mkdtempSync(join(tmpdir(), 'work-demo-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

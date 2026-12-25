@@ -21,15 +21,17 @@ function fixture(t, options = {}, executor = () => ({})) {
     store.recoverInterrupted();
     mock = new MockExecutor(store, 1);
     return {
-      store, work: new WorkService(store, mock, executor(store), {
+      store,
+      work: new WorkService(store, mock, executor(store), {
         canRun: () => false,
         examples: [],
         demoResult: (instruction, revisions) => ({
-          summary: [instruction, ...revisions].join(' / '), outputs: []
+          summary: [instruction, ...revisions].join(' / '),
+          outputs: [],
         }),
         demoSteps: () => ['准备演示', '生成演示', '演示就绪'],
-        ...options
-      })
+        ...options,
+      }),
     };
   }
   t.after(() => {
@@ -53,7 +55,7 @@ async function settled(work, id) {
   assert.fail('work did not finish');
 }
 
-test('demo versions and decisions survive reopening and requests replay without changing history', async t => {
+test('demo versions and decisions survive reopening and requests replay without changing history', async (t) => {
   const { reopen } = fixture(t);
   let { work, store } = reopen();
   const input = { mode: 'demo', instruction: '  拟一份周末行程  ', requestId: randomUUID() };
@@ -63,13 +65,16 @@ test('demo versions and decisions survive reopening and requests replay without 
   await assert.rejects(work.create({ ...input, instruction: '不同要求' }), { code: 'IDEMPOTENCY_CONFLICT' });
   const initial = await settled(work, id);
   assert.equal(initial.result.summary, '拟一份周末行程');
-  assert.equal(initial.progress.filter(step => step.status === 'complete').length, 3);
+  assert.equal(initial.progress.filter((step) => step.status === 'complete').length, 3);
 
   const revision = change(initial.current, { instruction: '留出休息时间' });
   const second = await work.change(id, 'revise', revision);
   await assert.rejects(work.change(id, 'accept', change(initial.current)), { code: 'STALE_WORK_ATTEMPT' });
   const updated = await settled(work, id);
-  assert.deepEqual(updated.history.map(attempt => attempt.state), ['rejected', 'ready']);
+  assert.deepEqual(
+    updated.history.map((attempt) => attempt.state),
+    ['rejected', 'ready'],
+  );
   assert.equal(updated.result.summary, '拟一份周末行程 / 留出休息时间');
   assert.equal(second.current.id, updated.current.id);
   assert.equal((await work.change(id, 'revise', revision)).current.id, second.current.id);
@@ -90,7 +95,7 @@ test('demo versions and decisions survive reopening and requests replay without 
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
 });
 
-test('work summaries stay on the latest attempt even when timestamps tie and an older result is open', async t => {
+test('work summaries stay on the latest attempt even when timestamps tie and an older result is open', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
   const { work, store } = fixture(t).reopen();
   const original = await work.create({ mode: 'demo', instruction: '设计名片', requestId: randomUUID() });
@@ -101,7 +106,10 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   const latest = await settled(work, id);
   assert.equal(latest.current.id, revised.current.id);
   const older = await work.detail(id, first.current.id);
-  assert.deepEqual(older.history.map(item => item.state), ['accepted', 'ready']);
+  assert.deepEqual(
+    older.history.map((item) => item.state),
+    ['accepted', 'ready'],
+  );
   assert.equal(older.current.state, 'accepted');
   assert.deepEqual(older.actions, ['download']);
   assert.equal(older.work.state, 'ready');
@@ -109,10 +117,16 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   assert.deepEqual(work.list().works, [older.work]);
 
   const engineering = store.createTask({
-    goal: '单独的代码任务', definition_of_done: ['只读样例'],
-    repository_path: '/engineering-fixture', verification_draft: {command:'echo fixture',timeout_seconds:10}
+    goal: '单独的代码任务',
+    definition_of_done: ['只读样例'],
+    repository_path: '/engineering-fixture',
+    verification_draft: { command: 'echo fixture', timeout_seconds: 10 },
   });
-  const { run } = store.startRun(engineering.id, {execution_mode: 'mock', scenario: 'success', request_id: randomUUID()});
+  const { run } = store.startRun(engineering.id, {
+    execution_mode: 'mock',
+    scenario: 'success',
+    request_id: randomUUID(),
+  });
   assert.deepEqual(work.list(), { works: [older.work], examples: [], busy: true, activeWorkId: null });
   store.finishRun(run.id, 'succeeded', 'complete', 'fixture');
   t.mock.timers.tick(1000);
@@ -128,34 +142,42 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   assert.deepEqual(work.list().works, [restored.work]);
 });
 
-test('ordinary creation and revision persist the user intent without engineering placeholders', async t => {
-  const {work,store}=fixture(t).reopen();
-  const first=await work.create({mode:'demo',instruction:'整理周末行程',requestId:randomUUID()});
-  const {id}=first.work;
-  const readIntent=()=>JSON.parse(store.db.prepare('SELECT input_json FROM tasks WHERE id=?').get(id).input_json);
-  assert.deepEqual(readIntent(),{goal:'整理周末行程',work:{mode:'demo',instruction:'整理周末行程'}});
-  await settled(work,id);
-  const next=await work.change(id,'revise',change(first.current,{instruction:'只保留上午'}));
-  assert.deepEqual(readIntent(), {goal:'整理周末行程',work:{mode:'demo',instruction:'只保留上午',parentRunId:first.current.id}});
-  for(const attempt of [first.current,next.current]) {
-    const {task}=store.getRun(attempt.id).input_snapshot;
-    for(const key of ['repository_path','verification_draft','definition_of_done']) assert.equal(key in task,false);
+test('ordinary creation and revision persist the user intent without engineering placeholders', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  const first = await work.create({ mode: 'demo', instruction: '整理周末行程', requestId: randomUUID() });
+  const { id } = first.work;
+  const readIntent = () =>
+    JSON.parse(store.db.prepare('SELECT input_json FROM tasks WHERE id=?').get(id).input_json);
+  assert.deepEqual(readIntent(), {
+    goal: '整理周末行程',
+    work: { mode: 'demo', instruction: '整理周末行程' },
+  });
+  await settled(work, id);
+  const next = await work.change(id, 'revise', change(first.current, { instruction: '只保留上午' }));
+  assert.deepEqual(readIntent(), {
+    goal: '整理周末行程',
+    work: { mode: 'demo', instruction: '只保留上午', parentRunId: first.current.id },
+  });
+  for (const attempt of [first.current, next.current]) {
+    const { task } = store.getRun(attempt.id).input_snapshot;
+    for (const key of ['repository_path', 'verification_draft', 'definition_of_done'])
+      assert.equal(key in task, false);
   }
 });
 
-test('changing the demo templates cannot rewrite a saved result', async t => {
+test('changing the demo templates cannot rewrite a saved result', async (t) => {
   let text = '第一版';
-  const {reopen} = fixture(t, {demoResult: () => ({summary:text,outputs:[]})});
-  const {work} = reopen();
-  const created = await work.create({mode:'demo',instruction:'给我一份行程',requestId:randomUUID()});
-  const detail = await settled(work,created.work.id);
-  await work.change(created.work.id,'accept',change(detail.current));
+  const { reopen } = fixture(t, { demoResult: () => ({ summary: text, outputs: [] }) });
+  const { work } = reopen();
+  const created = await work.create({ mode: 'demo', instruction: '给我一份行程', requestId: randomUUID() });
+  const detail = await settled(work, created.work.id);
+  await work.change(created.work.id, 'accept', change(detail.current));
   text = '更新的模板';
   const again = await reopen().work.detail(created.work.id);
-  assert.equal(again.result.summary,'第一版');
+  assert.equal(again.result.summary, '第一版');
 });
 
-test('foreign attempts cannot be read or acted on, and an interrupted demo can be revised', async t => {
+test('foreign attempts cannot be read or acted on, and an interrupted demo can be revised', async (t) => {
   const { reopen } = fixture(t);
   let { work } = reopen();
   const first = await work.create({ mode: 'demo', instruction: '行程', requestId: randomUUID() });
@@ -171,37 +193,53 @@ test('foreign attempts cannot be read or acted on, and an interrupted demo can b
   assert.equal(ready.result.summary, '菜单 / 加一份素菜');
 });
 
-test('a revision following cancellation resumes from the most recent readable result', async t => {
+test('a revision following cancellation resumes from the most recent readable result', async (t) => {
   const { work, store } = fixture(t).reopen();
   const first = await work.create({ mode: 'demo', instruction: '设计一张卡片', requestId: randomUUID() });
   const id = first.work.id;
   await settled(work, id);
-  const revised = await work.change(id, 'revise', change(first.current, {instruction: '先试红色'}));
+  const revised = await work.change(id, 'revise', change(first.current, { instruction: '先试红色' }));
   const cancelled = await work.change(id, 'cancel', change(revised.current));
   assert.equal(cancelled.current.state, 'cancelled');
   assert.equal(cancelled.result, null);
-  const started = await work.change(id, 'revise', change(cancelled.current, {instruction: '换成蓝色'}));
+  const started = await work.change(id, 'revise', change(cancelled.current, { instruction: '换成蓝色' }));
   const final = await settled(work, id);
   assert.equal(store.getRun(started.current.id).input_snapshot.task.work.parentRunId, first.current.id);
-  assert.deepEqual(final.history.map(item => item.state), ['rejected', 'cancelled', 'ready']);
+  assert.deepEqual(
+    final.history.map((item) => item.state),
+    ['rejected', 'cancelled', 'ready'],
+  );
   assert.equal(final.result.summary, '设计一张卡片 / 换成蓝色');
 });
 
-test('a safely failed preflight can retry the same request and locked history stays readable', async t => {
+test('a safely failed preflight can retry the same request and locked history stays readable', async (t) => {
   let launches = 0;
-  const { reopen } = fixture(t, { canRun: () => true }, store => ({
-    inspectWork: () => ({progress:[],result:null}),
+  const { reopen } = fixture(t, { canRun: () => true }, (store) => ({
+    inspectWork: () => ({ progress: [], result: null }),
     async start(id, requestId, selection) {
       launches += 1;
       assert.equal(selection.expected_task_revision, store.getTask(id).revision);
       assert.equal(selection.verify, true);
       if (launches === 1) throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture preparation failure');
-      return store.startRealRun(id, requestId, {
-        profile_id: 'fixture', model: 'fixture', base_revision: 'fixture', repository_identity: 'fixture',
-        source_path: '/fixture', workspace_path: '/fixture/workspace', receipt_path: '/fixture/receipt.json',
-        runtime_id: 'fixture', spawn_nonce: 'fixture', timeout_ms: 1
-      }, selection.expected_task_revision, selection);
-    }
+      return store.startRealRun(
+        id,
+        requestId,
+        {
+          profile_id: 'fixture',
+          model: 'fixture',
+          base_revision: 'fixture',
+          repository_identity: 'fixture',
+          source_path: '/fixture',
+          workspace_path: '/fixture/workspace',
+          receipt_path: '/fixture/receipt.json',
+          runtime_id: 'fixture',
+          spawn_nonce: 'fixture',
+          timeout_ms: 1,
+        },
+        selection.expected_task_revision,
+        selection,
+      );
+    },
   }));
   const { work, store } = reopen();
   const input = { mode: 'codex', instruction: '整理样例文件', requestId: randomUUID() };
@@ -212,72 +250,110 @@ test('a safely failed preflight can retry the same request and locked history st
   assert.equal(launches, 2);
   assert.equal(work.list().busy, true);
   assert.equal(work.list().activeWorkId, started.work.id);
-  await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项结束', requestId: randomUUID() }), { code: 'RESOURCE_HELD' });
-  store.finishRealRun(started.current.id, 'interrupted', 'resource_unknown', { resource_state: 'unknown' }, false);
+  await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项结束', requestId: randomUUID() }), {
+    code: 'RESOURCE_HELD',
+  });
+  store.finishRealRun(
+    started.current.id,
+    'interrupted',
+    'resource_unknown',
+    { resource_state: 'unknown' },
+    false,
+  );
   const detail = await work.detail(started.work.id);
   assert.equal(detail.current.state, 'interrupted');
   assert.ok(detail.notice);
   assert.ok(!detail.actions.includes('revise'));
-  await assert.rejects(work.change(detail.work.id, 'revise', change(detail.current, { instruction: '继续' })), { code: 'RESOURCE_HELD' });
+  await assert.rejects(
+    work.change(detail.work.id, 'revise', change(detail.current, { instruction: '继续' })),
+    { code: 'RESOURCE_HELD' },
+  );
 });
-test('real review and delivery keep the same package across rejection, retry and visible history', async t => {
+test('real review and delivery keep the same package across rejection, retry and visible history', async (t) => {
   let starts = 0;
   let reviewOpen = true;
   let resultReadable = true;
   let deliverySafe = true;
-  const verification = {outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'fixture'};
-  const output = run => ({summary: run.input_snapshot.task.work.instruction, outputs: []});
-  const { reopen } = fixture(t, {
-    canRun: () => true,
-    canReview: () => reviewOpen,
-  }, store => ({
-    inspectWork(run) {
-      const proof = store.getRunEvidence(run.id);
-      return {
-        progress: proof.output.map(frame=>({label:frame.text,status:'complete'})),
-        result: resultReadable ? output(run) : null,
-        pkg: store.artifacts(run.id).find(item=>item.type==='change_package'),
-        check:proof.verification?.version_match === 'match' ? 'passed' : 'changed',
-      };
+  const verification = { outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'fixture' };
+  const output = (run) => ({ summary: run.input_snapshot.task.work.instruction, outputs: [] });
+  const { reopen } = fixture(
+    t,
+    {
+      canRun: () => true,
+      canReview: () => reviewOpen,
     },
-    async start(id, requestId, selection) {
-      starts += 1;
-      if (starts === 2) throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture preparation failure');
-      const {run} = store.startRealRun(id, requestId, {
-        profile_id: 'fixture', model: 'fixture', base_revision: 'fixture', repository_identity: 'fixture',
-        source_path: '/fixture', workspace_path: '/fixture/workspace', receipt_path: '/fixture/receipt.json',
-        runtime_id: 'fixture', spawn_nonce: 'fixture', timeout_ms: 1, review_identity: 'fixture'
-      }, selection.expected_task_revision, selection);
-      const hash = starts.toString(16).repeat(64);
-      store.appendOutput(run.id, 'agent', 'stdout', '完成检查 ' + starts);
-      for (const type of ['change_package', 'diff', 'agent_log', 'verification_result']) {
-        store.db.prepare('INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)')
-          .run(run.id + '-' + type, run.id, type, type, hash, 1, new Date().toISOString());
-      }
-      store.enterReview(run.id, {id: run.id + '-change_package', sha256: hash}, verification, {resource_state:'safe'});
-      return {run: store.getRun(run.id), replay: false};
-    },
-    async review(id, request) {
-      return store.decideReview(id, request);
-    },
-    async delivery(id) {
-      if (!deliverySafe) throw new ApiError(409, 'CHECK_FAILED', 'fixture drift');
-      return {package: store.artifacts(id).find(item => item.type === 'change_package')};
-    }
-  }));
+    (store) => ({
+      inspectWork(run) {
+        const proof = store.getRunEvidence(run.id);
+        return {
+          progress: proof.output.map((frame) => ({ label: frame.text, status: 'complete' })),
+          result: resultReadable ? output(run) : null,
+          pkg: store.artifacts(run.id).find((item) => item.type === 'change_package'),
+          check: proof.verification?.version_match === 'match' ? 'passed' : 'changed',
+        };
+      },
+      async start(id, requestId, selection) {
+        starts += 1;
+        if (starts === 2) throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture preparation failure');
+        const { run } = store.startRealRun(
+          id,
+          requestId,
+          {
+            profile_id: 'fixture',
+            model: 'fixture',
+            base_revision: 'fixture',
+            repository_identity: 'fixture',
+            source_path: '/fixture',
+            workspace_path: '/fixture/workspace',
+            receipt_path: '/fixture/receipt.json',
+            runtime_id: 'fixture',
+            spawn_nonce: 'fixture',
+            timeout_ms: 1,
+            review_identity: 'fixture',
+          },
+          selection.expected_task_revision,
+          selection,
+        );
+        const hash = starts.toString(16).repeat(64);
+        store.appendOutput(run.id, 'agent', 'stdout', '完成检查 ' + starts);
+        for (const type of ['change_package', 'diff', 'agent_log', 'verification_result']) {
+          store.db
+            .prepare('INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)')
+            .run(run.id + '-' + type, run.id, type, type, hash, 1, new Date().toISOString());
+        }
+        store.enterReview(run.id, { id: run.id + '-change_package', sha256: hash }, verification, {
+          resource_state: 'safe',
+        });
+        return { run: store.getRun(run.id), replay: false };
+      },
+      async review(id, request) {
+        return store.decideReview(id, request);
+      },
+      async delivery(id) {
+        if (!deliverySafe) throw new ApiError(409, 'CHECK_FAILED', 'fixture drift');
+        return { package: store.artifacts(id).find((item) => item.type === 'change_package') };
+      },
+    }),
+  );
   let { work, store } = reopen();
   const input = { mode: 'codex', instruction: '整理样例文件', requestId: randomUUID() };
   const first = await work.create(input);
   const id = first.work.id;
   assert.equal(first.current.state, 'ready');
-  assert.equal('repository_path' in store.getTask(id),false);
-  assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task,false);
-  assert.deepEqual(first.progress, [{label:'完成检查 1', status:'complete'}]);
+  assert.equal('repository_path' in store.getTask(id), false);
+  assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task, false);
+  assert.deepEqual(first.progress, [{ label: '完成检查 1', status: 'complete' }]);
   assert.ok(!first.actions.includes('archive'));
-  await assert.rejects(work.change(id, 'archive', change(first.current)), {code:'WORK_ACTION_UNAVAILABLE'});
-  await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项确认', requestId: randomUUID() }), { code: 'ACTIVE_RUN' });
+  await assert.rejects(work.change(id, 'archive', change(first.current)), {
+    code: 'WORK_ACTION_UNAVAILABLE',
+  });
+  await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项确认', requestId: randomUUID() }), {
+    code: 'ACTIVE_RUN',
+  });
   await assert.rejects(work.create({ ...input, mode: 'demo' }), { code: 'IDEMPOTENCY_CONFLICT' });
-  await assert.rejects(work.change(id, 'accept', change(first.current, { packageHash: 'f'.repeat(64) })), { code: 'PACKAGE_MISMATCH' });
+  await assert.rejects(work.change(id, 'accept', change(first.current, { packageHash: 'f'.repeat(64) })), {
+    code: 'PACKAGE_MISMATCH',
+  });
   assert.equal(store.getReviewDecision(first.current.id), null);
 
   const revise = change(first.current, { packageHash: first.packageHash, instruction: '按文件名排序' });
@@ -307,21 +383,32 @@ test('real review and delivery keep the same package across rejection, retry and
   deliverySafe = true;
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
 
-  const third = await work.change(id, 'revise', change(second.current, { packageHash: second.packageHash, instruction: '加入标题' }));
+  const third = await work.change(
+    id,
+    'revise',
+    change(second.current, { packageHash: second.packageHash, instruction: '加入标题' }),
+  );
   const history = await work.detail(id, second.current.id);
   assert.equal(history.current.state, 'accepted');
-  assert.deepEqual(history.progress, [{label:'完成检查 3', status:'complete'}]);
+  assert.deepEqual(history.progress, [{ label: '完成检查 3', status: 'complete' }]);
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
-  await work.change(id, 'reject', change(third.current, {packageHash: third.packageHash}));
+  await work.change(id, 'reject', change(third.current, { packageHash: third.packageHash }));
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   verification.version_match = 'changed';
-  const drifted = await work.change(id, 'revise', change(third.current, {packageHash: third.packageHash, instruction: '调整顺序'}));
+  const drifted = await work.change(
+    id,
+    'revise',
+    change(third.current, { packageHash: third.packageHash, instruction: '调整顺序' }),
+  );
   assert.deepEqual(drifted.actions, ['revise', 'reject']);
   assert.match(drifted.notice, /文件发生变化/);
   assert.deepEqual(work.list().works, [drifted.work]);
-  await assert.rejects(work.change(id, 'accept', change(drifted.current, {packageHash: drifted.packageHash})), {code:'WORK_ACTION_UNAVAILABLE'});
+  await assert.rejects(
+    work.change(id, 'accept', change(drifted.current, { packageHash: drifted.packageHash })),
+    { code: 'WORK_ACTION_UNAVAILABLE' },
+  );
   reviewOpen = false;
   assert.equal((await work.detail(id, second.current.id)).result.summary, '按文件名排序');
-  await assert.rejects(work.change(id, 'download', download), {code: 'WORK_ACTION_UNAVAILABLE'});
+  await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
 });
