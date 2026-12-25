@@ -11,6 +11,11 @@
     "apps/web"
   ],
   "scripts": {
+    "lint": "oxlint apps/server/src apps/server/test apps/web/src tests/e2e tools playwright.config.mjs",
+    "lint:fix": "npm run lint -- --fix",
+    "fmt": "oxfmt \"apps/server/src/work-*.ts\" \"apps/web/src/studio*.{tsx,css}\" apps/web/src/theme.css tools/check.mjs tools/oxlint-work.mjs tools/test-quality.mjs .oxlintrc.json .oxfmtrc.json",
+    "fmt:check": "npm run fmt -- --check",
+    "test:quality": "node --test tools/test-quality.mjs",
     "build:server": "tsc -p apps/server/tsconfig.json",
     "typecheck": "tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "build": "npm run build:server && node tools/build-web.mjs",
@@ -18,7 +23,8 @@
     "dev": "npm run build && npm start",
     "test": "npm run build:server && node tools/test-server.mjs",
     "test:e2e": "npm run build && node tools/test-e2e.mjs",
-    "check": "npm run test && npm run typecheck && npm run test:e2e",
+    "check:changed": "node tools/check.mjs",
+    "check": "node tools/check.mjs --all",
     "postinstall": "node tools/patch-codex-provider.mjs"
   },
   "devDependencies": {
@@ -27,6 +33,8 @@
     "@types/react": "19.1.6",
     "@types/react-dom": "19.1.6",
     "esbuild": "0.25.5",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "typescript": "5.8.3"
   }
 }
