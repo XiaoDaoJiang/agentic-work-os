@@ -7,7 +7,7 @@ import { Store, acquireDatabaseMutex } from './store.js';
 import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexProfile } from './codex-adapter.js';
-import { readExecutionProfile, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
+import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
 import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
@@ -60,18 +60,22 @@ export async function createApplication(options: ApplicationOptions) {
       throw new Error('Diagnostic execution requires an explicit disposable G1 fixture');
     }
   } } catch (error) { store.close(); release(); throw error; }
-  const profile = readExecutionProfile(options.g1EvidencePath) ?? options.diagnostic?.profile;
+  const initial = readLocalAccess(options.g1EvidencePath, options.g2EvidencePath);
+  const profile = initial?.profile ?? options.diagnostic?.profile;
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
   const dataDir = dirname(resolve(options.databasePath));
   const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate);
-  const initialReview = reviewGate();
+  const initialReview = options.diagnostic ? reviewGate() : initial?.review;
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
     examples, demoResult, demoSteps
   });
   const capabilities = () => {
-    const current=options.diagnostic?.profile??readExecutionProfile(options.g1EvidencePath),review=!!reviewGate();
+    const access = options.diagnostic
+      ? { profile: options.diagnostic.profile, review: reviewGate() }
+      : profile && readLocalAccess(options.g1EvidencePath, options.g2EvidencePath, profile);
+    const current = access?.profile, review = !!access?.review;
     return {execution_mode:'mock',real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
       g1:options.diagnostic?'diagnostic_not_passed':current?'passed_current_profile':'closed',g2:options.diagnostic?.review?'diagnostic_not_passed':review?'passed_current_profile':'closed',
       codex_profile:current?{...codexProfile,available:true,reason:options.diagnostic?'一次性仓库诊断，尚未开放产品能力。':review?'当前 Windows profile 已通过本机 G1 / G2；可显式验证、审核和下载封存交付物。':'当前 Windows profile 已通过本机 G1；可显式选择本次验证，Review / Delivery 仍关闭。',model:current.model,version:current.codex_version}:codexProfile};
@@ -150,7 +154,7 @@ export async function createApplication(options: ApplicationOptions) {
     if (startMatch && method === 'POST') {
       const input = await readJson(req);
       if (input && typeof input === 'object' && 'execution_mode' in input && input.execution_mode === 'real') {
-        if (!profile || (!options.diagnostic && JSON.stringify(readExecutionProfile(options.g1EvidencePath)) !== JSON.stringify(profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
+        if (!profile || (!options.diagnostic && !readLocalAccess(options.g1EvidencePath, undefined, profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
         if (Object.keys(input).some(key => !['execution_mode', 'request_id', 'verify', 'expected_task_revision'].includes(key)) || !('request_id' in input) || typeof input.request_id !== 'string') throw new ApiError(400, 'INVALID_INPUT', '真实执行输入字段不合法');
         const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>));
         send(res, result.replay ? 200 : 201, result); return;
