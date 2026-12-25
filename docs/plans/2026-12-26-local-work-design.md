@@ -72,7 +72,7 @@ node tools/verify-g1.mjs 'C:\path\to\codex.exe'
 第一轮成功后会输出本次 `g1.json` 路径。用它运行第二轮。启动器只在本机证据和实际代码、依赖、运行环境均匹配时提供 Codex 选项。更新环境后重新验证，保留历史记录。
 
 ```powershell
-node tools/verify-g2.mjs verification-output/work-core/g2 'C:\path\to\g1.json'
+node tools/verify-g2.mjs verification-output/current 'C:\path\to\g1.json'
 node tools/start-work.mjs
 ```
 

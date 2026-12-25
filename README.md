@@ -35,6 +35,19 @@ node tools/start-work.mjs
 
 `npm run dev` 构建并在原有 `.workos/` 目录启动，`npm start` 直接启动现有构建。两者默认仅演示，需要显式设置 `WORKOS_G1_EVIDENCE` 和 `WORKOS_G2_EVIDENCE` 才会启用与本机记录匹配的真实能力。旧记录不自动升级。代码工作台沿用[既有代码交付规则](docs/mvp/04-fmvp-04-implementation.md)。
 
+## 开发检查
+
+从项目根目录运行。项目约定、检查范围与失败处理见 [AI 开发与质量标准](docs/development-quality.md)。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run lint` | 检查应用、测试和工具的正确性与依赖边界 |
+| `npm run fmt:check` | 检查普通工作模块和质量工具的排版 |
+| `npm run test:quality` | 用正确和违规样例验证规则，也检查变更如何选中测试 |
+| `npm run check:changed` | 检查当前已暂存、未暂存和新增文件，按改动选测试 |
+| `npm run check:changed -- --base <ref>` | 将已提交的分支改动纳入比较 |
+| `npm run check` | 执行完整离线检查，包含两个界面的浏览器测试 |
+
 ## 验证
 
 ```powershell
@@ -55,7 +68,7 @@ npm run test:e2e
 测试使用临时数据目录。未提供匹配记录时会跳过真实执行。以下命令会调用本机 Codex，只在已完成本机构建和执行验收后串行运行。
 
 ```powershell
-$g2 = (Resolve-Path verification-output/work-core/g2/g2.json).Path
+$g2 = (Resolve-Path verification-output/current/g2.json).Path
 $env:WORKOS_G1_EVIDENCE = (Get-Content -Raw $g2 | ConvertFrom-Json).g1_evidence_path
 Remove-Item Env:WORKOS_G2_EVIDENCE -ErrorAction SilentlyContinue
 node tools/test-e2e.mjs tests/e2e/fmvp-02.spec.mjs tests/e2e/fmvp-03.spec.mjs
