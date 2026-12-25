@@ -25,7 +25,7 @@ async function alreadyRunning() {
   }
 }
 
-function useLocalEvidence() {
+function loadLocalEvidence() {
   if (process.env.WORKOS_G1_EVIDENCE || process.env.WORKOS_G2_EVIDENCE || !existsSync(review)) return;
   try {
     const {g1_evidence_path: execution} = JSON.parse(readFileSync(review,'utf8'));
@@ -47,7 +47,7 @@ if (open && await alreadyRunning()) {
     if (build.status !== 0) throw new Error('工作台构建失败，请检查 Node.js 和项目依赖。');
   }
   process.env.WORKOS_DATA_DIR ??= resolve(root, '.workos/home');
-  useLocalEvidence();
+  loadLocalEvidence();
   await import('../apps/server/dist/main.js');
   if (open && !process.exitCode) {
     openPage();

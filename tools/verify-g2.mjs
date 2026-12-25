@@ -9,8 +9,7 @@ import {setupVerificationFixture,waitForFixture as wait,boundedFixture as bounde
 import {Store} from '../apps/server/dist/store.js';
 import {RealExecutor} from '../apps/server/dist/real-executor.js';
 import {createApplication} from '../apps/server/dist/app.js';
-import {executionIdentity,readExecutionProfile,sha256File,g2Cases} from '../apps/server/dist/execution-profile.js';
-import {verificationShell} from '../apps/server/dist/verification.js';
+import {executionIdentity,readExecutionProfile,sha256File,verificationShell,g2Cases} from '../apps/server/dist/execution-profile.js';
 
 const identity=()=>createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex');
 const profile=helper=>({executable:process.execPath,helper,helper_revision:sha256File(helper),model:'fixture',codex_version:'native-fixture',evidence_path:'',source_identity:identity()});

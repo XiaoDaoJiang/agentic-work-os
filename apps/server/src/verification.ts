@@ -1,9 +1,6 @@
-import { realpathSync } from 'node:fs';
-import { join } from 'node:path';
 import { validateVerificationInvocation } from '../../../experiments/milestone-0/src/verification-invocation.mjs';
 import { ApiError, type TaskInput, type FrozenVerification, type VerificationSelection } from './contracts.js';
-import { sha256File } from './execution-profile.js';
-export function verificationShell() { return realpathSync(join(process.env.SystemRoot ?? 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')); }
+import { sha256File, verificationShell } from './execution-profile.js';
 export const verificationEnvironment = ['PATH','SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','PATHEXT','COMSPEC','ProgramFiles','ProgramFiles(x86)','ProgramData','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE'];
 export function parseVerificationSelection(input: Record<string,unknown>): VerificationSelection {
  if(input.verify !== undefined && typeof input.verify !== 'boolean') throw new ApiError(400,'INVALID_INPUT','verify 必须是布尔值');

@@ -264,7 +264,7 @@ export class RealExecutor {
             if(!Array.isArray(envelope.payload))throw new Error('capture payload missing');
             let rawSize=0;
             const payload:CaptureEntry[]=envelope.payload.map((entry:CapturedVersion['entries'][number]&{content_base64?:string})=>{const {content_base64,...metadata}=entry; if(entry.op==='delete')return metadata; if(typeof content_base64!=='string')throw new Error('capture payload missing');const bytes=Buffer.from(content_base64,'base64');rawSize+=bytes.length;if(bytes.toString('base64')!==content_base64||bytes.length!==entry.size||createHash('sha256').update(bytes).digest('hex')!==entry.sha256)throw new Error('capture payload mismatch');return {...metadata,bytes};});
-            if(rawSize>8*1024*1024||JSON.stringify(payload.map(({bytes,...entry})=>entry))!==JSON.stringify(version.entries))throw new Error('capture envelope mismatch');
+            if(rawSize>8*1024*1024||JSON.stringify(payload.map(({bytes: _bytes,...entry})=>entry))!==JSON.stringify(version.entries))throw new Error('capture envelope mismatch');
             if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(version.headRevision)||version.baseRevision!==x.base_revision||!['sha1','sha256'].includes(version.objectFormat)||!new RegExp(version.objectFormat==='sha1'?'^[a-f0-9]{40}$':'^[a-f0-9]{64}$').test(version.resultTreeHash)||!Array.isArray(version.entries)||typeof version.diff!=='string'||createHash('sha256').update(JSON.stringify(version.entries)).digest('hex')!==version.manifestSha256)throw new Error('capture invalid');
             return {boundary,version,payload};
         } catch {return {boundary};}

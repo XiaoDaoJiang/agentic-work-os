@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { join, dirname, relative, isAbsolute } from 'node:path';
 import { release } from 'node:os';
-import { verificationShell } from './verification.js';
+export function verificationShell() { return realpathSync(join(process.env.SystemRoot ?? 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')); }
 import { codexProfile } from './codex-adapter.js';
 export const sourceRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const g1Cases = ['normal', 'nonzero', 'cancel', 'timeout', 'exit-race', 'owner-crash', 'helper-crash', 'restart-lock', 'source-drift', 'workspace-drift', 'receipt-integrity', 'idempotency', 'request-protection', 'preparation-lock', 'post-run-git-failure', 'verification-boundary', 'capture-consistency', 'verification-pipeline'];

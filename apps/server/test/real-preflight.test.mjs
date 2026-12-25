@@ -1,14 +1,13 @@
-import { verificationShell } from '../dist/verification.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, realpathSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../dist/store.js';
 import { RealExecutor, assertBaseline, receiptMatches } from '../dist/real-executor.js';
-import { executionIdentity, readExecutionProfile, readReviewProfile, sha256File, g1Cases, g2Cases } from '../dist/execution-profile.js';
+import { executionIdentity, readExecutionProfile, readReviewProfile, sha256File, verificationShell, g1Cases, g2Cases } from '../dist/execution-profile.js';
 import { createApplication } from '../dist/app.js';
 import { release } from 'node:os';
 function fixture(t) { const directory = mkdtempSync(join(tmpdir(), 'workos-g1-unit-')); const source = join(directory, 'source'); mkdirSync(source); const git = args => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8', windowsHide: true }).trim(); git(['init']); writeFileSync(join(source, 'a.txt'), 'baseline'); git(['add', '.']); git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']); const store = new Store(join(directory, 'state.sqlite')); t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); }); const task = store.createTask({ goal: 'no process should start', definition_of_done: ['fixture'], repository_path: source, verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 60 } }); const profile = { executable: process.execPath, helper: process.execPath, model: 'gpt-6.1-sol', codex_version: 'fixture', evidence_path: '' }; return { directory, source, store, task, profile, git }; }

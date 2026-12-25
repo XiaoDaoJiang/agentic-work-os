@@ -150,7 +150,7 @@ export async function createApplication(options: ApplicationOptions) {
       throw new ApiError(403, 'CAPABILITY_DISABLED', '真实执行、Verification、Accept 和 Accepted Delivery 均未开放');
     }
     const engineeringRun = /^\/api\/runs\/([^/]+)/.exec(path);
-    if (/^\/api\/tasks\/work_/.test(path) || (engineeringRun && store.isWorkRun(engineeringRun[1]!))) {
+    if (path.startsWith('/api/tasks/work_') || (engineeringRun && store.isWorkRun(engineeringRun[1]!))) {
       throw new ApiError(404, 'NOT_FOUND', '请在我的工作中打开。');
     }
     if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks().filter(task=>!task.work)); return; }

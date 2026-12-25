@@ -75,7 +75,7 @@ export async function verifyVerification({helper,evidence}) {
  writeFileSync(join(evidence,'native-summary.json'),JSON.stringify({directory,outcomes},null,2));return outcomes;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
-if(process.argv[2]==='--owner') {const {store,executor,run,workspace}=await setupVerificationFixture(process.argv[3],process.argv[4],'node long.cjs',{timeout:30});process.send({id:run.id,task:run.task_id,workspace});executor.launch(run);setInterval(()=>{},1000);}
+if(process.argv[2]==='--owner') {const {executor,run,workspace}=await setupVerificationFixture(process.argv[3],process.argv[4],'node long.cjs',{timeout:30});process.send({id:run.id,task:run.task_id,workspace});executor.launch(run);setInterval(()=>{},1000);}
 else {const helper=resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');await verifyVerification({helper,evidence:resolve(process.argv[2]??'verification-output/fmvp-03/native')});}
 
 }
