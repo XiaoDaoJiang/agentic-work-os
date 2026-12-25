@@ -78,7 +78,7 @@ export async function createApplication(options: ApplicationOptions) {
         throw error;
       }
     },
-    progress: run => workProgress(run, store.getRunEvidence(run.id).output),
+    progress: workProgress,
     isCleaned: run => {
       const dir = run.input_snapshot.execution!.workspace_path;
       return !existsSync(dir) && !existsSync(dir + '.cleanup');
