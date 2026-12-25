@@ -6,7 +6,7 @@ import type {
   WorkAction, WorkAttempt, WorkChange, WorkContext, WorkDetail, WorkExample,
   WorkInput, WorkList, WorkResult, WorkState, WorkStep, WorkSummary
 } from './work-contract.js';
-import { WorkStore, type WorkRequest } from './work-store.js';
+import { WorkStore, type LatestRun, type WorkRequest, type WorkRun, type WorkTask } from './work-store.js';
 
 export interface WorkOptions {
   canRun: () => boolean;
@@ -28,8 +28,7 @@ const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message)
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
 const unavailable = () => new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
 const disabled = () => new ApiError(403, 'CAPABILITY_DISABLED', '当前本机配置未开放真实执行和交付');
-type WorkTask = Task & {work: WorkContext};
-type WorkRecord = {task: WorkTask; runs: Run[]; archivedAt: string | null};
+type WorkRecord = {task: WorkTask; runs: WorkRun[]};
 type WorkView = {run: Run; attempt: WorkAttempt; result: WorkResult | null; pkg: Artifact | undefined};
 
 function fields(raw: unknown, allowed: string[]) {
@@ -82,10 +81,10 @@ export class WorkService {
     const active = this.store.activeRun();
     const lock = this.store.resourceLock();
     const owner = active?.task_id ?? (lock?.run_id ? this.store.getRun(lock.run_id).task_id : lock?.task_id);
-    const works = this.store.listTasks().flatMap(task => {
-      if (!task.work) return [];
-      const latest = this.records.latest(task.id);
-      return latest ? [this.summary({task: {...task, work: task.work}, runs:[latest], archivedAt: this.records.archive(task.id)})] : [];
+    const latestByTask = this.records.latestByTask();
+    const works = this.records.tasks().flatMap(task => {
+      const latest = latestByTask.get(task.id);
+      return latest ? [this.summary(task, latest)] : [];
     });
     works.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return {
@@ -121,7 +120,7 @@ export class WorkService {
         : '这次未能完成。请检查本机 Codex 的连接和登录状态，或调整要求后再试。';
     }
     return {
-      work: this.summary(work),
+      work: this.summary(work.task, latest),
       history: work.runs.map(item => this.attempt(item)),
       current: attempt,
       progress: work.task.work.mode === 'demo' ? this.demoProgress(run) : this.options.progress(run),
@@ -248,40 +247,39 @@ export class WorkService {
   }
 
   private load(id: string): WorkRecord {
-    const task = this.store.getTask(id);
-    if (!task.work) throw missing();
+    const [task] = this.records.tasks(id);
+    if (!task) throw missing();
     const runs = this.records.runs(id);
     if (!runs.length) throw missing();
-    return {task: {...task, work: task.work}, runs, archivedAt: this.records.archive(id)};
+    return {task, runs};
   }
 
-  private summary(work: WorkRecord): WorkSummary {
-    const {task, archivedAt} = work;
-    const latest = work.runs.at(-1)!;
+  private summary(task: WorkTask, latest: LatestRun): WorkSummary {
+    const ranAt = latest.finished_at ?? latest.created_at;
     return {
       id: task.id, title: this.options.examples.find(item=>item.id === task.work.exampleId)?.title ?? task.goal.replace(/\s+/g, ' ').slice(0, 80),
-      state: this.state(latest), mode: task.work.mode, archivedAt, latestRunId: latest.id,
-      updatedAt: [latest.finished_at ?? latest.created_at, this.records.changedAt(task.id)].sort().at(-1)!
+      state: this.state(latest), mode: task.work.mode, archivedAt: task.archivedAt, latestRunId: latest.id,
+      updatedAt: task.changedAt && task.changedAt > ranAt ? task.changedAt : ranAt
     };
   }
 
-  private state(run: Run): WorkState {
-    switch (run.state) {
-      case 'succeeded': return run.execution_mode === 'mock' ? this.records.demoDecision(run.id) ?? 'ready' : 'failed';
-      case 'waiting_review': return 'ready';
-      case 'completed': return this.store.getReviewDecision(run.id)?.decision === 'accept' ? 'accepted' : 'rejected';
-      default: return run.state;
-    }
+  private state(run: LatestRun): WorkState {
+    if (run.state === 'waiting_review') return 'ready';
+    if (run.state === 'succeeded') {
+      if (run.execution_mode !== 'mock') return 'failed';
+      if (!run.decision) return 'ready';
+    } else if (run.state !== 'completed') return run.state;
+    return run.decision === 'accept' ? 'accepted' : 'rejected';
   }
 
-  private attempt(run: Run): WorkAttempt {
+  private attempt(run: WorkRun): WorkAttempt {
     return {
       id: run.id, instruction: run.input_snapshot.task.work!.instruction,
       state: this.state(run), createdAt: run.created_at, finishedAt: run.finished_at
     };
   }
 
-  private view(run: Run): WorkView {
+  private view(run: WorkRun): WorkView {
     return {
       run, attempt: this.attempt(run), result: this.result(run),
       pkg: run.execution_mode === 'real' ? this.store.artifacts(run.id).find(artifact => artifact.type === 'change_package') : undefined
@@ -331,7 +329,7 @@ export class WorkService {
     if (!demo && attempt.state === 'accepted' && result && reviewable && deliverable
       && !this.records.cleaned(run.id) && !this.options.isCleaned?.(run)) actions.push('cleanup');
     if (!latest) return actions;
-    if (work.archivedAt) return [...actions, 'restore'];
+    if (work.task.archivedAt) return [...actions, 'restore'];
     if (run.state !== 'waiting_review') actions.push('archive');
     const retryable = ['failed','cancelled','interrupted'].includes(attempt.state);
     if (canStart && (result || retryable) && (demo || realAccess)) actions.push('revise');

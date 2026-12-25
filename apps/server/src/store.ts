@@ -23,11 +23,11 @@ export class Store {
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
-  private task(row: Row): Task {
+  task(row: Row): Task {
     const { input_json, ...metadata } = row;
     return { ...metadata, ...JSON.parse(String(input_json)) } as Task;
   }
-  private run(row: Row): Run {
+  run(row: Row): Run {
     const { request_id: _request, input_snapshot, ...metadata } = row;
     return { ...metadata, input_snapshot: JSON.parse(String(input_snapshot)) } as Run;
   }

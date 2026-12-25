@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ApiError, type Task, type TaskInput } from './contracts.js';
+import { ApiError, type Run, type Task, type TaskInput } from './contracts.js';
 import type { Store } from './store.js';
 import type { WorkAction, WorkContext, WorkResult } from './work-contract.js';
 
@@ -12,6 +12,27 @@ export interface WorkRequest {
   input_json: string;
   completed_at: string | null;
 }
+
+export type WorkTask = Task & {work: WorkContext; archivedAt: string | null; changedAt: string | null};
+export type WorkRun = Run & {decision: 'accept' | 'reject' | 'revise' | null};
+export type LatestRun = Pick<WorkRun, 'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'>;
+
+const workTasks = `
+  SELECT t.*,
+    (SELECT CASE action WHEN 'archive' THEN completed_at END FROM work_requests
+      WHERE task_id=t.id AND action IN ('archive','restore') AND completed_at IS NOT NULL
+      ORDER BY rowid DESC LIMIT 1) AS archivedAt,
+    (SELECT MAX(completed_at) FROM work_requests WHERE task_id=t.id AND action!='download') AS changedAt
+  FROM tasks t WHERE json_type(t.input_json, '$.work')='object'`;
+
+const decision = `
+  CASE r.execution_mode
+    WHEN 'real' THEN (SELECT decision FROM review_decisions WHERE run_id=r.id)
+    ELSE (SELECT action FROM work_requests AS cmd
+      WHERE target_run_id=r.id AND action IN ('accept','reject','revise')
+      AND (completed_at IS NOT NULL OR (action='revise' AND EXISTS (SELECT 1 FROM runs WHERE request_id=cmd.operation_id)))
+      ORDER BY cmd.rowid LIMIT 1)
+  END AS decision`;
 
 export class WorkStore {
   constructor(private readonly store: Store) {}
@@ -49,14 +70,22 @@ export class WorkStore {
     return String(row.id);
   }
 
-  runs(taskId: string) {
-    return this.store.db.prepare('SELECT id FROM runs WHERE task_id=? ORDER BY rowid').all(taskId)
-      .map(row => this.store.getRun(String(row.id)));
+  tasks(taskId?: string): WorkTask[] {
+    const rows = taskId === undefined ? this.store.db.prepare(workTasks).all()
+      : this.store.db.prepare(`${workTasks} AND t.id=?`).all(taskId);
+    return rows.map(row => this.store.task(row) as WorkTask);
   }
 
-  latest(taskId: string) {
-    const row = this.store.db.prepare('SELECT id FROM runs WHERE task_id=? ORDER BY rowid DESC LIMIT 1').get(taskId);
-    return row && this.store.getRun(String(row.id));
+  runs(taskId: string): WorkRun[] {
+    return this.store.db.prepare(`SELECT r.*, ${decision} FROM runs r WHERE r.task_id=? ORDER BY r.rowid`).all(taskId)
+      .map(row => this.store.run(row) as WorkRun);
+  }
+
+  latestByTask() {
+    const rows = this.store.db.prepare(`
+      SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
+      FROM runs r WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)`).all() as LatestRun[];
+    return new Map(rows.map(run => [run.task_id, run]));
   }
 
   complete(request: WorkRequest, demo?: WorkResult) {
@@ -68,25 +97,6 @@ export class WorkStore {
     const row = this.store.db.prepare(`SELECT w.demo_result_json FROM runs r
       JOIN work_requests w ON w.operation_id=r.request_id WHERE r.id=?`).get(runId);
     return row?.demo_result_json ? JSON.parse(String(row.demo_result_json)) : null;
-  }
-
-  archive(taskId: string) {
-    const row = this.store.db.prepare(`SELECT action, completed_at FROM work_requests
-      WHERE task_id=? AND action IN ('archive','restore') AND completed_at IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(taskId);
-    return row?.action === 'archive' ? String(row.completed_at) : null;
-  }
-
-  changedAt(taskId: string) {
-    const row = this.store.db.prepare("SELECT MAX(completed_at) AS at FROM work_requests WHERE task_id=? AND action!='download'").get(taskId);
-    return row?.at ? String(row.at) : '';
-  }
-
-  demoDecision(runId: string): 'accepted' | 'rejected' | null {
-    const row = this.store.db.prepare(`SELECT action FROM work_requests AS cmd
-      WHERE target_run_id=? AND action IN ('accept','reject','revise')
-      AND (completed_at IS NOT NULL OR (action='revise' AND EXISTS (SELECT 1 FROM runs WHERE request_id=cmd.operation_id)))
-      ORDER BY cmd.rowid LIMIT 1`).get(runId);
-    return row ? row.action === 'accept' ? 'accepted' : 'rejected' : null;
   }
 
   cleaned(runId: string) {
