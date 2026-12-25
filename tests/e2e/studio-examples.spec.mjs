@@ -240,8 +240,16 @@ test('long requests use a short heading and retain the complete request', async 
     await page.getByRole('textbox', { name: '你想完成什么？' }).fill(original);
     await page.getByRole('button', { name: '开始演示' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+    await expect(page.locator('main header').getByText(title, { exact: true })).toBeVisible();
+    const records = page.getByRole('navigation', { name: '工作记录' });
+    await expect(records.getByText(title, { exact: true })).toBeVisible();
     await page.getByText('工作要求', { exact: true }).click();
     await expect(page.getByText(original, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '确认演示', exact: true }).click();
+    await page.getByRole('button', { name: '归档', exact: true }).click();
+    await expect(page.getByRole('button', { name: '移出归档' })).toBeEnabled();
+    await page.getByRole('link', { name: '已归档', exact: true }).click();
+    await expect(page.getByRole('main').getByText(title, { exact: true })).toBeVisible();
   } finally {
     await page.close();
     await server.close();

@@ -10,7 +10,7 @@ import type {
 } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import type { DownloadChoice } from './studio-content';
-import { Archive, Composer, Icon, Sidebar, WorkView, workHref } from './studio-view';
+import { Archive, Composer, Icon, Sidebar, WorkView, workHref, workTitle } from './studio-view';
 import './studio.css';
 
 interface Session {
@@ -300,7 +300,7 @@ function App() {
                 {current && (
                   <>
                     <Icon name="chevron" />
-                    <span>{current.work.title}</span>
+                    <span>{workTitle(current.work.title)}</span>
                   </>
                 )}
               </>

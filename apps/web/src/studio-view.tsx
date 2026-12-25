@@ -96,7 +96,7 @@ function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
   }
 }
 
-function heading(title: string) {
+export function workTitle(title: string) {
   const characters = Array.from(title);
   if (characters.length <= 32) return title;
   const first = title.split(/[。！？!?]/, 1)[0]?.trim();
@@ -217,7 +217,7 @@ export function Sidebar({
             selected={route.workId === work.id}
             className="record-item"
           >
-            <span title={work.title}>{work.title}</span>
+            <span title={work.title}>{workTitle(work.title)}</span>
             <span className="record-meta">
               {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
               {status(work.state, work.mode)}
@@ -251,7 +251,7 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
                   <Icon name="archive" />
                 </span>
                 <span className="archive-name">
-                  <strong>{work.title}</strong>
+                  <strong title={work.title}>{workTitle(work.title)}</strong>
                   <small>
                     {work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                     {work.archivedAt && dateLabel(work.archivedAt)} 归档
@@ -495,7 +495,7 @@ export function WorkView({
             </span>
           )}
         </div>
-        <h1>{heading(work.title)}</h1>
+        <h1>{workTitle(work.title)}</h1>
         <p>
           第 {version} 次 · {dateLabel(current.createdAt)}
           {!latest && (
