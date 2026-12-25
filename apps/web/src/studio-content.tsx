@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { WorkResult } from '../../server/src/work-contract';
 
@@ -136,14 +136,15 @@ function FilePreview({ file }: { file: Output }) {
   }
   if (mime.startsWith('text/') || textExtension.test(file.name)) {
     if (file.base64.length > 400_000) return <p className="preview-message">文件较大，下载后查看全文。</p>;
+    let text: string;
     try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes(file.base64));
-      return /\.(md|markdown)$/i.test(file.name) || mime === 'text/markdown'
-        ? <RichText text={text} />
-        : <pre className="code-preview"><code>{text}</code></pre>;
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes(file.base64));
     } catch {
       return <p className="preview-message">无法读取文本，下载后可以在本地打开。</p>;
     }
+    return /\.(md|markdown)$/i.test(file.name) || mime === 'text/markdown'
+      ? <RichText text={text} />
+      : <pre className="code-preview"><code>{text}</code></pre>;
   }
   return <p className="preview-message">此文件可以下载后在本地打开。</p>;
 }

@@ -686,6 +686,36 @@ test('W3: a different Run holds the lock while an accepted history stays readabl
   } finally {await f.close();}
 });
 
+test('engineering logs resume at the last sequence and finish with the last entry', async ({page}) => {
+  const f = await fixture(page);
+  const run = f.state.runs[0];
+  run.state = 'running';
+  run.phase = 'agent';
+  const log = (sequence, message) => ({sequence, message, run_id:run.id, created_at:run.created_at});
+  const cursors = [];
+  const entries = [log(1, 'first line')];
+  await page.route('**/api/runs/alpha-new/logs*', async route => {
+    const after = Number(new URL(route.request().url()).searchParams.get('after'));
+    cursors.push(after);
+    await route.fulfill({json:entries.filter(entry=>entry.sequence>after)});
+  });
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    await expect.poll(()=>cursors.includes(1)).toBe(true);
+    entries.push(log(2,'last line'));
+    run.state='succeeded';
+    run.phase='complete';
+    const logView=page.getByRole('log',{includeHidden:true});
+    await expect(logView).toContainText('last line');
+    await expect(logView.locator('p')).toHaveCount(2);
+    const reads=f.state.reads;
+    await expect.poll(()=>f.state.reads).toBeGreaterThan(reads+2);
+    const total=cursors.length;
+    await expect.poll(()=>f.state.reads).toBeGreaterThan(reads+5);
+    expect(cursors).toHaveLength(total);
+  } finally {await f.close();}
+});
+
 test('review actions follow server facts even when explanatory text changes', async ({page}) => {
   const f = await fixture(page);
   const run = frozenRun(seededRuns[0], 'candidate', 'waiting_review', 'review');

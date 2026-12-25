@@ -100,13 +100,14 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
 function useReview(run?: Run) {
   const [context,setContext]=useState<ReviewContext|null>(null);
   const [readError,setReadError]=useState('');
-  const readPackage = !!run && canReadPackageRecord(run);
-  useEffect(()=>{setContext(null);setReadError('');
-    if(!run || !readPackage) return;
+  const id = run && canReadPackageRecord(run) ? run.id : null;
+  const state = run?.state;
+  useEffect(()=>{
+    if(!id) return;
     let stopped=false;let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{try{const next=await api<ReviewContext>(`/api/runs/${run.id}/review`);if(!stopped){setContext(next);setReadError('');}}catch(err){if(!stopped)setReadError(message(err));}finally{if(!stopped)timer=setTimeout(refresh,2000);}};
+    const refresh=async()=>{try{const next=await api<ReviewContext>(`/api/runs/${id}/review`);if(!stopped){setContext(next);setReadError('');}}catch(err){if(!stopped)setReadError(message(err));}finally{if(!stopped)timer=setTimeout(refresh,2000);}};
     void refresh();return()=>{stopped=true;clearTimeout(timer);};
-  },[run?.id,run?.state,readPackage]);
+  },[id,state]);
   return {context,setContext,readError};
 }
 function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
@@ -118,7 +119,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
   const [previewOpen,setPreviewOpen] = useState(false);
   useEffect(()=>{if(previewOpen) preview.current?.showModal();},[previewOpen]);
   const pending=useRef<{decision:'accept'|'reject';request_id:string}|null>(null);
-  const currentRead=resourcesReady && !!context && !readError;
+  const currentRead=resourcesReady && !!context && !readError && (run.state==='completed')===!!context.decision;
   const can = (action: ReviewContext['actions'][number]) =>
     currentRead && !busy && (!resourceLock || action === 'reject') && context.actions.includes(action);
   async function decide(decision:'accept'|'reject') {
@@ -195,16 +196,41 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     setCancelStatus('取消请求中…');
     setCancelStatus(await onCancel());
   }
+  const cursor = useRef(0);
+  const runId = run?.id;
+  const running = run?.state === 'running';
+  const uncertain = run?.state === 'failed' || run?.state === 'interrupted';
   useEffect(() => {
-    setLogs([]); setEvidence(null); setFacts(null);setLoaded(false);setError(''); if (!run) return;
+    if (!runId) return;
     let stopped = false; let timer: ReturnType<typeof setTimeout>;
+    let logsComplete = false;
     const refresh = async () => {
-      try { const [result,proof,history] = await Promise.all([api<RunLog[]>(`/api/runs/${run.id}/logs`),api<RunEvidence>(`/api/runs/${run.id}/evidence`),api<unknown>(`/api/runs/${run.id}/facts`)]); if (!stopped) { setLogs(result);setEvidence(proof);setFacts(history);setLoaded(true);setError(''); } }
-      catch (err) { if (!stopped) setError(message(err)); }
-      finally { if (!stopped) timer = setTimeout(refresh, 300); }
+      const path = `/api/runs/${runId}`;
+      try {
+        const [history, entries, proof] = await Promise.all([
+          api<unknown>(path + '/facts'),
+          logsComplete ? [] : api<RunLog[]>(path + '/logs?after=' + cursor.current),
+          api<RunEvidence>(path + '/evidence'),
+        ]);
+        if (stopped) return;
+        if (entries.length) {
+          cursor.current = entries.at(-1)!.sequence;
+          setLogs(previous => previous.concat(entries));
+        }
+        setEvidence(proof);
+        setFacts(history);
+        setLoaded(true);
+        setError('');
+        if (!running && !uncertain) return;
+        logsComplete = !running;
+      } catch (err) {
+        if (stopped) return;
+        setError(message(err));
+      }
+      timer = setTimeout(refresh, running ? 300 : 1000);
     };
     void refresh(); return () => { stopped = true; clearTimeout(timer); };
-  }, [run?.id]);
+  }, [runId, running, uncertain]);
   if (!run) return <section className="empty detail-empty"><span className="empty-symbol">↗</span><h2>运行记录将在这里出现</h2><p>保存 Task 后启动 mock Run，观察模拟步骤与持久化日志。每次尝试都会保留独立历史。</p></section>;
   const selectedPhase = chosenPhase ?? run.phase;
   const view = chosenView ?? initialView(run);
@@ -254,7 +280,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     {!loaded&&!error&&<p role="status">正在读取执行证据与日志…</p>}
     {error&&<p role="alert" className="error">执行证据暂不可更新，旧记录已过期。{error}</p>}
     {(view === '输出' || view === '概览') && <details key={view} open={view === '输出'}><summary>执行日志 · {loaded?`${logs.length} 条`:'正在读取'}</summary>
-    <div className="log-heading"><h3>{run.execution_mode === 'mock' ? '持久化模拟日志' : run.input_snapshot.verification ? 'Run 执行日志' : 'Codex 执行日志'}</h3><span>{logs.length} 条 · 自动刷新</span></div>
+    <div className="log-heading"><h3>{run.execution_mode === 'mock' ? '持久化模拟日志' : run.input_snapshot.verification ? 'Run 执行日志' : 'Codex 执行日志'}</h3><span>{logs.length} 条{running && ' · 自动刷新'}</span></div>
     <div role="log" aria-label={run.execution_mode === 'mock' ? '持久化模拟日志' : run.input_snapshot.verification ? 'Run 执行日志' : 'Codex 执行日志'} aria-live="polite" className="logs">{logs.map(log => <p key={log.sequence}><time dateTime={log.created_at}>{new Date(log.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</time><span>{log.message}</span></p>)}</div></details>}
     {view === '输出' && <OutputFrames rows={evidence?.output} label="阶段输出"/>}
     {loaded&&<details><summary>本次历史执行事实</summary><pre>{JSON.stringify(facts,null,2)}</pre></details>}
@@ -271,6 +297,8 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
+  const [verificationChoice,setVerificationChoice]=useState<VerificationChoice | null>(null);
+  const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const goalField = useRef<HTMLTextAreaElement>(null);
@@ -280,6 +308,13 @@ function App() {
     setDirty(false);
     setEditorOpen(false);
     setEditorVersion(v => v + 1);
+  }, changedTask => {
+    setVerificationChoice(null);
+    if (changedTask) {
+      setError('');
+      setEditorOpen(false);
+      setDirty(false);
+    }
   });
   const {selection, navigate} = navigation;
   useEffect(() => {
@@ -305,20 +340,14 @@ function App() {
     if (navigate('')) focusAfter.current = {selection: {taskId: '', runId: ''}, target: 'goal'};
     setNotice('');
   }
-  const [verificationChoice,setVerificationChoice]=useState<VerificationChoice | null>(null);
   const [nextMode, setMode] = useState<Run['execution_mode']>('mock');
   const [capabilities, setCapabilities] = useState<Capabilities>({ real_execution: false, accept:false, codex_profile: { reason: '正在读取当前能力' } });
   const [resourceLock, setResourceLock] = useState<ResourceLock>(null);
   const [loaded,setLoaded]=useState(false);
   const [nextScenario, setScenario] = useState<Scenario>('success');
-  const [notice, setNotice] = useState(''); const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [connectionError, setConnectionError] = useState(''); const [busy, setBusy] = useState(false);
-  const attempts = useRef(new Map<string, StartAttempt>());
-  useEffect(() => {
-    setError('');
-    setEditorOpen(false);
-    setDirty(false);
-  }, [selection.taskId]);
+  const [attempts, setAttempts] = useState<ReadonlyMap<string, StartAttempt>>(() => new Map());
   useEffect(() => {
     let stopped = false; let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -340,8 +369,7 @@ function App() {
     void refresh(true); return () => { stopped = true; clearTimeout(timer); };
   }, []);
   const task = tasks.find(t => t.id === selection.taskId);
-  useEffect(() => {setVerificationChoice(null);}, [selection.taskId, selection.runId, task?.revision]);
-  const pendingStart = attempts.current.get(selection.taskId);
+  const pendingStart = attempts.get(selection.taskId);
   const mode = pendingStart?.mode ?? nextMode;
   const scenario = pendingStart?.scenario ?? nextScenario;
   const currentChoice = verificationChoice && mode === 'real' && verificationChoice.taskId === task?.id &&
@@ -367,21 +395,26 @@ function App() {
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : runs;
   async function start() {
     if (dirty||saving||invalidSelection||!task||!resourcesReady||resourceLock||active||busy||(mode==='real'&&!capabilities.real_execution)) return; setBusy(true); setError(''); setNotice('');
-    const unresolved = attempts.current.get(task.id);
-    const request = unresolved ?? {taskId: task.id, scenario, mode, id: crypto.randomUUID(), verification};
-    attempts.current.set(task.id, request);
+    const request = pendingStart ?? {taskId: task.id, scenario, mode, id: crypto.randomUUID(), verification};
+    if (!pendingStart) setAttempts(new Map(attempts).set(task.id, request));
+    function resolved() {
+      setAttempts(previous => {
+        const next = new Map(previous);
+        next.delete(request.taskId);
+        return next;
+      });
+      setVerificationChoice(null);
+    }
     try {
       const result = await api<{ run: Run; replay: boolean }>(`/api/tasks/${request.taskId}/runs`, 'POST',
         request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) });
       setRuns(old => [result.run, ...old.filter(r => r.id !== result.run.id)]);
-      attempts.current.delete(request.taskId);
-      setVerificationChoice(null);
+      resolved();
       navigate(result.run.task_id, result.run.id);
       setNotice(result.replay ? '已恢复同一请求的 Run，没有创建重复运行' : result.run.execution_mode === 'mock' ? 'mock Run 已创建；没有启动真实 Agent' : 'Codex Run 已创建；结果尚未验证');
     } catch (err) {
-      if (isStartRejection(err, request, !!unresolved)) {
-        attempts.current.delete(request.taskId);
-        setVerificationChoice(null);
+      if (isStartRejection(err, request, !!pendingStart)) {
+        resolved();
         setError(err.code === 'TASK_CHANGED' ? `${message(err)}。请重新选择当前保存的验证命令。` : message(err));
       } else setError(`${message(err)}。再次点击将重试同一个请求，不覆盖历史。`);
     }

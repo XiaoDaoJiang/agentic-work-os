@@ -15,14 +15,26 @@ function hashFor({taskId, runId}: Selection) {
   return '#' + query;
 }
 
-export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEditor: (destination: Selection) => void) {
+export function useWorkbenchNavigation(
+  dirty: boolean,
+  saving: boolean,
+  resetEditor: (destination: Selection) => void,
+  onLeave: (changedTask: boolean) => void,
+) {
   const [selection, setSelection] = useState(readSelection);
   const [pending, setPending] = useState<Destination | null>(null);
   const index = useRef<number>(history.state?.workbenchIndex ?? 0);
   const restoring = useRef(false);
   const allowedIndex = useRef<number | null>(null);
-  const state = useRef({dirty, saving, selection, pending});
-  useLayoutEffect(() => {state.current = {dirty, saving, selection, pending};});
+  const state = useRef({dirty, saving, selection, pending, onLeave});
+  useLayoutEffect(() => {state.current = {dirty, saving, selection, pending, onLeave};});
+
+  function select(next: Selection) {
+    const current = state.current;
+    const changedTask = current.selection.taskId !== next.taskId;
+    if (changedTask || current.selection.runId !== next.runId) current.onLeave(changedTask);
+    setSelection(next);
+  }
 
   useEffect(() => {
     history.replaceState({...history.state, workbenchIndex: index.current}, '');
@@ -48,7 +60,7 @@ export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEdi
       }
       allowedIndex.current = null;
       index.current = nextIndex;
-      setSelection(next);
+      select(next);
     }
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -71,7 +83,7 @@ export function useWorkbenchNavigation(dirty: boolean, saving: boolean, resetEdi
       if (location.hash !== hash) {
         history.pushState({workbenchIndex: ++index.current}, '', hash);
       }
-      setSelection(destination.selection);
+      select(destination.selection);
     }
   }
   function navigate(taskId: string, runId = '', saved = false) {
