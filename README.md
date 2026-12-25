@@ -37,7 +37,7 @@ node tools/start-work.mjs
 
 ## 开发检查
 
-从项目根目录运行。项目约定、检查范围与失败处理见 [AI 开发与质量标准](docs/development-quality.md)。
+从项目根目录运行。项目约定、检查范围与失败处理见 [AI 开发与质量标准](docs/development-quality.md)。本轮改动、实测数据与下一步取舍见 [MVP 内核与体验复审](docs/plans/2026-12-26-mvp-core-review.md)。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -78,13 +78,13 @@ $env:WORKOS_TEST_LOCAL_CODEX = '1'
 node tools/test-e2e.mjs tests/e2e/studio-codex.spec.mjs
 ```
 
-Playwright 1.52在Node 24的ESM loader会挂起；现有入口仅为纯.mjs测试关闭该转换器，应用TypeScript构建不受影响。详细证据见各切片实施记录，当前汇总见[FMVP-04](docs/mvp/04-fmvp-04-implementation.md)。
+在本项目使用 Node.js 24 和 Playwright 1.52 时，直接加载测试曾出现卡住的情况。请使用上面的测试入口，它只为纯 `.mjs` 用例关闭加载器的转换功能，应用的 TypeScript 构建不受影响。早期代码交付验证见 [FMVP-04](docs/mvp/04-fmvp-04-implementation.md)。
 
 ## 清理临时工作副本
 
-在已接受的 Run 中点击「清理工作副本」。服务会核对资源状态、漂移和封包重放，将临时 Git 工作副本移出原路径后再复查。复查通过后，文件保存在同目录的 `workspace.recovery`，可以手动恢复。接受决定、封包、日志、验证证据和源仓仍可使用。若复查发现新改动，服务会尽可能恢复原路径。若原路径已被占用，文件会保留在 `workspace.cleanup`。
+普通工作验收后点「清理本地副本」。代码工作台接受改动后点「清理工作副本」。服务会核对本次成果能否还原，移走临时副本后再次检查。复查通过后，文件保存在同目录的 `workspace.recovery`，可以手动恢复。验收决定、交付记录和源仓保留。若复查发现新改动，服务会尽可能恢复原路径。若原路径已被占用，文件会保留在 `workspace.cleanup`。
 
-此入口适用于当前 G2 身份匹配的已接受 Run。资源持锁期间继续阻止清理和新 Run。
+清理需要本机环境与验收时匹配。若上一次执行尚未确认停止，请先保留副本，等待状态明确后再操作。
 
 ## 历史自用记录
 
