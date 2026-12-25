@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ApiError, type Run, type Task, type TaskInput } from './contracts.js';
+import { ApiError, type Task, type TaskInput } from './contracts.js';
 import type { Store } from './store.js';
 import type { WorkAction, WorkContext, WorkResult } from './work-contract.js';
 
@@ -21,26 +21,16 @@ export class WorkStore {
   }
 
   addRequest(id: string, taskId: string, action: WorkRequest['action'], targetRunId: string | null, input: string) {
-    const operationId = randomUUID();
-    this.store.db.prepare('INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json) VALUES (?,?,?,?,?,?)')
-      .run(id, operationId, taskId, action, targetRunId, input);
-    return this.request(id)!;
+    return this.store.db.prepare(`INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json)
+      VALUES (?,?,?,?,?,?) RETURNING *`).get(id, randomUUID(), taskId, action, targetRunId, input) as unknown as WorkRequest;
   }
 
   create(id: string, taskInput: TaskInput & {work: WorkContext}, input: string) {
     const taskId = 'work_' + randomUUID();
-    const at = new Date().toISOString();
-    this.store.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.store.db.prepare("INSERT INTO tasks VALUES (?,1,'mock','ready',?,?,?)")
-        .run(taskId, JSON.stringify(taskInput), at, at);
-      const request = this.addRequest(id, taskId, 'create', null, input);
-      this.store.db.exec('COMMIT');
-      return request;
-    } catch (error) {
-      this.store.db.exec('ROLLBACK');
-      throw error;
-    }
+    return this.store.transaction(() => {
+      this.store.insertTask(taskId, taskInput);
+      return this.addRequest(id, taskId, 'create', null, input);
+    });
   }
 
   revise(task: Task, work: WorkContext) {
@@ -52,9 +42,11 @@ export class WorkStore {
     return this.store.getTask(task.id);
   }
 
-  runFor(request: WorkRequest): Run | null {
+  replayRun(request: WorkRequest) {
     const row = this.store.db.prepare('SELECT id FROM runs WHERE task_id=? AND request_id=?').get(request.task_id, request.operation_id);
-    return row ? this.store.getRun(String(row.id)) : null;
+    if (!row) return null;
+    if (!request.completed_at) this.complete(request);
+    return String(row.id);
   }
 
   runs(taskId: string) {

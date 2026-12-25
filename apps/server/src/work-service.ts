@@ -139,10 +139,9 @@ export class WorkService {
     const payload = JSON.stringify(input);
     return this.exclusive(input.requestId, payload, async () => {
       let request = this.previous(input.requestId, null, 'create', payload);
-      const run = request && this.records.runFor(request);
-      if (run) {
-        this.records.complete(request!);
-        return this.detail(run.task_id, run.id);
+      if (request) {
+        const replay = this.records.replayRun(request);
+        if (replay) return this.detail(request.task_id, replay);
       }
       this.assertStart(input.mode);
       if (!request) {
@@ -171,11 +170,8 @@ export class WorkService {
       const work = this.load(id);
       const run = work.runs.find(item => item.id === input.runId);
       if (!run) throw missing();
-      const replay = request && this.records.runFor(request);
-      if (replay) {
-        this.records.complete(request!);
-        return this.detail(id, replay.id);
-      }
+      const replay = request && this.records.replayRun(request);
+      if (replay) return this.detail(id, replay);
       if (request?.completed_at && action !== 'download') return this.detail(id, run.id);
       if (action !== 'download' && action !== 'cleanup' && work.runs.at(-1)!.id !== run.id) {
         throw new ApiError(409, 'STALE_WORK_ATTEMPT', '工作已有更新的尝试，请打开最新版继续');

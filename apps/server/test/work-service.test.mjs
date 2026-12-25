@@ -94,6 +94,42 @@ test('demo versions and decisions survive reopening and requests replay without 
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
 });
 
+test('work summaries stay on the latest attempt even when timestamps tie and an older result is open', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const { work, store } = fixture(t).reopen();
+  const original = await work.create({ mode: 'demo', instruction: '设计名片', requestId: randomUUID() });
+  const id = original.work.id;
+  const first = await settled(work, id);
+  await work.change(id, 'accept', change(first.current));
+  const revised = await work.change(id, 'revise', change(first.current, { instruction: '加入图标' }));
+  const latest = await settled(work, id);
+  assert.equal(latest.current.id, revised.current.id);
+  const older = await work.detail(id, first.current.id);
+  assert.deepEqual(older.history.map(item => item.state), ['accepted', 'ready']);
+  assert.equal(older.current.state, 'accepted');
+  assert.deepEqual(older.actions, ['download']);
+  assert.equal(older.work.state, 'ready');
+  assert.equal(older.work.latestRunId, revised.current.id);
+  assert.deepEqual(work.list().works, [older.work]);
+
+  const { goal, definition_of_done, repository_path, verification_draft } = store.getTask(id);
+  const engineering = store.createTask({ goal, definition_of_done, repository_path, verification_draft });
+  const { run } = store.startRun(engineering.id, {execution_mode: 'mock', scenario: 'success', request_id: randomUUID()});
+  assert.deepEqual(work.list(), { works: [older.work], examples: [], busy: true, activeWorkId: null });
+  store.finishRun(run.id, 'succeeded', 'complete', 'fixture');
+  t.mock.timers.tick(1000);
+  const archived = await work.change(id, 'archive', change(latest.current));
+  assert.equal(archived.work.archivedAt, new Date().toISOString());
+  assert.equal(archived.work.updatedAt, archived.work.archivedAt);
+  t.mock.timers.tick(1000);
+  await work.change(id, 'download', change(first.current));
+  assert.deepEqual(work.list().works, [archived.work]);
+  const restored = await work.change(id, 'restore', change(latest.current));
+  assert.equal(restored.work.archivedAt, null);
+  assert.equal(restored.work.updatedAt, new Date().toISOString());
+  assert.deepEqual(work.list().works, [restored.work]);
+});
+
 test('changing the demo templates cannot rewrite a saved result', async t => {
   let text = '第一版';
   const {reopen} = fixture(t, {demoResult: () => ({summary:text,outputs:[]})});
@@ -252,6 +288,12 @@ test('real review and delivery keep the same package across rejection, retry and
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   await work.change(id, 'reject', change(third.current, {packageHash: third.packageHash}));
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
+  verification.version_match = 'changed';
+  const drifted = await work.change(id, 'revise', change(third.current, {packageHash: third.packageHash, instruction: '调整顺序'}));
+  assert.deepEqual(drifted.actions, ['revise', 'reject']);
+  assert.match(drifted.notice, /文件发生变化/);
+  assert.deepEqual(work.list().works, [drifted.work]);
+  await assert.rejects(work.change(id, 'accept', change(drifted.current, {packageHash: drifted.packageHash})), {code:'WORK_ACTION_UNAVAILABLE'});
   reviewOpen = false;
   assert.equal((await work.detail(id, second.current.id)).result.summary, '按文件名排序');
   await assert.rejects(work.change(id, 'download', download), {code: 'WORK_ACTION_UNAVAILABLE'});

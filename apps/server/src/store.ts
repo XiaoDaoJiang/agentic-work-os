@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { migrate } from './migrations.js';
-import { ApiError, parseTaskInput, parseStartInput, type Task, type Run, type RunLog, type Phase, type RunState, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
+import { ApiError, parseTaskInput, parseStartInput, type TaskInput, type Task, type Run, type RunLog, type Phase, type RunState, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
 type Row = Record<string, SQLOutputValue>;
 const now = () => new Date().toISOString();
@@ -18,7 +18,7 @@ export class Store {
   }
   close() { if (!this.closed) { this.db.close(); this.closed = true; } }
   schemaVersion() { return Number(this.db.prepare('PRAGMA user_version').get()!.user_version); }
-  private transaction<T>(fn: () => T): T {
+  transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
@@ -37,9 +37,13 @@ export class Store {
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在'); return this.task(row);
   }
   createTask(value: unknown): Task {
-    const input = parseTaskInput(value); const id = `task_${randomUUID()}`; const at = now();
+    const taskId = `task_${randomUUID()}`;
+    this.insertTask(taskId, parseTaskInput(value));
+    return this.getTask(taskId);
+  }
+  insertTask(id: string, input: TaskInput) {
+    const at = now();
     this.db.prepare("INSERT INTO tasks VALUES (?,1,'mock','ready',?,?,?)").run(id, JSON.stringify(input), at, at);
-    return this.getTask(id);
   }
   updateTask(id: string, value: unknown): Task {
     const input = parseTaskInput(value);
