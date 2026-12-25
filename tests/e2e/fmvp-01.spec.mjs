@@ -13,7 +13,7 @@ test('create Task → mock logs → close page → restart service → persisted
     let page = await context.newPage();
     const pageErrors = []; context.on('page', p => p.on('pageerror', e => pageErrors.push(e.message)));
     page.on('pageerror', e => pageErrors.push(e.message));
-    await page.goto(service.origin);
+    await page.goto(service.origin + '/?view=code');
     await page.getByRole('button', { name: '创建 Task', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('请修正');
     await page.getByLabel('目标', { exact: true }).fill('FMVP-01 browser fixture');
@@ -75,7 +75,7 @@ test('failure, scenario cancel and explicit Cancel are operable from UI', async 
   const directory = mkdtempSync(join(tmpdir(), 'workos-ui-cancel-'));
   let service;
   try {
-    service = await startTestService(directory); await page.goto(service.origin);
+    service = await startTestService(directory); await page.goto(service.origin + '/?view=code');
     await page.getByLabel('目标', { exact: true }).fill('Failure and cancel fixture');
     await page.getByLabel('DoD（每行一条）').fill('Observe mock-only terminal');
     await page.getByLabel('仓库绝对路径').fill('C:\\not-opened\\fixture');

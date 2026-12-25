@@ -93,7 +93,7 @@ export async function createApplication(options: ApplicationOptions) {
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 16384 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
     void handle(req, res).catch(error => {
       if (res.destroyed || res.writableEnded) return;
       if (error instanceof ApiError) {
@@ -206,16 +206,18 @@ export async function createApplication(options: ApplicationOptions) {
       }
       send(res, 200, executor.cancel(run.id)); return;
     }
+    const page = url.searchParams.get('view') === 'code' ? 'index.html' : 'studio.html';
     const assets: Record<string, [string, string]> = {
-      '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'],
+      '/': [page, 'text/html; charset=utf-8'], '/index.html': [page, 'text/html; charset=utf-8'],
       '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'],
+      '/studio.js': ['studio.js', 'text/javascript; charset=utf-8'], '/studio.css': ['studio.css', 'text/css; charset=utf-8'],
     };
     const asset = assets[path];
     if (['GET', 'HEAD'].includes(method) && options.staticDir && asset) {
       const data = readFileSync(join(options.staticDir, asset[0]));
       res.writeHead(200, { 'Content-Type': asset[1] }); res.end(method === 'HEAD' ? undefined : data); return;
     }
-    throw new ApiError(404, 'NOT_FOUND', '入口不存在；本应用只提供 Task 与 mock Run');
+    throw new ApiError(404, 'NOT_FOUND', '未找到此页面或工作。');
   }
   try {
     await new Promise<void>((resolveListen, reject) => {

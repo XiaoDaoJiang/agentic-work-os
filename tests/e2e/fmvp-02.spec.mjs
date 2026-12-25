@@ -32,7 +32,7 @@ setInterval(() => {}, 1000);
     context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
     context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
     let page = await context.newPage();
-    await page.goto(service.origin);
+    await page.goto(service.origin + '/?view=code');
     await expect(page.getByText('当前 Windows Codex profile 可用', { exact: true })).toBeVisible();
     async function createAndStart(goal) {
       await page.getByLabel('目标', { exact: true }).fill(goal);

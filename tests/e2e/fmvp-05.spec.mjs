@@ -166,7 +166,7 @@ for (const action of ['保存', '放弃']) test(`W3 accessibility: ${action}后�
 test('W3 navigation focus: 初次加载保留页面焦点，显式新建把焦点移到空白目标', async ({page}) => {
  const {service, state} = await fixture(page);
  try {
-  await page.goto(service.origin);
+  await page.goto(service.origin + '/?view=code');
   const create = page.getByRole('button', {name: '＋ 新建 Task', exact: true});
   const goal = page.getByLabel('目标', {exact: true});
   await expect(goal).toBeVisible();
@@ -317,7 +317,7 @@ test('UI injection: keyboard reaches task, editor, history, review and download 
  state.runs=[runs[0],{...run('keyboard-review','键盘审核'),execution_mode:'real',state:'waiting_review',phase:'review'}];
  state.review={package:{id:'keyboard-package',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'keyboard fixture',last_check:{drift:'clear'},delivery_integrity:null};
  try{
-  await page.goto(service.origin);await expect(page.getByRole('button',{name:'查看 Task 下一次目标',exact:true})).toBeVisible();
+  await page.goto(service.origin + '/?view=code');await expect(page.getByRole('button',{name:'查看 Task 下一次目标',exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
   await tabTo(page,page.getByRole('button',{name:'查看 Task 下一次目标',exact:true}));await page.keyboard.press('Enter');await expect(page.getByTestId('run-id')).toHaveText('run-first');
   await tabTo(page,page.getByText('编辑下一次运行的任务输入',{exact:true}));await page.keyboard.press('Space');

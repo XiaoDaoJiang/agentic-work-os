@@ -82,6 +82,7 @@ ol, ul { padding: 0; margin: 0; }
 .breadcrumb, .connection { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .breadcrumb > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb > span:first-of-type, .connection { white-space: nowrap; }
+.connection { flex-shrink: 0; }
 .breadcrumb > .symbol { width: 15px; }
 .connection i, .work-state i { width: 6px; height: 6px; display: inline-block; flex: none; border-radius: 50%; background: currentColor; }
 .connection i { color: #a09989; }

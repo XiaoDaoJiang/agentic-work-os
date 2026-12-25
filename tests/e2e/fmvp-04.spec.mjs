@@ -24,7 +24,7 @@ test('sealed review survives restart, accepts one package and downloads after Wo
  git(['init']);writeFileSync(join(source,'README.md'),'review fixture\n');git(['add','.']);git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','base']);
  let service,context;const errors=[];
  try {
-  service=await startTestService(data);context=await browser.newContext({viewport:{width:1440,height:1100},acceptDownloads:true});const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(service.origin);
+  service=await startTestService(data);context=await browser.newContext({viewport:{width:1440,height:1100},acceptDownloads:true});const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(service.origin + '/?view=code');
   await page.getByLabel('目标',{exact:true}).fill('Create reviewed.txt containing exactly reviewed followed by a newline. Do not run tests, commit or modify the source repository.');
   await page.getByLabel('DoD（每行一条）').fill('The sealed result can be replayed and downloaded');await page.getByLabel('仓库绝对路径').fill(source);
   await page.getByLabel('Verification 草稿（仅保存）').fill(`node -e "require('node:assert/strict').equal(require('node:fs').readFileSync('reviewed.txt','utf8'),'reviewed\\n');console.log('review stdout');console.error('review stderr')"`);

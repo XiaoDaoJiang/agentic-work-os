@@ -11,7 +11,7 @@ test('explicit verification shows real streams, captured versions and read-only 
  git(['init']);writeFileSync(join(source,'README.md'),'disposable browser verification fixture\n');git(['add','.']);git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','base']);
  let service,context;const errors=[];
  try {
-  service=await startTestService(join(directory,'data'));context=await browser.newContext({viewport:{width:1440,height:1100}});context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)));let page=await context.newPage();await page.goto(service.origin);
+  service=await startTestService(join(directory,'data'));context=await browser.newContext({viewport:{width:1440,height:1100}});context.on('page',page=>page.on('pageerror',error=>errors.push(error.message)));let page=await context.newPage();await page.goto(service.origin + '/?view=code');
   await expect(page.getByText('当前 Windows Codex profile 可用',{exact:true})).toBeVisible();
   await page.getByLabel('目标',{exact:true}).fill('Create verified-browser.txt containing exactly browser-verified followed by a newline. Do not commit or run tests.');await page.getByLabel('DoD（每行一条）').fill('Result is inspectable, no delivery accepted');await page.getByLabel('仓库绝对路径').fill(source);
   await page.getByLabel('Verification 草稿（仅保存）').fill(`node -e "require('node:assert/strict').equal(require('node:fs').readFileSync('verified-browser.txt','utf8'),'browser-verified\\n');console.log('验证标准输出');console.error('验证标准错误')"`);

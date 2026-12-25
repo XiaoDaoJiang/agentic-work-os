@@ -259,4 +259,9 @@ function detailUrl(id: string, runId: string | null) {
   return runId ? `${base}?runId=${encodeURIComponent(runId)}` : base;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const engineeringSelection = new URLSearchParams(location.hash.slice(1));
+if (engineeringSelection.has('task') || engineeringSelection.has('run')) {
+  location.replace('/?view=code' + location.hash);
+} else {
+  createRoot(document.getElementById('root')!).render(<App />);
+}

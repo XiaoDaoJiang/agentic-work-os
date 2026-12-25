@@ -394,7 +394,7 @@ function App() {
     } finally { setBusy(false); }
   }
   return <>
-    <header><div className="brand"><span className="brand-mark">W</span><strong>Agentic Work OS</strong><span className="version">FOUNDER MVP / 04</span></div><span className="badge local">● 仅本机访问</span></header>
+    <header><div className="brand"><span className="brand-mark">W</span><strong>Agentic Work OS</strong><a href="/">工作首页</a></div><span className="badge local">● 仅本机访问</span></header>
     <main>
       <h1>任务工作台</h1>
       <div className="mode-banner"><span className="badge mock">{capabilities.real_execution ? 'TRUSTED LOCAL' : 'MOCK ONLY'}</span><p><strong>{capabilities.real_execution ? '当前 Windows Codex profile 可用' : 'execution_mode=mock'}</strong> · {capabilities.codex_profile.reason} {capabilities.accept?'可审核并下载封存交付物。':'Accept / Delivery 仍关闭。'}</p></div>
