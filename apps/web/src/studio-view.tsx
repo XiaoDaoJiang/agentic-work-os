@@ -13,6 +13,7 @@ import type {
   WorkSummary,
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
+import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { exampleEdit } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
 import { ResultComparison, ResultContent } from './studio-content';
@@ -1047,6 +1048,7 @@ function revisionNote(state: WorkState, demo: boolean) {
 
 export function WorkView({
   detail,
+  loadHandoff,
   navigate,
   pending,
   onAction,
@@ -1058,6 +1060,7 @@ export function WorkView({
   onOptions,
 }: {
   detail: WorkDetail;
+  loadHandoff: HandoffLoader;
   navigate: Navigate;
   pending?: string;
   onAction: RunAction;
@@ -1161,6 +1164,7 @@ export function WorkView({
   return (
     <section className="work-page">
       <div className="work-heading">
+        <HandoffPanel key={current.state} detail={detail} version={version} busy={busy} load={loadHandoff} />
         <div className="work-meta" role="status">
           <span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>
           {status(current.state, work.mode, canAccept && !editing && !refreshError)}

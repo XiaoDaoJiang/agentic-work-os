@@ -182,6 +182,10 @@ export async function saveResult(result: WorkResult, choice: Exclude<DownloadCho
     file = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json;charset=utf-8' });
     name = '完整结果.json';
   }
+  downloadBlob(file, name);
+}
+
+export function downloadBlob(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;

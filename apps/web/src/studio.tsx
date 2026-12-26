@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
+  Handoff,
   WorkAction,
   WorkChange,
   WorkDetail,
@@ -205,6 +206,29 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
   return response.json();
+}
+
+async function loadHandoff(detail: WorkDetail, include: boolean, signal: AbortSignal) {
+  const { work, current, packageHash } = detail;
+  const path = '/api/works/' + encodeURIComponent(work.id) + '/handoff';
+  const pack = include
+    ? await json<Handoff>(path, {
+        signal,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-WorkOS-Session': (await openSession()).session_token,
+        },
+        body: JSON.stringify({ runId: current.id, packageHash, requestId: crypto.randomUUID() }),
+      })
+    : await json<Handoff>(path + '?runId=' + encodeURIComponent(current.id), { signal });
+  if (
+    pack.snapshot.workId !== work.id ||
+    pack.snapshot.attemptId !== current.id ||
+    pack.snapshot.state !== current.state
+  )
+    throw new Error('工作版本已变化，请刷新页面后再试。');
+  return pack;
 }
 
 function message(error: unknown) {
@@ -720,6 +744,7 @@ function App() {
               <WorkView
                 key={current.current.id}
                 detail={current}
+                loadHandoff={loadHandoff}
                 navigate={navigate}
                 pending={currentStop && !currentStop.error ? 'cancel' : pending}
                 materials={materials}
