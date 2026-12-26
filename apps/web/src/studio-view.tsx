@@ -3,6 +3,7 @@ import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
   WorkAction,
   WorkAttempt,
+  WorkChange,
   WorkDetail,
   WorkInput,
   WorkList,
@@ -849,6 +850,89 @@ function LimitNotice({ id, text }: { id: string; text: string }) {
   ) : null;
 }
 
+export type RevisionOptions = Pick<WorkChange, 'sourceRunId' | 'requirements' | 'once'>;
+
+function RevisionSettings({
+  history,
+  options,
+  requirements,
+  onOptions,
+  disabled,
+}: {
+  history: WorkAttempt[];
+  options: RevisionOptions;
+  requirements: string;
+  onOptions: (changes: RevisionOptions) => void;
+  disabled: boolean;
+}) {
+  const previous = history.slice(0, -1).map(({ id, state }, index) =>
+    ['ready', 'accepted', 'rejected', 'retained'].includes(state) ? (
+      <option key={id} value={id}>
+        第 {index + 1} 次
+      </option>
+    ) : null,
+  );
+  const count = requirements.length;
+  const selected = history.findIndex((item) => item.id === options.sourceRunId);
+  return (
+    <>
+      <label className="revision-once">
+        <input
+          type="checkbox"
+          disabled={disabled}
+          checked={!!options.once}
+          onChange={(e) => onOptions({ ...options, once: e.target.checked ? true : undefined })}
+        />
+        这条修改只用于本次
+      </label>
+      <details className="revision-settings">
+        <summary>
+          起稿版本与沿用要求 · {selected < 0 ? '最近可用成果' : '第 ' + (selected + 1) + ' 次'} ·{' '}
+          {count ? count + ' 字' : '未设置'}
+        </summary>
+        {previous.some(Boolean) && (
+          <label>
+            起稿版本
+            <select
+              value={options.sourceRunId ?? ''}
+              disabled={disabled}
+              onChange={(e) => onOptions({ ...options, sourceRunId: e.target.value || undefined })}
+            >
+              <option value="">最近可用成果</option>
+              {previous}
+            </select>
+          </label>
+        )}
+        <label htmlFor="requirements">沿用的要求</label>
+        <p id="requirements-note">
+          请保留仍然有效的补充要求，即使换了起稿版本也会沿用。编辑或清空不影响旧稿。
+        </p>
+        <textarea
+          id="requirements"
+          rows={3}
+          value={requirements}
+          readOnly={disabled}
+          aria-describedby="requirements-note"
+          onChange={(e) => onOptions({ ...options, requirements: e.target.value })}
+        />
+        <button
+          type="button"
+          className="button button-quiet"
+          disabled={disabled || !count}
+          onClick={() => onOptions({ ...options, requirements: '' })}
+        >
+          清空沿用要求
+        </button>
+      </details>
+      {count > instructionLimit && (
+        <p className="quote-notice" role="alert">
+          沿用的要求超出 {count - instructionLimit} 字，请展开并精简后再提交。
+        </p>
+      )}
+    </>
+  );
+}
+
 function revisionNote(state: WorkState, demo: boolean) {
   if (state === 'ready') return '提交后会保留原稿，开始新的一版。';
   if (state === 'accepted')
@@ -865,6 +949,8 @@ export function WorkView({
   revision,
   onRevision,
   materials,
+  options,
+  onOptions,
 }: {
   detail: WorkDetail;
   navigate: Navigate;
@@ -874,6 +960,8 @@ export function WorkView({
   revision: string;
   onRevision: (draft: string) => void;
   materials: MaterialDraft;
+  options: RevisionOptions;
+  onOptions: (options: RevisionOptions) => void;
 }) {
   const { work, current, result, history, notice, actions } = detail;
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
@@ -888,7 +976,7 @@ export function WorkView({
   const demo = work.mode === 'demo';
   const busy = !!pending || refreshError;
   const selection = useMaterials(materials, work.mode, busy);
-  const canSubmitRevision = !busy && !selection.blocked && validInstruction(revision);
+
   const running = current.state === 'running';
   const statusMessage =
     pending === 'cancel'
@@ -903,6 +991,10 @@ export function WorkView({
   const canRevise = latest && can('revise');
   const canAccept = latest && can('accept');
   const editing = editor === 'revise' && canRevise;
+  const requirements = options.requirements ?? detail.nextRequirements ?? '';
+  const canSubmitRevision =
+    !busy && !selection.blocked && validInstruction(revision) && requirements.length <= instructionLimit;
+  const parent = history.findIndex((item) => item.id === current.parentRunId);
   const previous =
     latest && result && version > 1
       ? history
@@ -1015,11 +1107,19 @@ export function WorkView({
               <Icon name="down" />
             </summary>
             <p>{history[0]?.instruction ?? current.instruction}</p>
+            {current.requirements && (
+              <p>
+                <strong>沿用的要求</strong>
+                <br />
+                {current.requirements}
+              </p>
+            )}
           </details>
           {version > 1 && (
             <p className="revision-caption">
               <strong>本次要求</strong>
               <span>{current.instruction}</span>
+              {parent >= 0 && parent !== version - 2 && <small>从第 {parent + 1} 次成果起稿</small>}
             </p>
           )}
           <section className="result-panel" aria-labelledby="result-heading" hidden={running && !result}>
@@ -1198,6 +1298,13 @@ export function WorkView({
                   {quoteNotice}
                 </p>
               )}
+              <RevisionSettings
+                history={history}
+                options={options}
+                requirements={requirements}
+                onOptions={onOptions}
+                disabled={busy}
+              />
               <div className="revision-actions">
                 <span>
                   {revision.length} / {instructionLimit}

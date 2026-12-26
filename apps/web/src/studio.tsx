@@ -17,7 +17,16 @@ import {
   type Material,
 } from './studio-materials';
 import type { DownloadChoice } from './studio-content';
-import { Archive, Composer, Icon, Sidebar, WorkView, workTitle, type Draft } from './studio-view';
+import {
+  Archive,
+  Composer,
+  Icon,
+  Sidebar,
+  WorkView,
+  workTitle,
+  type Draft,
+  type RevisionOptions,
+} from './studio-view';
 import { readRoute, workHref } from './work-location';
 import { pollVisible } from './poll-visible';
 import './studio.css';
@@ -47,13 +56,21 @@ function recoveryTarget(data: WriteData, detail?: WorkDetail) {
   if (!detail) return;
   const { history, current, work } = detail;
   const index = history.findIndex((attempt) => attempt.id === data.runId);
-  const label = index < 0 ? '修改' : `基于第 ${index + 1} 次修改`;
+  const source = data.sourceRunId ? history.findIndex((item) => item.id === data.sourceRunId) : index;
+  const label = source < 0 ? '修改' : `基于第 ${source + 1} 次修改`;
   const target = { label, mode: work.mode };
   if (data.runId === current.id) {
     const canRetry = detail.actions.includes('revise') && data.packageHash === detail.packageHash;
     return { ...target, canRetry, message: canRetry ? '' : '当前无法重试，请核对工作状态。' };
   }
-  if (index >= 0 && history[index + 1]?.id === current.id && current.instruction === data.instruction) {
+  if (
+    index >= 0 &&
+    history[index + 1]?.id === current.id &&
+    current.instruction === data.instruction &&
+    (!data.sourceRunId || data.sourceRunId === current.parentRunId) &&
+    (data.requirements === undefined || data.requirements.trim() === (current.requirements ?? '')) &&
+    data.once === current.once
+  ) {
     return { ...target, canRetry: true, message: `第 ${index + 2} 次的要求相同，可重试原提交核对结果。` };
   }
   return { ...target, canRetry: false, message: '已有新版，旧要求无法重试。' };
@@ -78,6 +95,21 @@ function revisionShape(value: unknown): value is Record<string, string> {
 
 function materialShape(value: unknown): value is Record<string, Material[]> {
   return object(value) && Object.values(value).every(validMaterials);
+}
+
+function optionsShape(value: unknown): value is Record<string, RevisionOptions> {
+  return (
+    object(value) &&
+    Object.values(value).every(
+      (options) =>
+        object(options) &&
+        Object.entries(options).every(([key, v]) =>
+          key === 'once'
+            ? v === true
+            : (key === 'requirements' || key === 'sourceRunId') && typeof v === 'string',
+        ),
+    )
+  );
 }
 
 function submissionShape(value: unknown): value is Record<string, Submission> {
@@ -196,6 +228,11 @@ function App() {
       ...Object.values(submissions).flatMap((item) => item.files ?? []),
     ]);
   }, [fileDrafts, submissions]);
+  const [revisionOptions, setRevisionOptions, unsavedOptions] = useTabState(
+    'revision-options',
+    {},
+    optionsShape,
+  );
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
   const [awaitingRead, setAwaitingRead] = useState(false);
@@ -423,7 +460,8 @@ function App() {
         : await json<WorkDetail>(path, options);
       if (tracked) clearSubmission(requestId);
       else retryIds.current.delete(key);
-      const matchesDraft = sameMaterials(fileDrafts[materialKey]);
+      const matchesDraft =
+        (!('runId' in data) || materialKey === data.runId) && sameMaterials(fileDrafts[materialKey]);
       if (
         matchesDraft &&
         'mode' in data &&
@@ -437,10 +475,16 @@ function App() {
         matchesDraft &&
         action === 'revise' &&
         'runId' in data &&
-        revisions[data.runId]?.trim() === data.instruction
+        revisions[data.runId]?.trim() === data.instruction &&
+        revisionOptions[data.runId]?.sourceRunId === data.sourceRunId &&
+        revisionOptions[data.runId]?.requirements === data.requirements &&
+        revisionOptions[data.runId]?.once === data.once
       ) {
         if (files) materials.select([]);
         saveRevision(data.runId, '');
+        const next = { ...revisionOptions };
+        delete next[data.runId];
+        setRevisionOptions(next);
       }
       // A stop receipt may predate the latest poll, even on the same work URL.
       // Only the detail reader can confirm the outcome of a stop.
@@ -513,6 +557,7 @@ function App() {
       runId: current.current.id,
       packageHash: current.packageHash,
       ...(instruction === undefined ? {} : { instruction }),
+      ...(action === 'revise' ? revisionOptions[current.current.id] : {}),
     };
     return write(`/api/works/${encodeURIComponent(current.work.id)}/${action}`, data, action, choice);
   }
@@ -547,6 +592,10 @@ function App() {
                 <p>{entry.data.instruction}</p>
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
                 {missing && <span>请重新选择同一份材料后重试。</span>}
+                {'runId' in entry.data && entry.data.requirements !== undefined && (
+                  <p>沿用的要求：{entry.data.requirements || '已清空'}</p>
+                )}
+                {'runId' in entry.data && entry.data.once && <span>这条修改只用于本次</span>}
                 {target.message && <span>{target.message}</span>}
                 {disabled && <span>本机 Codex 暂不可用。</span>}
               </div>
@@ -629,7 +678,7 @@ function App() {
               )}
             </div>
           )}
-          {(unsavedFiles || unsavedSubmissions || unsavedDraft || unsavedRevisions) && (
+          {(unsavedOptions || unsavedFiles || unsavedSubmissions || unsavedDraft || unsavedRevisions) && (
             <p role="status" className="notice notice-error">
               此标签页无法保存草稿或提交记录。请先保留原稿，刷新后核对工作记录并重新选择材料。
             </p>
@@ -648,6 +697,10 @@ function App() {
                 materials={materials}
                 onAction={onAction}
                 revision={revisions[current.current.id] ?? ''}
+                options={revisionOptions[current.current.id] ?? {}}
+                onOptions={(changes) =>
+                  setRevisionOptions({ ...revisionOptions, [current.current.id]: changes })
+                }
                 onRevision={(instruction) => saveRevision(current.current.id, instruction)}
                 refreshError={refreshError}
               />
