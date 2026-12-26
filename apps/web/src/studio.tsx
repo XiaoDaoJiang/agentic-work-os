@@ -170,7 +170,6 @@ function App() {
   const { workId, runId, archive } = route;
   const submissionKey = workId ? `revise:${workId}` : 'create';
   const scopedSubmissions = Object.values(submissions).filter((entry) => entry.scope === submissionKey);
-  const unconfirmed = archive && !workId ? undefined : scopedSubmissions.at(-1);
   const current =
     detail?.work.id === workId && detail.current.id === (runId ?? detail.work.latestRunId)
       ? detail
@@ -178,6 +177,10 @@ function App() {
   const listed = list?.works.find((work) => work.id === workId);
   const staleDetail = current && listed && listed.latestRunId !== current.work.latestRunId;
   const refreshError = Boolean(detailError || readError || staleDetail);
+  const showRetry = workId
+    ? current && current.current.id === current.work.latestRunId && !refreshError
+    : !archive;
+  const unconfirmed = showRetry ? scopedSubmissions.at(-1) : undefined;
 
   function refreshData() {
     reading.current++;

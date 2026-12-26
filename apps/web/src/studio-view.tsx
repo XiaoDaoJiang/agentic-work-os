@@ -464,7 +464,7 @@ export function Composer({
           placeholder="比如，帮我安排一个轻松的周末，列出路线、预算和雨天备选。"
           value={instruction}
           readOnly={!!pending}
-          onChange={(event) => onDraft({ instruction: event.target.value })}
+          onChange={(event) => onDraft({ instruction: event.target.value, previous })}
           onKeyDown={submitShortcut}
         />
         <div className="compose-actions">
@@ -520,7 +520,7 @@ export function Composer({
       <section className="examples" aria-label="示例">
         <div className="section-heading">
           <h2>从示例开始</h2>
-          {previous && exampleId ? (
+          {previous ? (
             <button
               className="plain-link"
               disabled={!!pending}
@@ -547,7 +547,7 @@ export function Composer({
                 onDraft({
                   instruction: item.instruction,
                   exampleId: item.id,
-                  previous: exampleId ? previous : instruction,
+                  previous: previous || (!exampleId && instruction.trim() ? instruction : undefined),
                 });
                 input.current?.focus();
               }}

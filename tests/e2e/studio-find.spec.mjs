@@ -120,10 +120,50 @@ test('trying a sample never forces the user to retype a custom draft', async ({ 
   await page.getByRole('button', { name: /海边换书会海报/ }).click();
   await expect(input).not.toHaveValue(draft);
   await page.getByRole('button', { name: /脚本汇总水果数量/ }).click();
+  await input.fill('改成适合全班同学用的示例');
+  await expect(input).toHaveAccessibleDescription(/行动卡/);
+  await page.reload();
   await expect(page.getByRole('button', { name: '恢复原文' })).toBeVisible();
   await page.getByRole('button', { name: '恢复原文' }).click();
   await expect(input).toHaveValue(draft);
   await expect(input).toBeFocused();
   await expect(page.getByRole('button', { name: '恢复原文' })).toHaveCount(0);
   await expect(input).toHaveAccessibleDescription(/行动卡/);
+});
+
+test('a pending revision is only retried on the latest result, never from an older version', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const revision = page.getByRole('textbox', { name: '这次想改什么？' });
+  await page.getByRole('textbox', { name: '你想完成什么？' }).fill('给同学们设计一张邀请卡');
+  await button('开始演示').click();
+  await button('继续修改').click();
+  await revision.fill('时间写在第一行');
+  await button('开始修改（演示）').click();
+  await expect(page.getByRole('link', { name: /第 2 次/ })).toBeVisible();
+  await button('继续修改').click();
+  await revision.fill('加一个雨天备选方案');
+  const requests = [];
+  await page.route('**/api/works/*/revise', async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.abort();
+    return route.continue();
+  });
+  await button('开始修改（演示）').click();
+  const retry = button('重试上次提交');
+  await expect(retry).toBeEnabled();
+  await page.getByRole('link', { name: /第 1 次/ }).click();
+  const latest = page.getByRole('link', { name: '查看最新版本' });
+  await expect(latest).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await page.reload();
+  await expect(latest).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(requests.length).toBe(1);
+  await latest.click();
+  await retry.click();
+  await expect(page.getByRole('link', { name: /第 3 次/ })).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
 });
