@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Handoff,
   HandoffFact,
@@ -180,6 +181,7 @@ function validSnapshot(pack: Handoff) {
   const s = pack?.snapshot;
   if (
     !s ||
+    Object.keys(pack).length !== 3 ||
     !Object.keys(s).every((name) => snapshotKeys.has(name as keyof HandoffSnapshot)) ||
     s.v !== 1 ||
     !validId(s.workId) ||
@@ -203,6 +205,7 @@ function validSnapshot(pack: Handoff) {
         Object.keys(d).length === 2 &&
         ['accepted', 'retained', 'rejected'].includes(d.state),
     ) ||
+    new Set(s.decisions.map((d) => d.attemptId)).size !== s.decisions.length ||
     !Array.isArray(s.references) ||
     s.references.length > 1 ||
     !pack.results ||
@@ -210,6 +213,9 @@ function validSnapshot(pack: Handoff) {
     Array.isArray(pack.results) ||
     Object.keys(pack.results).length !== s.references.length
   )
+    return false;
+  const decision = s.decisions.find((d) => d.attemptId === s.attemptId);
+  if (decision ? decision.state !== s.state : ['accepted', 'retained', 'rejected'].includes(s.state))
     return false;
   if (s.references.length) {
     const ref = s.references[0]!;
@@ -222,33 +228,37 @@ function validSnapshot(pack: Handoff) {
       !Object.hasOwn(pack.results, ref.id)
     )
       return false;
+    if (s.mode === 'codex' && s.state !== 'accepted') return false;
+    const result = readableResult({
+      result: pack.results[ref.id]!,
+      state: s.state,
+      delivery: s.mode === 'demo' ? 'preview' : 'matched',
+    });
     if (
-      s.mode === 'codex' &&
-      (s.state !== 'accepted' || !s.decisions.some((d) => d.attemptId === ref.id && d.state === 'accepted'))
-    )
-      return false;
-    if (
-      !readableResult({
-        result: pack.results[ref.id]!,
-        state: s.state,
-        delivery: s.mode === 'demo' ? 'preview' : 'matched',
-      })
+      !result ||
+      Object.keys(result).length !== 2 ||
+      result.outputs.some((file) => Object.keys(file).length !== 3)
     )
       return false;
   }
   return true;
 }
 
+const commonFields = new Set(['v', 'id', 'workId', 'attemptId', 'seq', 'at', 'kind', 'source', 'summary']);
+
 function validEvent(fact: HandoffFact, seen: Map<string, HandoffFact>) {
+  const only = (...keys: string[]) =>
+    Object.keys(fact).every((key) => commonFields.has(key) || keys.includes(key));
   switch (fact.kind) {
     case 'attempt.started':
-      return !seen.size && fact.source === 'workbench' && validId(fact.ref);
+      return only('ref') && !seen.size && fact.source === 'workbench' && fact.ref === fact.attemptId;
     case 'milestone':
-      return fact.source === 'agent';
+      return only() && fact.source === 'agent';
     case 'result.sealed':
-      return fact.source === 'executor' && validId(fact.ref);
+      return only('ref') && fact.source === 'executor' && fact.ref === fact.attemptId;
     case 'review.decided':
       return (
+        only('ref', 'resultRef', 'outcome') &&
         fact.source === 'workbench' &&
         validId(fact.ref) &&
         fact.resultRef === fact.attemptId &&
@@ -256,17 +266,30 @@ function validEvent(fact: HandoffFact, seen: Map<string, HandoffFact>) {
       );
     case 'execution.ended':
       return (
+        only('outcome', 'resources') &&
         fact.source === 'executor' &&
         ['success', 'cancelled', 'failed', 'interrupted'].includes(fact.outcome) &&
         ['released', 'held', 'unknown'].includes(fact.resources)
       );
     case 'question.opened':
     case 'permission.opened':
-      return fact.source === 'adapter' && validId(fact.ref) && typeof fact.blocking === 'boolean';
+      return (
+        only('ref', 'blocking') &&
+        fact.source === 'adapter' &&
+        validId(fact.ref) &&
+        typeof fact.blocking === 'boolean'
+      );
     case 'question.closed':
     case 'permission.closed': {
       const opened = seen.get(fact.replyTo);
-      if (fact.source !== 'adapter' || !opened || !('ref' in opened) || opened.ref !== fact.ref) return false;
+      if (
+        !only('ref', 'replyTo', 'outcome') ||
+        fact.source !== 'adapter' ||
+        !opened ||
+        !('ref' in opened) ||
+        opened.ref !== fact.ref
+      )
+        return false;
       return fact.kind === 'question.closed'
         ? opened.kind === 'question.opened' && ['answered', 'expired', 'withdrawn'].includes(fact.outcome)
         : opened.kind === 'permission.opened' &&
@@ -279,9 +302,14 @@ function validEvent(fact: HandoffFact, seen: Map<string, HandoffFact>) {
 
 function orderedTrace(pack: Handoff) {
   if (!Array.isArray(pack.trace)) return;
-  const { workId, attemptId } = pack.snapshot;
+  const { workId, attemptId, state, mode, references } = pack.snapshot;
+  if (!pack.trace.length) return references.length ? undefined : [];
   const seen = new Map<string, HandoffFact>();
   const facts: HandoffFact[] = [];
+  const closed = new Set<string>();
+  let sealed = false,
+    ended = false,
+    decided = false;
   for (const fact of pack.trace) {
     if (
       fact?.v !== 1 ||
@@ -300,13 +328,34 @@ function orderedTrace(pack: Handoff) {
       return;
     const old = seen.get(fact.id);
     if (old) {
-      if (JSON.stringify(old) !== JSON.stringify(fact)) return;
+      if (!isDeepStrictEqual(old, fact)) return;
       continue;
     }
     if (fact.seq <= (facts.at(-1)?.seq ?? 0) || !validEvent(fact, seen)) return;
+    if (decided) return;
+    if (fact.kind === 'question.closed' || fact.kind === 'permission.closed') {
+      if (closed.has(fact.replyTo)) return;
+      closed.add(fact.replyTo);
+    }
+    if (fact.kind === 'result.sealed') {
+      if (sealed || ended || mode !== 'codex') return;
+      sealed = true;
+    }
+    if (fact.kind === 'execution.ended') {
+      if (ended || state === 'running') return;
+      if (fact.outcome === 'success') {
+        if (['failed', 'interrupted', 'cancelled'].includes(state) || fact.resources !== 'released') return;
+      } else if (fact.outcome !== state) return;
+      ended = true;
+    }
+    if (fact.kind === 'review.decided') {
+      if (fact.outcome !== state || (mode === 'codex' && !sealed)) return;
+      decided = true;
+    }
     seen.set(fact.id, fact);
     facts.push(fact);
   }
+  if (mode === 'codex' && references.length && !sealed) return;
   return facts[0]?.kind === 'attempt.started' ? facts : undefined;
 }
 

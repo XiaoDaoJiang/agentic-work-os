@@ -192,3 +192,81 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
     'invalid_pack',
   );
 });
+
+test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, unmodified history', async () => {
+  const { projectHandoff, queryHandoff } = await import('../dist/work-handoff.js');
+  const workId = 'work_sample',
+    attemptId = 'run_sample',
+    at = '2026-12-26T01:00:00Z';
+  const run = {
+    task_id: workId,
+    id: attemptId,
+    created_at: at,
+    finished_at: at,
+    state: 'completed',
+    input_snapshot: {
+      task: { revision: 2, goal: '安排活动', work: { mode: 'codex', instruction: '补上预算' } },
+    },
+  };
+  const history = [
+    { id: 'older', state: 'retained' },
+    { id: attemptId, state: 'accepted' },
+  ];
+  const base = projectHandoff(
+    run,
+    history,
+    {
+      sealedAt: at,
+      readyAt: at,
+      decidedAt: at,
+      sealedOrder: 8,
+      decisionOrder: 11,
+      released: true,
+      interactions: [
+        { sequence: 1, opened: true, fact: { kind: 'question', id: 'q1', at, blocking: true } },
+        { sequence: 2, opened: false, fact: { kind: 'question', id: 'q1', at, outcome: 'answered' } },
+      ],
+    },
+    { summary: '预算', outputs: [{ name: '预算.txt', mimeType: 'text/plain', base64: 'MTAw' }] },
+  );
+  const read = (p) => queryHandoff(p, { op: 'trace', workId });
+  assert.deepEqual(read(base).events, base.trace);
+  const repeated = structuredClone(base);
+  repeated.trace.push(Object.fromEntries(Object.entries(repeated.trace[0]).reverse()));
+  assert.deepEqual(read(repeated), read(base));
+  const legacy = structuredClone(base);
+  legacy.trace = legacy.trace.filter((f) => f.kind !== 'execution.ended');
+  assert.equal(read(legacy).status, 'ok');
+  const historical = projectHandoff(run, history, {});
+  assert.equal(queryHandoff(historical, { op: 'current' }).state, 'accepted');
+  const absent = { ...historical, trace: [] };
+  assert.equal(queryHandoff(absent, { op: 'current' }).state, 'accepted');
+  for (const [label, mutate] of [
+    ['no events cannot carry results', (p) => (p.trace = [])],
+    ['no starting event', (p) => p.trace.shift()],
+    ['extra event field', (p) => (p.trace[1].private = 'hidden')],
+    ['extra result field', (p) => (p.results[attemptId].private = 'hidden')],
+    ['extra file field', (p) => (p.results[attemptId].outputs[0].private = 'hidden')],
+    ['start belongs to another attempt', (p) => (p.trace[0].ref = 'older')],
+    ['seal belongs to another attempt', (p) => (p.trace[3].ref = 'older')],
+    [
+      'reply consumed twice',
+      (p) => p.trace.splice(3, 0, { ...p.trace[2], id: 'dup', seq: 7, outcome: 'expired' }),
+    ],
+    ['no seal', (p) => p.trace.splice(3, 1)],
+    [
+      'two execution outcomes',
+      (p) => p.trace.splice(5, 0, { ...p.trace[4], id: 'dup', seq: 18, outcome: 'failed' }),
+    ],
+    ['unknown release', (p) => (p.trace[4].resources = 'unknown')],
+    ['failed but accepted', (p) => (p.trace[4].outcome = 'failed')],
+    ['conflicting approval', (p) => (p.trace[5].outcome = 'rejected')],
+    ['two decisions', (p) => p.snapshot.decisions.push({ attemptId, state: 'rejected' })],
+    ['snapshot disagrees', (p) => (p.snapshot.state = 'failed')],
+    ['extra package data', (p) => (p.extra = 1)],
+  ]) {
+    const changed = structuredClone(base);
+    mutate(changed);
+    assert.equal(read(changed).status, 'invalid_pack', label);
+  }
+});
