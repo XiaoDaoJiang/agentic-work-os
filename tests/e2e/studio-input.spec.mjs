@@ -317,3 +317,225 @@ test('offline startup shows one connection error and only retries after an expli
   expect(posts).toHaveLength(2);
   expect(posts[0]).toEqual(posts[1]);
 });
+
+for (const width of [1280, 1440]) {
+  test('W1 W2 retain the whole oversized request and revision at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+    const posts = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST') posts.push(r.postDataJSON());
+    });
+    const extra = '议题'.repeat(13),
+      exact = '甲'.repeat(3994) + '末尾限五百元';
+    expect(exact.length).toBe(4000);
+    for (const phase of ['create', 'revise']) {
+      const revising = phase === 'revise';
+      const start = page.getByRole('button', { name: revising ? '开始修改（演示）' : '开始演示' });
+      const edit = page.getByRole('button', { name: '继续修改', exact: true });
+      if (revising) await edit.click();
+      const field = page.locator(revising ? '#revision' : '#instruction');
+      await field.focus();
+      await page.keyboard.insertText(extra + exact);
+      expect(await field.inputValue().then((v) => v.length)).toBe(4026);
+      await expect(field).toHaveAccessibleDescription(/超出 26 个字符/);
+      await expect(start).toBeDisabled();
+      await field.press('Control+Enter');
+      await page.reload();
+      if (revising) await edit.click();
+      await expect(field).toHaveValue(extra + exact);
+      expect(posts).toHaveLength(revising ? 1 : 0);
+      await field.fill(exact);
+      await expect(start).toBeEnabled();
+      await field.press('Control+Enter');
+      await expect(edit).toBeVisible();
+      expect(posts).toHaveLength(revising ? 2 : 1);
+      expect(posts.at(-1).instruction).toBe(exact);
+      expect(posts.at(-1)).not.toHaveProperty('materials');
+    }
+  });
+}
+
+const note = { name: '预算.md', mimeType: 'text/markdown', buffer: Buffer.from('不得超过五百元') };
+const photo = {
+  name: '海边.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX///+nxBvIAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+};
+async function mockLocal(page) {
+  const posts = [];
+  await page.route('**/api/session', (r) =>
+    r.fulfill({ json: { real_execution: true, accept: true, accepted_delivery: true } }),
+  );
+  await page.route(/\/api\/works(?:[/?].*)?$/, (r) => {
+    if (r.request().method() !== 'POST') return r.continue();
+    posts.push(r.request().postDataJSON());
+    return r.abort('connectionreset');
+  });
+  await page.reload();
+  return posts;
+}
+
+test('W1 W2 material selection never submits a partial draft and retries the exact attachment', async ({
+  page,
+}) => {
+  const posts = await mockLocal(page);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const field = page.locator('#instruction');
+  await field.fill('按图撰写介绍，核对预算');
+  const chooser = page.waitForEvent('filechooser');
+  await button('添加材料').press('Enter');
+  await (await chooser).setFiles([note, photo]);
+  await expect(button('移除 预算.md')).toBeVisible();
+  await expect(button('开始演示')).toBeDisabled();
+  await field.press('Control+Enter');
+  await button('本机 Codex').click();
+  await button('移除 海边.png').click();
+  await button('开始工作').click();
+  const retry = button('重试上次提交');
+  await expect(retry).toBeEnabled();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].materials).toEqual([
+    { name: note.name, mimeType: note.mimeType, base64: note.buffer.toString('base64') },
+  ]);
+  await button('移除 预算.md').click();
+  await page.locator('input[type=file]').setInputFiles(photo);
+  await expect(button('移除 海边.png')).toBeVisible();
+  await retry.click();
+  await expect(retry).toBeEnabled();
+  expect(posts[1]).toEqual(posts[0]);
+  await page.reload();
+  await expect(field).toHaveValue('按图撰写介绍，核对预算');
+  await expect(retry).toBeDisabled();
+  await button('本机 Codex').click();
+  await expect(button('开始工作')).toBeDisabled();
+  await expect(page.getByText(/请重新选择/).first()).toBeVisible();
+  await page.locator('input[type=file]').setInputFiles(note);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(retry).toBeEnabled();
+  expect(posts[2]).toEqual(posts[0]);
+});
+
+test('W1 rejects duplicate names and over-budget materials without silently dropping files', async ({
+  page,
+}) => {
+  const posts = await mockLocal(page);
+  const input = page.locator('input[type=file]');
+  await page.locator('#instruction').fill('做一个摘要');
+  await page.getByRole('button', { name: '本机 Codex' }).click();
+  const start = page.getByRole('button', { name: '开始工作' });
+  await expect(input).toHaveCount(1);
+  await input.setInputFiles([note, { ...note, name: '预算.MD' }]);
+  await expect(page.getByText(/同名/)).toBeVisible();
+  await expect(start).toBeDisabled();
+  await input.setInputFiles([{ ...note, buffer: Buffer.alloc(8 * 1024 * 1024 + 1) }]);
+  await expect(page.getByText(/超出 8 MiB/)).toBeVisible();
+  await expect(start).toBeDisabled();
+  await input.setInputFiles(Array.from({ length: 9 }, (_, i) => ({ ...note, name: i + '.txt' })));
+  await expect(page.getByText(/最多 8 份/)).toBeVisible();
+  await expect(start).toBeDisabled();
+  await input.setInputFiles({ ...note, name: '不支持.exe' });
+  await expect(page.getByText(/不支持/)).toBeVisible();
+  await expect(start).toBeDisabled();
+  await input.setInputFiles([note, photo]);
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.getByRole('button', { name: '重试上次提交' })).toBeEnabled();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].materials.map((f) => f.name)).toEqual([note.name, photo.name]);
+});
+
+test('W1 W2 local revision drop keeps the right bytes and request across a lost reply', async ({ page }) => {
+  const posts = await mockLocal(page);
+  const work = {
+    id: 'work_local',
+    title: '换书会',
+    mode: 'codex',
+    state: 'ready',
+    updatedAt: '2026-01-01T10:00:00Z',
+    archivedAt: null,
+    latestRunId: 'attempt_old',
+  };
+  const current = {
+    id: work.latestRunId,
+    instruction: work.title,
+    state: work.state,
+    createdAt: work.updatedAt,
+    finishedAt: work.updatedAt,
+  };
+  const detail = {
+    work,
+    current,
+    history: [current],
+    result: { summary: '原稿', outputs: [] },
+    progress: [],
+    packageHash: 'a'.repeat(64),
+    notice: null,
+    actions: ['revise'],
+  };
+  await page.route('**/api/works', (route) =>
+    route.fulfill({ json: { works: [work], activeWorkId: work.id, busy: true, examples: [] } }),
+  );
+  await page.route('**/api/works/work_local', (route) => route.fulfill({ json: detail }));
+  await page.goto(new URL('/?work=' + work.id, page.url()).href);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('继续修改').click();
+  const field = page.locator('#revision');
+  await field.fill('按新的预算调整');
+  const transfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['不得超过五百元'], '预算.md', { type: 'text/markdown' }));
+    return transfer;
+  });
+  await field.dispatchEvent('drop', { dataTransfer: transfer });
+  await expect(button('移除 预算.md')).toBeVisible();
+  await button('收起').click();
+  await button('继续修改').click();
+  await expect(button('移除 预算.md')).toBeVisible();
+  await field.press('Control+Enter');
+  await expect(button('重试上次提交')).toBeEnabled();
+  expect(posts[0].materials).toEqual([
+    { name: note.name, mimeType: note.mimeType, base64: note.buffer.toString('base64') },
+  ]);
+  await page.reload();
+  await expect(button('重试上次提交')).toBeDisabled();
+  await button('继续修改').click();
+  await expect(field).toHaveValue('按新的预算调整');
+  await page.locator('input[type=file]').setInputFiles({ ...note, buffer: Buffer.from('上限改为九百元') });
+  await expect(button('开始修改')).toBeEnabled();
+  await expect(button('重试上次提交')).toBeDisabled();
+  await button('移除 预算.md').click();
+  await page.locator('input[type=file]').setInputFiles(note);
+  await button('重试上次提交').click();
+  await expect(button('重试上次提交')).toBeEnabled();
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
+});
+
+test('W1 a tab that cannot persist material descriptors warns before and after reload', async ({ page }) => {
+  const posts = await mockLocal(page);
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === 'workos:studio:materials') throw new DOMException('full', 'QuotaExceededError');
+      return set.call(this, k, v);
+    };
+  });
+  const btn = (name) => page.getByRole('button', { name, exact: true });
+  await page.locator('#instruction').fill('读取预算');
+  await btn('本机 Codex').click();
+  await page.locator('input[type=file]').setInputFiles(note);
+  await expect(page.getByText(/此标签页无法保存/)).toBeVisible();
+  await expect(btn('开始工作')).toBeEnabled();
+  await page.reload();
+  await btn('本机 Codex').click();
+  await expect(page.locator('#instruction')).toHaveValue('读取预算');
+  await expect(btn('开始工作')).toBeDisabled();
+  await expect(page.getByText(/请重新选择/)).toBeVisible();
+  await btn('移除 预算.md').click();
+  await expect(btn('开始工作')).toBeEnabled();
+  expect(posts).toHaveLength(0);
+});

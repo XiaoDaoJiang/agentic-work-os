@@ -12,6 +12,7 @@ import type {
   WorkSummary,
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
+import { useMaterials, type MaterialDraft } from './studio-materials';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
@@ -517,6 +518,7 @@ export function Composer({
   draft,
   onDraft,
   recovery,
+  materials,
 }: {
   list?: WorkList;
   available: boolean;
@@ -526,6 +528,7 @@ export function Composer({
   draft: Draft;
   onDraft: (draft: Draft) => void;
   recovery: ReactNode;
+  materials: MaterialDraft;
   navigate: Navigate;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
@@ -534,7 +537,9 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
   const active = list?.works.find((work) => work.id === list.activeWorkId);
-  const valid = !locked && Boolean(instruction.trim()) && (mode === 'demo' || available);
+  const selection = useMaterials(materials, mode, !!pending);
+  const valid =
+    !locked && !selection.blocked && validInstruction(instruction) && (mode === 'demo' || available);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!valid) return;
@@ -585,20 +590,22 @@ export function Composer({
           )}
         </div>
       )}
-      <form onSubmit={submit} className="compose-form">
+      <form onSubmit={submit} className="compose-form" {...selection.drag}>
         <textarea
           id="instruction"
           ref={input}
           rows={3}
-          maxLength={4000}
           aria-keyshortcuts="Control+Enter Meta+Enter"
-          aria-describedby="mode-note"
+          aria-invalid={instruction.length > instructionLimit}
+          aria-describedby="mode-note instruction-limit"
           placeholder="比如，写一封周末换书会邀请，附上雨天安排。"
           value={instruction}
           readOnly={!!pending}
           onChange={(event) => onDraft({ instruction: event.target.value, previous })}
           onKeyDown={submitShortcut}
         />
+        <LimitNotice id="instruction-limit" text={instruction} />
+        {selection.picker}
         <div className="compose-actions">
           <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
             <button
@@ -622,7 +629,11 @@ export function Composer({
             </button>
           </div>
           <div className="compose-submit">
-            {instruction.length > 0 && <span className="character-count">{instruction.length} / 4000</span>}
+            {instruction.length > 0 && (
+              <span className="character-count">
+                {instruction.length} / {instructionLimit}
+              </span>
+            )}
             <span className="shortcut-hint">
               <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}</kbd>
               <kbd>↵</kbd>
@@ -823,7 +834,20 @@ function Progress({
   );
 }
 
-const revisionLimit = 4000;
+const instructionLimit = 4000;
+
+function validInstruction(text: string) {
+  return text.length <= instructionLimit && Boolean(text.trim());
+}
+
+function LimitNotice({ id, text }: { id: string; text: string }) {
+  const extra = text.length - instructionLimit;
+  return extra > 0 ? (
+    <p id={id} role="alert" className="instruction-limit">
+      超出 {extra} 个字符。全文已保留，请精简后再提交。
+    </p>
+  ) : null;
+}
 
 function revisionNote(state: WorkState, demo: boolean) {
   if (state === 'ready') return '提交后会保留原稿，开始新的一版。';
@@ -840,6 +864,7 @@ export function WorkView({
   refreshError,
   revision,
   onRevision,
+  materials,
 }: {
   detail: WorkDetail;
   navigate: Navigate;
@@ -848,6 +873,7 @@ export function WorkView({
   refreshError: boolean;
   revision: string;
   onRevision: (draft: string) => void;
+  materials: MaterialDraft;
 }) {
   const { work, current, result, history, notice, actions } = detail;
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
@@ -861,6 +887,8 @@ export function WorkView({
   const latest = current.id === work.latestRunId;
   const demo = work.mode === 'demo';
   const busy = !!pending || refreshError;
+  const selection = useMaterials(materials, work.mode, busy);
+  const canSubmitRevision = !busy && !selection.blocked && validInstruction(revision);
   const running = current.state === 'running';
   const statusMessage =
     pending === 'cancel'
@@ -904,12 +932,14 @@ export function WorkView({
     const source = name ? (excerpt ? '文件选段' : '整份文件') + ' · ' + name : '正文选段';
     const reference = `【第 ${version} 次 · ${source}】` + (excerpt ? `\n「${excerpt}」` : '');
     const addition = (revision ? '\n' : '') + reference;
-    const remaining = revisionLimit - revision.length - addition.length;
+    const remaining = instructionLimit - revision.length - addition.length;
     setEditor('revise');
     if (revision.includes(reference)) {
       setQuoteNotice('已引用这项内容，无需重复添加。');
     } else if (remaining < 0) {
-      setQuoteNotice(`加上引用会超过 ${revisionLimit} 个字符。草稿已保留，请至少精简 ${-remaining} 个字符。`);
+      setQuoteNotice(
+        `加上引用会超过 ${instructionLimit} 个字符。草稿已保留，请至少精简 ${-remaining} 个字符。`,
+      );
     } else {
       const added = remaining ? addition + '\n' : addition;
       setQuoteNotice('');
@@ -1130,9 +1160,10 @@ export function WorkView({
           {editing && (
             <form
               className="action-panel"
+              {...(!demo && selection.drag)}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!busy && revision.trim()) onAction('revise', revision.trim());
+                if (canSubmitRevision) onAction('revise', revision.trim());
               }}
             >
               <label htmlFor="revision">这次想改什么？</label>
@@ -1144,10 +1175,10 @@ export function WorkView({
                 ref={revisionInput}
                 id="revision"
                 rows={Math.min(8, Math.max(3, revision.split('\n').length + 1))}
-                maxLength={revisionLimit}
                 autoFocus
                 readOnly={!!pending}
-                aria-describedby="revision-note"
+                aria-invalid={revision.length > instructionLimit}
+                aria-describedby="revision-note revision-limit"
                 aria-keyshortcuts="Control+Enter Meta+Enter Escape"
                 placeholder="写下要调整或补充的地方…"
                 value={revision}
@@ -1160,6 +1191,8 @@ export function WorkView({
                   else submitShortcut(event);
                 }}
               />
+              <LimitNotice id="revision-limit" text={revision} />
+              {!demo && selection.picker}
               {quoteNotice && (
                 <p className="quote-notice" role="status">
                   {quoteNotice}
@@ -1167,7 +1200,7 @@ export function WorkView({
               )}
               <div className="revision-actions">
                 <span>
-                  {revision.length} / {revisionLimit}
+                  {revision.length} / {instructionLimit}
                 </span>
                 {lastQuote && revision.includes(lastQuote) && (
                   <button
@@ -1188,7 +1221,7 @@ export function WorkView({
                 <button type="button" className="button button-quiet" disabled={busy} onClick={closeRevision}>
                   收起
                 </button>
-                <button type="submit" className="button button-primary" disabled={busy || !revision.trim()}>
+                <button type="submit" className="button button-primary" disabled={!canSubmitRevision}>
                   {demo ? '开始修改（演示）' : '开始修改'}
                 </button>
               </div>

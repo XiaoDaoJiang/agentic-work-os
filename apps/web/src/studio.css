@@ -1713,3 +1713,42 @@ kbd {
     min-height: 44px;
   }
 }
+.compose-form .material-picker,
+.compose-form .instruction-limit {
+  margin: 4px 18px 6px;
+}
+.material-picker,
+.action-panel .material-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--soft-ink);
+  min-width: 0;
+}
+.material-picker .plain-link {
+  font-size: 13px;
+}
+.material-item {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--rail);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  padding: 3px 7px;
+  color: var(--ink);
+}
+.material-item:hover:enabled {
+  background: var(--accent-tint);
+}
+.material-picker [role='alert'],
+.action-panel .instruction-limit,
+.instruction-limit {
+  color: var(--warning);
+  font-size: 13px;
+}

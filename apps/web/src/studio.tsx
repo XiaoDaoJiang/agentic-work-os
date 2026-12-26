@@ -9,6 +9,13 @@ import type {
   WorkResult,
 } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
+import {
+  forgetUnused,
+  materialPayload,
+  missingMaterials,
+  validMaterials,
+  type Material,
+} from './studio-materials';
 import type { DownloadChoice } from './studio-content';
 import { Archive, Composer, Icon, Sidebar, WorkView, workTitle, type Draft } from './studio-view';
 import { readRoute, workHref } from './work-location';
@@ -28,6 +35,7 @@ interface Submission {
   scope: string;
   requestId: string;
   data: WriteData;
+  files?: Material[];
   dismissed?: boolean;
 }
 
@@ -68,12 +76,17 @@ function revisionShape(value: unknown): value is Record<string, string> {
   return object(value) && Object.values(value).every((text) => typeof text === 'string');
 }
 
+function materialShape(value: unknown): value is Record<string, Material[]> {
+  return object(value) && Object.values(value).every(validMaterials);
+}
+
 function submissionShape(value: unknown): value is Record<string, Submission> {
   return (
     object(value) &&
     Object.entries(value).every(([id, submission]) => {
       if (!object(submission) || submission.requestId !== id || typeof submission.scope !== 'string')
         return false;
+      if (submission.files !== undefined && !validMaterials(submission.files)) return false;
       const { data, scope, dismissed } = submission;
       if (dismissed !== undefined && typeof dismissed !== 'boolean') return false;
       if (!object(data) || typeof data.instruction !== 'string') return false;
@@ -89,9 +102,10 @@ function submissionShape(value: unknown): value is Record<string, Submission> {
 
 function useTabState<T>(name: string, initial: T, valid: (value: unknown) => value is T) {
   const key = `workos:studio:${name}`;
+  const [storageError, setStorageError] = useState(false);
   const [value, setValue] = useState<T>(() => {
     try {
-      const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+      const stored: unknown = history.state?.[key] ?? JSON.parse(sessionStorage.getItem(key) ?? 'null');
       return valid(stored) ? stored : initial;
     } catch {
       return initial;
@@ -102,11 +116,15 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
     (next: T) => {
       try {
         sessionStorage.setItem(key, JSON.stringify(next));
+        setStorageError(false);
+        if (history.state?.[key]) history.replaceState({ ...history.state, [key]: undefined }, '');
       } catch {
-        // The current page can still edit and retry with browser storage disabled.
+        setStorageError(true);
+        if (name === 'materials') history.replaceState({ ...history.state, [key]: next }, '');
       }
       setValue(next);
     },
+    storageError,
   ] as const;
 }
 
@@ -168,9 +186,16 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
 
 function App() {
   const [route, setRoute] = useState(readRoute);
-  const [draft, setDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
-  const [revisions, setRevisions] = useTabState('revisions', {}, revisionShape);
-  const [submissions, setSubmissions] = useTabState('submissions', {}, submissionShape);
+  const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
+  const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
+  const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
+  const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
+  useEffect(() => {
+    forgetUnused([
+      ...Object.values(fileDrafts).flat(),
+      ...Object.values(submissions).flatMap((item) => item.files ?? []),
+    ]);
+  }, [fileDrafts, submissions]);
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
   const [awaitingRead, setAwaitingRead] = useState(false);
@@ -198,6 +223,16 @@ function App() {
     detail?.work.id === workId && detail.current.id === (runId ?? detail.work.latestRunId)
       ? detail
       : undefined;
+  const materialKey = current?.current.id ?? 'create';
+  const materials = {
+    files: fileDrafts[materialKey] ?? [],
+    select: (files: Material[]) => {
+      const next = { ...fileDrafts };
+      if (files.length) next[materialKey] = files;
+      else delete next[materialKey];
+      setFileDrafts(next);
+    },
+  };
   const listed = list?.works.find((work) => work.id === workId);
   const staleDetail = current && listed && listed.latestRunId !== current.work.latestRunId;
   const refreshError = Boolean(awaitingRead || detailError || readError || staleDetail);
@@ -228,7 +263,7 @@ function App() {
     focusPage.current = true;
     navigation.current++;
     reading.current++;
-    window.history.pushState(null, '', url);
+    window.history.pushState(history.state, '', url);
     setRoute(readRoute());
     setActionError('');
     setFeedback('');
@@ -334,25 +369,34 @@ function App() {
     data: WriteData,
     action: WorkAction | 'create',
     choice?: DownloadChoice,
+    retry?: Submission,
   ) {
     const stopping =
       action === 'cancel' && workId && 'runId' in data ? { workId, runId: data.runId } : undefined;
     if (inFlight.current || (stopping && currentStop && !currentStop.error)) return;
     const tracked = action === 'create' || action === 'revise';
+    const files = retry ? retry.files : tracked ? fileDrafts[materialKey] : undefined;
+    const sameMaterials = (other?: Material[]) => JSON.stringify(files) === JSON.stringify(other);
     const previous = tracked
-      ? scopedSubmissions.find((entry) => JSON.stringify(entry.data) === JSON.stringify(data))
+      ? scopedSubmissions.find(
+          (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
+        )
       : undefined;
     if (
-      action === 'create' &&
+      tracked &&
       !previous &&
-      unconfirmed.some((entry) => entry.data.instruction === data.instruction)
+      unconfirmed.some(
+        (entry) =>
+          entry.data.instruction === data.instruction && (action === 'create' || !!entry.files?.length),
+      )
     ) {
       setActionError('这份要求已按其他方式提交。请重试原提交，或忽略对应提示后再开始。');
       return;
     }
     const key = JSON.stringify([path, data]);
     const requestId = (tracked ? previous?.requestId : retryIds.current.get(key)) ?? crypto.randomUUID();
-    if (tracked) setSubmissions({ ...submissions, [requestId]: { scope: submissionKey, requestId, data } });
+    if (tracked)
+      setSubmissions({ ...submissions, [requestId]: { scope: submissionKey, requestId, data, files } });
     else retryIds.current.set(key, requestId);
     if (stopping) setStop(stopping);
     else {
@@ -372,21 +416,30 @@ function App() {
         method: 'POST',
         signal: AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': value.session_token },
-        body: JSON.stringify({ ...data, requestId }),
+        body: JSON.stringify({ ...data, requestId, materials: materialPayload(files) }),
       };
       const next = choice
         ? await json<WorkResult>(path, options).then((result) => saveResult(result, choice))
         : await json<WorkDetail>(path, options);
       if (tracked) clearSubmission(requestId);
       else retryIds.current.delete(key);
+      const matchesDraft = sameMaterials(fileDrafts[materialKey]);
       if (
+        matchesDraft &&
         'mode' in data &&
         draft.instruction.trim() === data.instruction &&
         (data.mode === 'codex' || data.exampleId === draft.exampleId)
       ) {
+        if (files) materials.select([]);
         setDraft({ instruction: draft.previous ?? '' });
       }
-      if (action === 'revise' && 'runId' in data && revisions[data.runId]?.trim() === data.instruction) {
+      if (
+        matchesDraft &&
+        action === 'revise' &&
+        'runId' in data &&
+        revisions[data.runId]?.trim() === data.instruction
+      ) {
+        if (files) materials.select([]);
         saveRevision(data.runId, '');
       }
       // A stop receipt may predate the latest poll, even on the same work URL.
@@ -444,7 +497,7 @@ function App() {
 
   function retrySubmission(entry: Submission) {
     const path = workId ? `/api/works/${encodeURIComponent(workId)}/revise` : '/api/works';
-    return write(path, entry.data, workId ? 'revise' : 'create');
+    return write(path, entry.data, workId ? 'revise' : 'create', undefined, entry);
   }
 
   function dismissSubmission(entry: Submission) {
@@ -483,6 +536,7 @@ function App() {
           const target = recoveryTarget(entry.data, current);
           if (!target) return null;
           const disabled = target.mode === 'codex' && !available;
+          const missing = missingMaterials(entry.files);
           const description = `submission-${entry.requestId}`;
           return (
             <li key={entry.requestId}>
@@ -491,6 +545,8 @@ function App() {
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
                 </strong>
                 <p>{entry.data.instruction}</p>
+                {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
+                {missing && <span>请重新选择同一份材料后重试。</span>}
                 {target.message && <span>{target.message}</span>}
                 {disabled && <span>本机 Codex 暂不可用。</span>}
               </div>
@@ -499,7 +555,7 @@ function App() {
                   <button
                     type="button"
                     className="plain-link"
-                    disabled={disabled}
+                    disabled={disabled || missing}
                     aria-describedby={description}
                     onClick={() => retrySubmission(entry)}
                   >
@@ -573,6 +629,11 @@ function App() {
               )}
             </div>
           )}
+          {(unsavedFiles || unsavedSubmissions || unsavedDraft || unsavedRevisions) && (
+            <p role="status" className="notice notice-error">
+              此标签页无法保存草稿或提交记录。请先保留原稿，刷新后核对工作记录并重新选择材料。
+            </p>
+          )}
           {workId && recovery}
           <div className="action-feedback" role="status">
             {!dataError && feedback}
@@ -584,6 +645,7 @@ function App() {
                 detail={current}
                 navigate={navigate}
                 pending={currentStop && !currentStop.error ? 'cancel' : pending}
+                materials={materials}
                 onAction={onAction}
                 revision={revisions[current.current.id] ?? ''}
                 onRevision={(instruction) => saveRevision(current.current.id, instruction)}
@@ -602,6 +664,7 @@ function App() {
               unavailable={awaitingRead || !!readError}
               draft={draft}
               recovery={recovery}
+              materials={materials}
               onDraft={setDraft}
               pending={pending}
               navigate={navigate}
