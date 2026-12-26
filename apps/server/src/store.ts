@@ -247,7 +247,7 @@ export class Store {
       if(previous)return {run:this.getRun(id),decision:previous,replay:true};
       const run=this.getRun(id);
       if(run.state!=='waiting_review')throw new ApiError(409,'REVIEW_UNAVAILABLE','仅待审核 Run 可提交决定');
-      if(request.decision==='accept')this.assertResourcesAvailable();
+      if(request.decision!=='reject')this.assertResourcesAvailable();
       this.db.prepare('INSERT INTO review_decisions VALUES (?,?,?,?,?,?,?)').run(id,request.decision,request.package_id,request.package_sha256,request.request_id,request.note,now());
       this.event(id,'review.decided',request);
       this.db.prepare("UPDATE runs SET state='completed',phase='complete',finished_at=?,terminal_reason=? WHERE id=?").run(now(),`review_${request.decision}`,id);

@@ -4,6 +4,7 @@ export type WorkState =
   | 'ready'
   | 'accepted'
   | 'rejected'
+  | 'retained'
   | 'failed'
   | 'cancelled'
   | 'interrupted';

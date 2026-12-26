@@ -221,7 +221,7 @@ export class WorkService {
       notice = '这次工作使用的本机配置已变化。你仍可查看历史，暂时无法操作这份成果。';
     } else if (run.terminal_reason === 'work_result_missing') {
       notice = '没有收到正文或文件，请换个说法后重试。';
-    } else if (['ready', 'accepted', 'rejected'].includes(attempt.state) && !result) {
+    } else if (['ready', 'accepted', 'rejected', 'retained'].includes(attempt.state) && !result) {
       notice = '本次成果暂时无法读取，请保留记录并检查本机成果。';
     } else if (run.state === 'waiting_review') {
       notice =
@@ -316,7 +316,7 @@ export class WorkService {
         const parentRunId = revisionSource(this.recent(work.runs, view.result));
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
-          await this.review(view, request, 'reject', input.instruction!);
+          await this.review(view, request, 'revise', input.instruction!);
           this.assertStart(mode);
         }
         const task = this.records.revise(work.task, {
@@ -530,7 +530,7 @@ export class WorkService {
     return run;
   }
 
-  private review(view: WorkView, request: WorkRequest, decision: 'accept' | 'reject', note = '') {
+  private review(view: WorkView, request: WorkRequest, decision: 'accept' | 'reject' | 'revise', note = '') {
     if (!view.pkg) throw unavailable();
     return this.real.review(view.run.id, {
       request_id: request.operation_id,

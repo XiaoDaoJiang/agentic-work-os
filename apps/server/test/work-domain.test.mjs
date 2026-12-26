@@ -75,7 +75,13 @@ test('W5 only the newest readable version can supply a revision', () => {
 
 test('W6 an undecided version needs a human decision and a real result stays bound to its package', () => {
   assert.equal(attemptState('waiting_review', false, null), 'ready');
-  assert.equal(attemptState('succeeded', true, 'revise'), 'rejected');
+  assert.equal(attemptState('succeeded', true, 'revise'), 'retained');
+  assert.equal(attemptState('completed', false, 'revise'), 'retained');
+  assert.equal(attemptState('succeeded', true, 'reject'), 'rejected');
+  const kept = { ...pending, state: 'retained', decided: pkg, active: null, latestId: 'third' };
+  assert.deepEqual(inspectAttempt(kept).result, answer);
+  assert.deepEqual(workActions(kept), []);
+  assert.equal(inspectAttempt({ ...kept, decided: undefined }).result, null);
   assert.equal(attemptState('succeeded', false, null), 'failed');
   assert.equal(attemptState('completed', false, null), 'failed');
   assert.equal(attemptState('completed', false, 'accept'), 'accepted');

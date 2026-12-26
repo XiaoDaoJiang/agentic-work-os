@@ -74,7 +74,7 @@ test('W2 W6 W8 demo versions and decisions survive reopening and requests replay
   const updated = await settled(work, id);
   assert.deepEqual(
     updated.history.map((attempt) => attempt.state),
-    ['rejected', 'ready'],
+    ['retained', 'ready'],
   );
   assert.equal(updated.result.summary, '拟一份周末行程 / 留出休息时间');
   assert.equal(second.current.id, updated.current.id);
@@ -86,6 +86,7 @@ test('W2 W6 W8 demo versions and decisions survive reopening and requests replay
   ({ work, store } = reopen());
   const current = await work.detail(id);
   assert.equal(current.current.state, 'accepted');
+  assert.equal(current.history[0].state, 'retained');
   assert.ok(current.work.archivedAt);
   assert.equal(store.getReviewDecision(current.current.id), null);
   assert.notEqual(store.getTask(id).state, 'done');
@@ -95,6 +96,33 @@ test('W2 W6 W8 demo versions and decisions survive reopening and requests replay
   assert.equal(restored.work.archivedAt, null);
   assert.deepEqual(restored.history, current.history);
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
+});
+
+test('W6 legacy demo revisions remain rejected while new requests preserve drafts', async (t) => {
+  const { reopen } = fixture(t);
+  const { work, store } = reopen();
+  const first = await work.create({ mode: 'demo', instruction: '画一只猫', requestId: randomUUID() });
+  const id = first.work.id;
+  await settled(work, id);
+  store.db
+    .prepare(
+      `INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json, completed_at)
+       VALUES (?,?,?,'revise',?,?,?)`,
+    )
+    .run(randomUUID(), randomUUID(), id, first.current.id, '{}', 'before');
+  assert.throws(() => store.db.exec('UPDATE work_requests SET retain_prior=1'), /immutable/);
+  const restored = reopen().work;
+  assert.equal((await restored.detail(id)).current.state, 'rejected');
+  const second = await restored.change(id, 'revise', change(first.current, { instruction: '画两只猫' }));
+  await settled(restored, id);
+  await restored.change(id, 'revise', change(second.current, { instruction: '画三只猫' }));
+  const final = await settled(restored, id);
+  assert.deepEqual(
+    final.history.map((entry) => entry.state),
+    ['rejected', 'retained', 'ready'],
+  );
+  await restored.change(id, 'reject', change(final.current));
+  assert.equal((await restored.detail(id)).current.state, 'rejected');
 });
 
 test('W1 W2 identical goals are separate work unless the original request is replayed', async (t) => {
@@ -293,7 +321,7 @@ test('W5 a revision following cancellation and failure resumes from the most rec
   assert.equal(store.getRun(started.current.id).input_snapshot.task.work.parentRunId, first.current.id);
   assert.deepEqual(
     final.history.map((item) => item.state),
-    ['rejected', 'cancelled', 'failed', 'ready'],
+    ['retained', 'cancelled', 'failed', 'ready'],
   );
   assert.equal(final.result.summary, '设计一张卡片 / 换成蓝色');
 });
@@ -479,12 +507,24 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
 
   const revise = change(first.current, { packageHash: first.packageHash, instruction: '按文件名排序' });
   await assert.rejects(work.change(id, 'revise', revise), { code: 'REPOSITORY_UNAVAILABLE' });
-  assert.equal((await work.detail(id)).current.state, 'rejected');
+  assert.equal((await work.detail(id)).current.state, 'retained');
+  assert.equal(store.getReviewDecision(first.current.id).decision, 'revise');
+  assert.equal(store.getTask(id).state, 'ready');
   assert.equal(store.getReviewDecision(first.current.id).change_package_sha256, first.packageHash);
   ({ work, store } = reopen());
   const second = await work.change(id, 'revise', revise);
   assert.equal(second.current.state, 'ready');
   assert.equal(second.history.length, 2);
+  const retained = await work.detail(id, first.current.id);
+  assert.equal(retained.current.state, 'retained');
+  assert.equal(retained.result.summary, input.instruction);
+  assert.deepEqual(retained.actions, []);
+  await assert.rejects(
+    work.change(id, 'download', change(first.current, { packageHash: first.packageHash })),
+    {
+      code: 'WORK_ACTION_UNAVAILABLE',
+    },
+  );
   assert.equal(store.getRun(second.current.id).input_snapshot.task.work.parentRunId, first.current.id);
   assert.equal(store.getTask(id).goal, '整理样例文件');
   assert.equal((await work.change(id, 'revise', revise)).current.id, second.current.id);
@@ -526,6 +566,8 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   await work.change(id, 'reject', change(third.current, { packageHash: third.packageHash }));
+  assert.equal(store.getReviewDecision(third.current.id).decision, 'reject');
+  assert.equal((await work.detail(id)).current.state, 'rejected');
   const cleanup = change(second.current, { packageHash: second.packageHash });
   deliverySafe = false;
   await assert.rejects(work.change(id, 'cleanup', cleanup), { code: 'CHECK_FAILED' });

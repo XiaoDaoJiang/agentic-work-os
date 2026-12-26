@@ -17,9 +17,9 @@ export type Scenario = 'success' | 'failure' | 'cancel';
 export type Phase = 'prepare' | 'agent' | 'test' | 'review' | 'complete';
 export type RunState = 'running' | 'waiting_review' | 'completed' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
 export type ExecutionTerminal = 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
-export interface ReviewRequest {request_id:string; decision:'accept'|'reject'; package_id:string; package_sha256:string; note:string}
+export interface ReviewRequest {request_id:string; decision:'accept'|'reject'|'revise'; package_id:string; package_sha256:string; note:string}
 export interface Artifact {id:string; run_id:string; type:string; content_location:string; sha256:string; size:number; sealed_at:string}
-export interface ReviewDecision {run_id:string; request_id:string; decision:'accept'|'reject'; change_package_artifact_id:string; change_package_sha256:string; note:string; decided_at:string}
+export interface ReviewDecision {run_id:string; request_id:string; decision:ReviewRequest['decision']; change_package_artifact_id:string; change_package_sha256:string; note:string; decided_at:string}
 export interface ResourceCheck {operation_id:string; package_sha256:string; checked_at:string; resource_state:'safe'|'unknown'; drift:'clear'|'detected'|'unavailable'; replay:{base_revision:string;result_tree_hash:string}|null; reason:string}
 export interface ReviewContext {
   actions: ('accept' | 'reject' | 'download' | 'cleanup')[];

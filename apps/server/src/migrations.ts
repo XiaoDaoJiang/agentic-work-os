@@ -173,6 +173,39 @@ CREATE TRIGGER immutable_completed_work_request BEFORE UPDATE ON work_requests W
 BEGIN SELECT RAISE(ABORT,'completed work request is immutable'); END;
 CREATE TRIGGER immutable_work_request_delete BEFORE DELETE ON work_requests
 BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+` }, {version:8,name:'retain_work_revisions',sql:`
+ALTER TABLE work_requests ADD COLUMN retain_prior INTEGER NOT NULL DEFAULT 0
+  CHECK(retain_prior=0 OR (retain_prior=1 AND action='revise'));
+CREATE TRIGGER immutable_revision_intent BEFORE UPDATE OF retain_prior ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+CREATE TEMP TABLE prior_reviews AS SELECT * FROM review_decisions;
+DROP TABLE review_decisions;
+CREATE TABLE review_decisions(
+  run_id TEXT PRIMARY KEY REFERENCES runs(id),
+  decision TEXT NOT NULL CHECK(decision IN ('accept','reject','revise')),
+  change_package_artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+  change_package_sha256 TEXT NOT NULL,
+  request_id TEXT NOT NULL UNIQUE,
+  note TEXT NOT NULL,
+  decided_at TEXT NOT NULL
+) STRICT;
+INSERT INTO review_decisions SELECT * FROM prior_reviews;
+DROP TABLE prior_reviews;
+CREATE TRIGGER decision_package BEFORE INSERT ON review_decisions WHEN NOT EXISTS(
+  SELECT 1 FROM artifacts a JOIN runs r ON r.id=a.run_id
+  WHERE a.id=NEW.change_package_artifact_id AND a.run_id=NEW.run_id AND a.type='change_package'
+    AND a.sha256=NEW.change_package_sha256 AND r.state='waiting_review')
+BEGIN SELECT RAISE(ABORT,'decision requires same Run sealed package'); END;
+CREATE TRIGGER revision_request BEFORE INSERT ON review_decisions
+WHEN NEW.decision='revise' AND NOT EXISTS(
+  SELECT 1 FROM work_requests w JOIN runs r ON w.target_run_id=r.id AND w.task_id=r.task_id
+  WHERE w.target_run_id=NEW.run_id AND w.action='revise' AND w.operation_id=NEW.request_id
+    AND json_extract(r.input_snapshot,'$.task.work.mode')='codex')
+BEGIN SELECT RAISE(ABORT,'requires matching work revision'); END;
+CREATE TRIGGER immutable_review_decisions_update BEFORE UPDATE ON review_decisions
+BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
+CREATE TRIGGER immutable_review_decisions_delete BEFORE DELETE ON review_decisions
+BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
 ` }];
 
 export function migrate(db: DatabaseSync): void {

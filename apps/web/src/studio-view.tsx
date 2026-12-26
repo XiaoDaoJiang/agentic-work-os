@@ -76,6 +76,7 @@ const labels: Record<WorkState, string> = {
   ready: '未验收',
   accepted: '已验收',
   rejected: '已退回',
+  retained: '已保留',
   failed: '执行失败',
   cancelled: '已停止',
   interrupted: '已中断',
@@ -825,7 +826,7 @@ function Progress({
 const revisionLimit = 4000;
 
 function revisionNote(state: WorkState, demo: boolean) {
-  if (state === 'ready') return '提交后会退回这一版，保留原稿并开始新的一版。';
+  if (state === 'ready') return '提交后会保留原稿，开始新的一版。';
   if (state === 'accepted')
     return demo ? '提交后会另做一版，保留这一版和你的确认。' : '提交后会另做一版，保留这一版和你的验收决定。';
   return '提交后会按新要求再做一次，保留之前的记录。';
@@ -879,7 +880,7 @@ export function WorkView({
       ? history
           .slice(0, version - 1)
           .reverse()
-          .find(({ state }) => state === 'ready' || state === 'accepted' || state === 'rejected')
+          .find(({ state }) => ['ready', 'accepted', 'rejected', 'retained'].includes(state))
       : undefined;
 
   function closeRevision() {

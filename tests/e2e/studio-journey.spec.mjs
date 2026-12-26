@@ -21,7 +21,8 @@ test('a one-line work reopens with its original result, revision, and archive de
     const revise = page.getByRole('button', { name: '继续修改' });
     const editor = page.getByRole('textbox', { name: '这次想改什么？' });
     await revise.click();
-    await expect(editor).toHaveAccessibleDescription(/退回.*保留/);
+    await expect(editor).toHaveAccessibleDescription(/保留.*新的一版/);
+    await expect(editor).not.toHaveAccessibleDescription(/退回/);
     await expect(revise).toHaveCount(0);
     await expect(page.getByRole('button', { name: '确认演示' })).toHaveCount(0);
     await editor.fill(revision);
@@ -31,7 +32,7 @@ test('a one-line work reopens with its original result, revision, and archive de
     await expect(editor).toHaveValue(revision);
     await page.getByRole('button', { name: '开始修改（演示）' }).click();
     await expect(page.getByText(revision, { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText('已退回');
+    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText('已保留');
     await page.getByRole('button', { name: '确认演示' }).click();
     await expect(page.getByText('演示已确认', { exact: true }).first()).toBeVisible();
     await revise.click();
@@ -53,6 +54,8 @@ test('a one-line work reopens with its original result, revision, and archive de
     await page.getByRole('link', { name: '第 1 次', exact: false }).click();
     await page.getByText('工作要求', { exact: true }).click();
     await expect(page.getByText(goal, { exact: true }).last()).toBeVisible();
+    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText('已保留');
+    await expect(page.getByRole('main')).not.toContainText('已退回');
     await expect(page.getByRole('button', { name: '继续修改' })).toHaveCount(0);
     await page.goto(workUrl);
     await expect(page.getByText(revision, { exact: true })).toBeVisible();

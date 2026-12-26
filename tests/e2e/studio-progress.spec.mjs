@@ -266,7 +266,8 @@ for (const mode of ['demo', 'codex']) {
       await expect(page.getByRole('button', { name: '验收成果' })).toHaveCount(0);
       await expect(page.getByRole('main')).not.toContainText(previous);
       await page.getByRole('button', { name: '继续修改' }).click();
-      await expect(page.getByRole('textbox')).toHaveAccessibleDescription(/退回.*保留/);
+      await expect(page.getByRole('textbox')).toHaveAccessibleDescription(/保留.*新的一版/);
+      await expect(page.getByRole('textbox')).not.toHaveAccessibleDescription(/退回/);
     }
   });
 }

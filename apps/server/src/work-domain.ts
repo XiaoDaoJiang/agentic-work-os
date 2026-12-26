@@ -11,7 +11,8 @@ export function attemptState(state: RunState, demo: boolean, decision: Decision)
     if (!demo) return 'failed';
     if (!decision) return 'ready';
   } else if (state !== 'completed') return state;
-  else if (decision !== 'accept' && decision !== 'reject') return 'failed';
+  else if (!decision) return 'failed';
+  if (decision === 'revise') return 'retained';
   return decision === 'accept' ? 'accepted' : 'rejected';
 }
 
@@ -34,7 +35,7 @@ type Version = Pick<WorkOutput, 'result' | 'pkg'> & {
 };
 
 export function readableResult({ state, demo, result, pkg, decided }: Version): WorkResult | null {
-  if (state !== 'ready' && state !== 'accepted' && state !== 'rejected') return null;
+  if (!['ready', 'accepted', 'rejected', 'retained'].includes(state)) return null;
   if (!demo && (!pkg || (state !== 'ready' && !decided))) return null;
   if (decided && (pkg?.id !== decided.id || pkg.sha256 !== decided.sha256)) return null;
   if (typeof result?.summary !== 'string' || !Array.isArray(result.outputs)) return null;

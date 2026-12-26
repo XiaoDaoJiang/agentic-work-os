@@ -35,7 +35,8 @@ const workTasks = `
 const decision = `
   CASE r.execution_mode
     WHEN 'real' THEN d.decision
-    ELSE (SELECT action FROM work_requests AS cmd
+    ELSE (SELECT CASE WHEN cmd.action='revise' AND cmd.retain_prior=0 THEN 'reject' ELSE cmd.action END
+      FROM work_requests AS cmd
       WHERE target_run_id=r.id AND action IN ('accept','reject','revise')
       AND (completed_at IS NOT NULL OR (action='revise' AND EXISTS (SELECT 1 FROM runs WHERE request_id=cmd.operation_id)))
       ORDER BY cmd.rowid LIMIT 1)
@@ -66,9 +67,17 @@ export class WorkStore {
     input: string,
   ) {
     return this.store.db
-      .prepare(`INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json)
-      VALUES (?,?,?,?,?,?) RETURNING *`)
-      .get(id, randomUUID(), taskId, action, targetRunId, input) as unknown as WorkRequest;
+      .prepare(`INSERT INTO work_requests(request_id, operation_id, task_id, action, target_run_id, input_json, retain_prior)
+      VALUES (?,?,?,?,?,?,?) RETURNING *`)
+      .get(
+        id,
+        randomUUID(),
+        taskId,
+        action,
+        targetRunId,
+        input,
+        Number(action === 'revise'),
+      ) as unknown as WorkRequest;
   }
 
   create(id: string, work: WorkContext, input: string) {

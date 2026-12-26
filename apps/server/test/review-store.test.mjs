@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Store} from '../dist/store.js';
+import {parseReviewRequest} from '../dist/contracts.js';
 
 const input={goal:'Review fixture',definition_of_done:['Evidence remains immutable'],repository_path:process.cwd(),verification_draft:{command:'fixture',timeout_seconds:5}};
 function setup(t){const directory=mkdtempSync(join(tmpdir(),'workos-review-store-'));const store=new Store(join(directory,'state.sqlite'));t.after(()=>store.close());return {store,directory};}
@@ -17,6 +18,14 @@ function pending(store){
  store.enterReview(run.id,pkg,verification,{resource_state:'safe',resource_lock:'releasable'});
  return {task,run,pkg,request:{request_id:'decision-request',decision:'accept',package_id:pkg.id,package_sha256:pkg.sha256,note:''}};
 }
+test('W6 the internal revise decision is unavailable to code reviews',t=>{
+ const {store}=setup(t);const {run,request}=pending(store);
+ const revise={...request,decision:'revise'};
+ assert.throws(()=>parseReviewRequest(revise),{code:'INVALID_INPUT'});
+ assert.throws(()=>store.decideReview(run.id,revise),/work revision/);
+ assert.equal(store.getReviewDecision(run.id),null);
+ assert.equal(store.getRun(run.id).state,'waiting_review');
+});
 test('waiting review preserves business singleton and immutable evidence across restart',t=>{
  const {store}=setup(t);const {task,run}=pending(store);
  assert.equal(store.getRun(run.id).state,'waiting_review');assert.equal(store.getTask(task.id).state,'review');assert.equal(store.resourceLock(),null);
