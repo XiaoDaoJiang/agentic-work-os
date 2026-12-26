@@ -231,3 +231,42 @@ test('unknown resources block starts until recovery, without an automatic retry'
   await expect(page.getByRole('main')).not.toContainText('本机资源仍被锁定');
   expect(studio.posts).toHaveLength(0);
 });
+
+test('hidden work waits until visible to fetch the latest progress', async ({ page, studio }) => {
+  await page.clock.install();
+  await studio.open();
+  await expect(studio.cancel()).toBeEnabled();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const reads = [];
+  page.on('request', (request) => reads.push(new URL(request.url()).pathname));
+  studio.selected = detail('running', 2);
+  await page.clock.fastForward(6000);
+  await expect(page.getByText('准备独立工作目录')).toBeVisible();
+  expect(reads).toEqual([]);
+  const held = Promise.withResolvers();
+  await page.route(
+    '**/api/works/work_a',
+    async (route) => {
+      await held.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const resumed = page.waitForRequest('**/api/works/work_a');
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await resumed;
+  try {
+    await expect(studio.cancel()).toBeDisabled();
+  } finally {
+    held.resolve();
+  }
+  await expect(page.getByText('核对文件并保存成果')).toBeVisible();
+  await expect(studio.cancel()).toBeEnabled();
+  expect(studio.posts).toEqual([]);
+});

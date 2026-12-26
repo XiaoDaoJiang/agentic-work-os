@@ -1189,3 +1189,102 @@ for (const terminal of ['interrupted', 'succeeded']) test(`W1: failed Cancel ret
     expect(f.state.writes).toHaveLength(2);
   } finally {await f.close();}
 });
+
+test('a failed inventory request cannot leave a sibling in flight across retries', async ({page}) => {
+  const f = await fixture(page);
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let tasks = 0, overlap = false;
+  const pending = new Set();
+  page.on('request', request => {
+    if (new URL(request.url()).pathname !== '/api/tasks') return;
+    if (pending.size) overlap = true;
+    pending.add(request);
+    tasks++;
+  });
+  for (const event of ['requestfinished', 'requestfailed']) page.on(event, request => pending.delete(request));
+  await page.route('**/api/tasks', async route => {
+    started.resolve();
+    await held.promise;
+    await route.fallback();
+  }, {times: 1});
+  await page.route('**/api/runs', async route => {
+    await started.promise;
+    await route.abort();
+  }, {times: 1});
+  try {
+    await page.goto(f.service.origin + '/?view=code');
+    await expect(page.getByText(/暂时无法连接/)).toBeVisible();
+    await expect.poll(() => tasks).toBeGreaterThan(1);
+    await expect(taskButton(page, alpha.goal)).toBeVisible();
+    expect(overlap).toBe(false);
+    expect(f.state.writes).toEqual([]);
+  } finally {held.resolve(); await f.close();}
+});
+
+test('a late run list never removes the newly started attempt, even briefly', async ({page}) => {
+  const f = await startRequestFixture(page);
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const oldRuns = structuredClone(f.state.runs);
+  await page.route('**/api/runs', async route => {
+    started.resolve();
+    await held.promise;
+    await route.fulfill({json: oldRuns});
+  }, {times: 1});
+  try {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await started.promise;
+    await f.start.click();
+    const id = page.getByTestId('run-id');
+    await expect(id).toHaveText('fixture-start-1');
+    const original = await id.elementHandle();
+    const reads = f.state.reads;
+    held.resolve();
+    await expect.poll(() => f.state.reads).toBeGreaterThan(reads);
+    await expect(id).toHaveText('fixture-start-1');
+    expect(await original.evaluate(node => node.isConnected)).toBe(true);
+    expect(f.requests).toHaveLength(1);
+  } finally {held.resolve(); await f.close();}
+});
+
+test('hidden code tabs pause all polls and recover the current attempt on return', async ({page}) => {
+  const f = await runningFixture(page);
+  const reads = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/')) reads.push(path);
+  });
+  try {
+    await page.clock.install();
+    await page.goto(f.service.origin + '/#task=task-alpha&run=alpha-new');
+    await expect(page.getByTestId('historical-resource')).toContainText('unknown');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    reads.length = 0;
+    f.state.runs[0].state = 'cancelled';
+    f.state.lock = null;
+    await page.clock.fastForward(31000);
+    await expect(page.getByTestId('run-state')).toHaveText('Codex 执行中');
+    expect(reads).toEqual([]);
+    const held = Promise.withResolvers();
+    await page.route('**/api/activity', async route => {
+      await held.promise;
+      await route.fallback();
+    }, {times: 1});
+    const resumed = page.waitForRequest('**/api/activity');
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await resumed;
+    try {
+      await expect(page.getByTestId('current-resource')).toContainText('无法确认');
+      await expect(page.getByRole('button', {name: '请求取消 Codex'})).toBeEnabled();
+    } finally {held.resolve();}
+    await expect(page.getByTestId('run-state')).toHaveText('已确认取消');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});

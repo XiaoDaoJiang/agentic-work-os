@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
   WorkAction,
@@ -375,7 +375,7 @@ function FindWork({
   );
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   list,
   route,
   navigate,
@@ -449,7 +449,7 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});
 
 export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
   const works = list?.works.filter((work) => work.archivedAt) ?? [];

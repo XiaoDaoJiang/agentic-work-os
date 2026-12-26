@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   WorkAction,
@@ -12,6 +12,7 @@ import { saveResult } from './studio-content';
 import type { DownloadChoice } from './studio-content';
 import { Archive, Composer, Icon, Sidebar, WorkView, workTitle, type Draft } from './studio-view';
 import { readRoute, workHref } from './work-location';
+import { pollVisible } from './poll-visible';
 import './studio.css';
 
 interface Session {
@@ -172,6 +173,7 @@ function App() {
   const [submissions, setSubmissions] = useTabState('submissions', {}, submissionShape);
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
+  const [awaitingRead, setAwaitingRead] = useState(false);
   const [session, setSession] = useState<Session>();
   const [readError, setReadError] = useState('');
   const [detailError, setDetailError] = useState('');
@@ -198,7 +200,7 @@ function App() {
       : undefined;
   const listed = list?.works.find((work) => work.id === workId);
   const staleDetail = current && listed && listed.latestRunId !== current.work.latestRunId;
-  const refreshError = Boolean(detailError || readError || staleDetail);
+  const refreshError = Boolean(awaitingRead || detailError || readError || staleDetail);
   const currentStop =
     current?.current.state === 'running' &&
     stop?.workId === current.work.id &&
@@ -217,7 +219,7 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  function navigate(href: string) {
+  const navigate = useCallback((href: string) => {
     const url = new URL(href, window.location.href);
     if (url.search === window.location.search) {
       focusMain();
@@ -231,7 +233,7 @@ function App() {
     setActionError('');
     setFeedback('');
     setDetailError('');
-  }
+  }, []);
 
   useEffect(() => {
     function restoreRoute() {
@@ -293,47 +295,38 @@ function App() {
 
   useEffect(() => {
     const { workId, runId } = route;
-    const controller = new AbortController();
     const generation = reading.current;
-    const live = () => !controller.signal.aborted && generation === reading.current;
-    let timer: number | undefined;
     let displayed = '';
-    async function read() {
-      let delay = 4000;
-      try {
-        const options = { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) };
+    return pollVisible(
+      async (signal, resumed) => {
+        const live = () => !signal.aborted && generation === reading.current;
+        const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) };
         const next = await json<WorkList>('/api/works', options);
         if (!live()) return;
         setList(next);
         setReadError('');
         const selected = next.works.find((work) => work.id === workId);
         const version = JSON.stringify([selected, next.busy, next.activeWorkId]);
-        if (selected?.state === 'running') delay = 850;
-        if (workId && (version !== displayed || selected?.state === 'running')) {
+        if (workId && (resumed || version !== displayed || selected?.state === 'running')) {
           const value = await json<WorkDetail>(detailUrl(workId, runId), options);
           if (!live()) return;
           setDetail(value);
           setDetailError('');
           displayed = version;
         }
-      } catch (error) {
-        if (!live()) return;
+        setAwaitingRead(false);
+        if (selected?.state === 'running') return 850;
+        return workId || next.busy ? 4000 : 8000;
+      },
+      (error) => {
+        if (generation !== reading.current) return 0;
         displayed = '';
         if (workId) setDetailError(message(error));
         else setReadError(message(error));
-      }
-      if (live()) timer = window.setTimeout(read, delay);
-    }
-    const onVisible = () => {
-      if (!document.hidden) refreshData();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    void read();
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+        return 1000;
+      },
+      () => setAwaitingRead(true),
+    ).stop;
   }, [route, refresh]);
 
   async function write(
@@ -480,7 +473,7 @@ function App() {
   const dataError = detailError || readError || sessionError;
   const showRecovery = workId
     ? current && current.current.id === current.work.latestRunId && !refreshError
-    : !archive;
+    : !archive && !awaitingRead;
   const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
     <section className="recovery" aria-label="未确认的提交">
       <h2 aria-live="polite">{unconfirmed.length} 份提交尚未确认</h2>
@@ -606,7 +599,7 @@ function App() {
               list={list}
               available={available}
               sessionReady={!!session || !!sessionError}
-              unavailable={!!readError}
+              unavailable={awaitingRead || !!readError}
               draft={draft}
               recovery={recovery}
               onDraft={setDraft}

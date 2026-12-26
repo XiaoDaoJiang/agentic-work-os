@@ -7,22 +7,28 @@ import { readRoute, returnToWork } from './work-location';
 import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import { Appearance, Brand } from './appearance';
 import { DiffViewer } from './diff-viewer';
+import { pollVisible } from './poll-visible';
 import './style.css';
 
 const previousWork = returnToWork(readRoute());
 let sessionToken = '';
 type Capabilities = { real_execution: boolean; accept: boolean; codex_profile: { reason: string } };
+const checkingCapabilities: Capabilities = {real_execution: false, accept: false, codex_profile: {reason: '正在读取当前能力'}};
 let sessionRequest: Promise<Capabilities & { session_token: string }> | null = null;
 function readSession() {
-  sessionRequest ??= api<Capabilities & { session_token: string }>('/api/session')
+  sessionRequest ??= get<Capabilities & { session_token: string }>('/api/session')
     .then(session => { sessionToken = session.session_token; return session; })
     .finally(() => { sessionRequest = null; });
   return sessionRequest;
 }
-async function api<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
+function get<T>(path: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(10000);
+  return api<T>(path, 'GET', undefined, signal ? AbortSignal.any([signal, timeout]) : timeout);
+}
+async function api<T>(path: string, method: 'GET' | 'POST' | 'PATCH', value: unknown, signal?: AbortSignal): Promise<T> {
   if (method !== 'GET' && !sessionToken) await readSession();
   const response = await fetch(path, { method, cache: 'no-store',
-    ...(method === 'GET' ? { signal: AbortSignal.timeout(10000) } : {}),
+    signal,
     headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-WorkOS-Session': sessionToken },
     ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
   const data = await response.json();
@@ -116,21 +122,38 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
     {task && <p className="hint">修改只用于下一次运行，历史记录保留原来的要求。</p>}
   </fieldset></form>;
 }
+// Keep the last records visible while the first read after a pause is pending.
+type ReadStatus = 'pending' | 'current' | {error: string};
+const pauseRead = (status: ReadStatus) => status === 'current' ? 'pending' : status;
+
 function useReview(run?: Run) {
   const [context,setContext]=useState<ReviewContext|null>(null);
-  const [readError,setReadError]=useState('');
+  const [status, setStatus] = useState<ReadStatus>('pending');
   const id = run && canReadPackageRecord(run) ? run.id : null;
   const state = run?.state;
-  useEffect(()=>{
-    if(!id) return;
-    let stopped=false;let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{try{const next=await api<ReviewContext>(`/api/runs/${id}/review`);if(!stopped){setContext(next);setReadError('');}}catch(err){if(!stopped)setReadError(message(err));}finally{if(!stopped)timer=setTimeout(refresh,2000);}};
-    void refresh();return()=>{stopped=true;clearTimeout(timer);};
-  },[id,state]);
-  return {context,setContext,readError};
+  const poll = useRef<ReturnType<typeof pollVisible> | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    poll.current = pollVisible(async signal => {
+      const next = await get<ReviewContext>(`/api/runs/${id}/review`, signal);
+      if (signal.aborted) return;
+      setContext(next);
+      setStatus('current');
+      return 2000;
+    }, err => {
+      setStatus({error: message(err)});
+      return 1000;
+    }, () => setStatus(pauseRead));
+    return poll.current.stop;
+  }, [id, state]);
+  return {
+    context, stale: typeof status === 'object' || (!!context && status === 'pending'),
+    readError: typeof status === 'object' ? status.error : '',
+    refresh: () => poll.current?.refresh(),
+  };
 }
 function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
-  const {context,setContext,readError}=review;
+  const {context,readError}=review;
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [workspaceCleaned,setWorkspaceCleaned]=useState(false);
   const preview = useRef<HTMLDialogElement>(null);
@@ -138,7 +161,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
   const [previewOpen,setPreviewOpen] = useState(false);
   useEffect(()=>{if(previewOpen) preview.current?.showModal();},[previewOpen]);
   const pending=useRef<{decision:'accept'|'reject';request_id:string}|null>(null);
-  const currentRead=resourcesReady && !!context && !readError && (run.state==='completed')===!!context.decision;
+  const currentRead=resourcesReady && !!context && !review.stale && (run.state==='completed')===!!context.decision;
   const can = (action: ReviewContext['actions'][number]) =>
     currentRead && !busy && (!resourceLock || action === 'reject') && context.actions.includes(action);
   const canDownload = can('download');
@@ -146,7 +169,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     if(!context?.package || !can(decision)) return;
     setBusy(true);setError('');
     if(pending.current?.decision!==decision)pending.current={decision,request_id:crypto.randomUUID()};
-    try {const result=await api<{run:Run}>(`/api/runs/${run.id}/review`,'POST',{...pending.current,package_id:context.package.id,package_sha256:context.package.sha256,note:''});pending.current=null;onChanged(result.run);setContext(await api<ReviewContext>(`/api/runs/${run.id}/review`));}
+    try {const result=await api<{run:Run}>(`/api/runs/${run.id}/review`,'POST',{...pending.current,package_id:context.package.id,package_sha256:context.package.sha256,note:''});pending.current=null;onChanged(result.run);}
     catch(err){setError(message(err));}finally{setBusy(false);}
   }
   async function download() {
@@ -155,7 +178,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     try {if(!sessionToken)await readSession();
       const response=await fetch(`/api/runs/${run.id}/delivery`,{method:'POST',headers:{'Content-Type':'application/json','X-WorkOS-Session':sessionToken},body:'{}'});
       if(!response.ok){const failure=await response.json();if(failure.code==='LOCAL_SESSION_REQUIRED')sessionToken='';throw new Error(failure.message);}
-      const href=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=href;link.download=`${context?.package?.id??run.id}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(href),1000);setContext(await api<ReviewContext>(`/api/runs/${run.id}/review`));
+      const href=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=href;link.download=`${context?.package?.id??run.id}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(href),1000);await review.refresh();
     }catch(err){setError(message(err));}finally{setBusy(false);}
   }
   async function cleanupWorkspace() {
@@ -235,34 +258,30 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
   const uncertain = run?.state === 'failed' || run?.state === 'interrupted';
   useEffect(() => {
     if (!runId) return;
-    let stopped = false; let timer: ReturnType<typeof setTimeout>;
     let logsComplete = false;
-    const refresh = async () => {
-      const path = `/api/runs/${runId}`;
-      try {
-        const [history, entries, proof] = await Promise.all([
-          api<unknown>(path + '/facts'),
-          logsComplete ? [] : api<RunLog[]>(path + '/logs?after=' + cursor.current),
-          api<RunEvidence>(path + '/evidence'),
-        ]);
-        if (stopped) return;
-        if (entries.length) {
-          cursor.current = entries.at(-1)!.sequence;
-          setLogs(previous => previous.concat(entries));
-        }
-        setEvidence(proof);
-        setFacts(history);
-        setLoaded(true);
-        setError('');
-        if (!running && !uncertain) return;
-        logsComplete = !running;
-      } catch (err) {
-        if (stopped) return;
-        setError(message(err));
+    const path = `/api/runs/${runId}`;
+    return pollVisible(async signal => {
+      const [history, entries, proof] = await Promise.all([
+        get<unknown>(path + '/facts', signal),
+        logsComplete ? [] : get<RunLog[]>(path + '/logs?after=' + cursor.current, signal),
+        get<RunEvidence>(path + '/evidence', signal),
+      ]);
+      if (signal.aborted) return;
+      if (entries.length) {
+        cursor.current = entries.at(-1)!.sequence;
+        setLogs(previous => previous.concat(entries));
       }
-      timer = setTimeout(refresh, running ? 300 : 1000);
-    };
-    void refresh(); return () => { stopped = true; clearTimeout(timer); };
+      setEvidence(proof);
+      setFacts(history);
+      setLoaded(true);
+      setError('');
+      logsComplete = !running;
+      if (running) return 300;
+      if (uncertain) return 1000;
+    }, err => {
+      setError(message(err));
+      return running ? 300 : 1000;
+    }).stop;
   }, [runId, running, uncertain]);
   if (!run) return null;
   const selectedPhase = chosenPhase ?? run.phase;
@@ -299,7 +318,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     </section>}
     {loaded && !hasReview && (view==='概览'||view==='交付') && <>
       {(!evidence?.captures.length || !run.input_snapshot.verification) && <p className="hint">{!evidence?.captures.length?'未形成可读取变更证据。 ':''}{!run.input_snapshot.verification?'本次未执行验证。':''}</p>}
-      <UnreviewedPackage run={run} context={review.context} unavailable={!resourcesReady || !!review.readError}/>
+      <UnreviewedPackage run={run} context={review.context} unavailable={!resourcesReady || review.stale}/>
     </>}
     {(run.execution_mode === 'real' || view === '验证') && <section aria-label="验证证据" className="verification-evidence">
       <h3>本次验证</h3><VerificationSummary run={run} evidence={evidence} stale={!!error} main/>
@@ -320,14 +339,68 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     <nav className="phase-nav" aria-label="运行步骤">{phases.map(phase =>
       <button type="button" key={phase} aria-label={phaseLabels[phase]} aria-current={selectedPhase === phase ? 'step' : undefined}
         onClick={() => setPhase(phase)}>{phaseLabels[phase]}{!enabledPhases.includes(phase) && <small>未启用</small>}</button>)}</nav>
-    <StageInspection phase={selectedPhase} run={run} evidence={evidence} stale={!!error} context={review.context} reviewUnavailable={!resourcesReady || !!review.readError}/>
+    <StageInspection phase={selectedPhase} run={run} evidence={evidence} stale={!!error} context={review.context} reviewUnavailable={!resourcesReady || review.stale}/>
     {loaded&&<details><summary>本次历史执行事实</summary><pre>{JSON.stringify(facts,null,2)}</pre></details>}
     {run.input_snapshot.execution && <p className="hint">仅限可信的本地环境，独立工作副本不提供沙箱隔离。<br />基线 <code>{run.input_snapshot.execution.base_revision}</code><br />工作副本 <code>{run.input_snapshot.execution.workspace_path}</code></p>}
     <details><summary>不可变输入快照 · v1</summary><pre data-testid="snapshot">{JSON.stringify(run.input_snapshot, null, 2)}</pre></details>
   </section>;
 }
+type Activity = {lock: ResourceLock; activeWorkId: string | null};
+
+function useInventory() {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [activity, setActivity] = useState<Activity>();
+  const [status, setStatus] = useState<ReadStatus>('pending');
+  const poll = useRef<ReturnType<typeof pollVisible> | null>(null);
+  useEffect(() => {
+    poll.current = pollVisible(async signal => {
+      const [tasks, runs, activity] = await Promise.all([
+        get<Task[]>('/api/tasks', signal),
+        get<Run[]>('/api/runs', signal),
+        get<Activity>('/api/activity', signal),
+      ]);
+      if (signal.aborted) return;
+      setTasks(tasks);
+      setRuns(runs);
+      setActivity(activity);
+      setStatus('current');
+      if (activity.lock || runs.some(run => run.state === 'running')) return 300;
+      return tasks.length || activity.activeWorkId ? 1100 : 4000;
+    }, error => {
+      setStatus({error: `暂时无法连接本地服务：${message(error)}。记录保存在本地数据库；服务恢复后将继续读取。`});
+      return 300;
+    }, () => setStatus(pauseRead));
+    return poll.current.stop;
+  }, []);
+
+  function refresh() {
+    void poll.current?.refresh();
+  }
+  function savedTask(task: Task) {
+    setTasks(previous => [task, ...previous.filter(item => item.id !== task.id)]);
+    refresh();
+  }
+  function startedRun(run: Run) {
+    // A delayed start receipt may already have been overtaken by a poll.
+    setRuns(previous => previous.some(item => item.id === run.id) ? previous : [run, ...previous]);
+    refresh();
+  }
+  function reviewedRun(run: Run) {
+    setRuns(previous => previous.map(item => item.id === run.id ? run : item));
+    refresh();
+  }
+  return {
+    tasks, runs, activity, resourcesReady: status === 'current',
+    connectionError: typeof status === 'object' ? status.error : '',
+    savedTask, startedRun, reviewedRun, refresh,
+  };
+}
+
 function App() {
-  const [tasks, setTasks] = useState<Task[]>([]); const [runs, setRuns] = useState<Run[]>([]);
+  const {tasks, runs, activity, resourcesReady, connectionError, savedTask, startedRun, reviewedRun, refresh} = useInventory();
+  const {lock: resourceLock, activeWorkId} = activity ?? {lock: null, activeWorkId: null};
+  const loaded = !!activity;
   const [repositoryFilter, setRepositoryFilter] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -387,33 +460,24 @@ function App() {
     }
   }
   const [nextMode, setMode] = useState<Run['execution_mode']>('mock');
-  const [capabilities, setCapabilities] = useState<Capabilities>({ real_execution: false, accept:false, codex_profile: { reason: '正在读取当前能力' } });
-  const [activity, setActivity] = useState<{lock:ResourceLock; activeWorkId:string|null}>({lock:null,activeWorkId:null});
-  const {lock:resourceLock,activeWorkId}=activity;
-  const [loaded,setLoaded]=useState(false);
+  const [capabilities, setCapabilities] = useState<Capabilities>(checkingCapabilities);
   const [nextScenario, setScenario] = useState<Scenario>('success');
   const [notice, setNotice] = useState('');
-  const [connectionError, setConnectionError] = useState(''); const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, StartAttempt>>(() => new Map());
   useEffect(() => {
-    let stopped = false; let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try {
-        const [nextTasks, nextRuns, nextActivity] = await Promise.all([api<Task[]>('/api/tasks'), api<Run[]>('/api/runs'), api<typeof activity>('/api/activity')]);
-        if (!stopped) { setTasks(nextTasks); setRuns(nextRuns); setActivity(nextActivity);setLoaded(true); setConnectionError(''); }
-      } catch (err) { if (!stopped) setConnectionError(`暂时无法连接本地服务：${message(err)}。记录保存在本地数据库；服务恢复后将继续读取。`); }
-      finally { if (!stopped) timer = setTimeout(refresh, 300); }
-    };
-    void refresh(); return () => { stopped = true; clearTimeout(timer); };
-  }, []);
-  useEffect(() => {
-    let stopped = false; let timer: ReturnType<typeof setTimeout>;
-    const refresh = async (initial = false) => {
-      try { const next = await (initial ? readSession() : api<Capabilities>('/api/capabilities')); if (!stopped) setCapabilities(next); }
-      catch (err) { if (!stopped) setCapabilities({ real_execution: false, accept: false, codex_profile: { reason: `当前能力暂不可用：${message(err)}。稍后重新读取。` } }); }
-      finally { if (!stopped) timer = setTimeout(() => void refresh(), 30000); }
-    };
-    void refresh(true); return () => { stopped = true; clearTimeout(timer); };
+    let initial = true;
+    return pollVisible(async signal => {
+      const next = await (initial ? readSession() : get<Capabilities>('/api/capabilities', signal));
+      if (signal.aborted) return;
+      initial = false;
+      setCapabilities(next);
+      return 30000;
+    }, err => {
+      initial = false;
+      setCapabilities({real_execution: false, accept: false, codex_profile: {reason: `当前能力暂不可用：${message(err)}。稍后重新读取。`}});
+      return 30000;
+    }, () => setCapabilities(checkingCapabilities)).stop;
   }, []);
   const task = tasks.find(t => t.id === selection.taskId);
   const pendingStart = attempts.get(selection.taskId);
@@ -437,7 +501,6 @@ function App() {
       && ['failed', 'interrupted'].includes(latestRunByTask.get(item.id)?.state ?? ''))));
 
   const active = runs.find(r => r.state === 'running'||r.state==='waiting_review');
-  const resourcesReady=loaded&&!connectionError;
   const canStart = resourcesReady && !resourceLock && !active && !activeWorkId && !busy && !saving && !dirty &&
     (mode !== 'real' || capabilities.real_execution);
   const selectedLoading=!loaded&&!!(selection.taskId||selection.runId);
@@ -457,7 +520,7 @@ function App() {
     try {
       const result = await api<{ run: Run; replay: boolean }>(`/api/tasks/${request.taskId}/runs`, 'POST',
         request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) });
-      setRuns(old => [result.run, ...old.filter(r => r.id !== result.run.id)]);
+      startedRun(result.run);
       resolved();
       openAttempt(result.run.task_id, result.run.id);
       setNotice(result.replay ? '已找回上次的运行，没有重复启动' : result.run.execution_mode === 'mock' ? '已开始演示，未启动真实 Codex' : '已启动 Codex，结果尚未验证');
@@ -472,7 +535,9 @@ function App() {
   async function cancel() {
     if (!run || busy || run.state !== 'running') return '';
     setBusy(true); setError('');
-    try { const result = await api<Run>(`/api/runs/${run.id}/cancel`, 'POST', {}); setRuns(old => old.map(r => r.id === result.id && r.state === 'running' ? result : r));
+    try {
+      await api<Run>(`/api/runs/${run.id}/cancel`, 'POST', {});
+      refresh();
       return '已收到取消请求，停止未确认。';
     } catch (err) {
       return '尚未确认收到请求。可重新请求取消。' + message(err);
@@ -574,7 +639,7 @@ function App() {
               disabled={saving} onClick={() => !run ? goalField.current?.focus() : editorOpen ? navigation.closeEditor() : setEditorOpen(true)}>编辑下一次运行的任务输入</button>}
             <div id="task-editor" hidden={!!run && !editorOpen}>
               {(!run || editorOpen) && <TaskForm key={`${task?.id ?? 'new'}-${editorVersion}`} task={task} goalRef={goalField} onDirty={setDirty} onSaving={setSaving} onFailure={navigation.stay} onSaved={saved => {
-                setTasks(old => [saved, ...old.filter(t => t.id !== saved.id)]);
+                savedTask(saved);
                 setVerificationChoice(null);
                 focusAfter.current = {selection: {taskId: saved.id, runId: run?.id ?? ''}, target: 'edit'};
                 setEditorOpen(false);
@@ -591,7 +656,7 @@ function App() {
             <option value="">选择一次运行</option>
             {taskRuns.map(item => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString('zh-CN')} · v{item.input_snapshot.task.revision} · {stateLabel(item)} · {item.id}</option>)}
           </select></div>
-          {!selectedLoading&&!invalidSelection&&<RunDetail key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={changed=>setRuns(old=>old.map(item=>item.id===changed.id?changed:item))} />}
+          {!selectedLoading&&!invalidSelection&&<RunDetail key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={reviewedRun} />}
         </div>}
         <div className="attempt-tools">
           {runControl}
