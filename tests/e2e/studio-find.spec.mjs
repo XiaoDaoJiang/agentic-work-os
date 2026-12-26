@@ -129,6 +129,12 @@ test('active and actionable work stay in view and arrow navigation keeps the que
   const common = '推荐展览路线。' + '沿湖观景台'.repeat(8);
   works[1].title = common + 'Cafe\u0301 东馆 👩‍💻';
   works[2].title = common + 'Cafe\u0301 西馆 👩‍💻';
+  works[3].title = works[4].title = '重复会议记录';
+  works[3].distinction = '同名第 2 项';
+  works[4].distinction = '同名第 1 项';
+  works[5].title = works[6].title = '导览计划…图片';
+  works[5].distinction = '东馆游览…';
+  works[6].distinction = '西馆游览…';
   await page.route('**/api/works', (route) =>
     route.fulfill({ json: { works, examples: [], busy: true, activeWorkId: works[13].id } }),
   );
@@ -147,6 +153,11 @@ test('active and actionable work stay in view and arrow navigation keeps the que
   await expect(results.first()).toContainText('进行中');
   await query.fill('Café 东馆');
   await expect(results).toHaveCount(1);
+  await query.fill('重复会议记录');
+  await expect(results).toHaveText([/同名第 2 项/, /同名第 1 项/]);
+  await query.fill('导览计划 东馆');
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText('东馆');
   await query.fill('导览手册');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');

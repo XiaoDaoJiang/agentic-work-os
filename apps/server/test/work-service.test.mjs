@@ -111,6 +111,33 @@ test('long work titles keep distinct endings and never split a grapheme', async 
   }
 });
 
+test('only colliding summaries carry a short distinguishing excerpt or a stable number', async (t) => {
+  const { reopen } = fixture(t);
+  let { work } = reopen();
+  async function create(instruction) {
+    const value = await work.create({ mode: 'demo', instruction, requestId: randomUUID() });
+    return settled(work, value.work.id);
+  }
+  const plan = (hall) => '导览计划' + '展览'.repeat(30) + hall + '活动安排'.repeat(10);
+  const east = await create(plan('东馆'));
+  assert.deepEqual(work.list().works, [east.work]);
+  const west = await create(plan('西馆'));
+  const first = await create('重复会议记录');
+  const second = await create('重复会议记录');
+  const hint = (value) => work.list().works.find((row) => row.id === value.work.id).distinction;
+  assert.match(hint(east), /东馆/);
+  assert.match(hint(west), /西馆/);
+  assert.ok(hint(east).length <= 16);
+  assert.equal(hint(first), '同名第 1 项');
+  assert.equal(hint(second), '同名第 2 项');
+  await work.change(first.work.id, 'accept', change(first.current));
+  await work.change(first.work.id, 'archive', change(first.current));
+  ({ work } = reopen());
+  assert.equal(hint(first), '同名第 1 项');
+  assert.equal(hint(second), '同名第 2 项');
+  assert.equal((await work.detail(east.work.id)).current.instruction, plan('东馆'));
+});
+
 test('work summaries stay on the latest attempt even when timestamps tie and an older result is open', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
   const { work, store } = fixture(t).reopen();

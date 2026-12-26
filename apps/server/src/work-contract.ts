@@ -32,6 +32,7 @@ export interface WorkResult {
 export interface WorkSummary {
   id: string;
   title: string;
+  distinction?: string;
   mode: WorkMode;
   state: WorkState;
   updatedAt: string;

@@ -151,6 +151,13 @@ ul {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.record-distinction {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
 .record-meta {
   display: flex;
   align-items: center;

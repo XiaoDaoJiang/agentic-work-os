@@ -84,6 +84,32 @@ function summaryTitle(goal: string) {
   return title.slice(0, head.index) + '…' + title.slice(tail.index + tail.segment.length);
 }
 
+type ListEntry = { task: WorkTask; work: WorkSummary };
+
+function distinguishTitles(group: ListEntry[]) {
+  if (group.length < 2) return;
+  group.sort(
+    (a, b) => a.task.created_at.localeCompare(b.task.created_at) || a.work.id.localeCompare(b.work.id),
+  );
+  const goals = group.map(({ task }) => task.goal.replace(/\s+/g, ' ').normalize());
+  const first = goals[0] ?? '';
+  let offset = 0;
+  while (offset < first.length && goals.every((goal) => goal[offset] === first[offset])) offset++;
+
+  const hints = goals.map((goal) => {
+    if (offset >= goal.length) return '';
+    const segments = graphemes.segment(goal);
+    const start = segments.containing(offset).index;
+    if (start + 10 >= goal.length) return goal.slice(start);
+    return goal.slice(start, segments.containing(start + 10).index) + '…';
+  });
+  const numbered = new Set(hints).size !== group.length;
+  group.forEach(({ work }, index) => {
+    const number = numbered || !hints[index] ? `同名第 ${index + 1} 项` : '';
+    work.distinction = [hints[index], number].filter(Boolean).join(' · ');
+  });
+}
+
 function requestId(raw: unknown) {
   if (typeof raw !== 'string' || !requestPattern.test(raw)) throw invalid('需要 8–100 位请求 ID');
   return raw;
@@ -127,10 +153,17 @@ export class WorkService {
   list(): WorkList {
     const { busy, activeWorkId } = this.store.activity();
     const latestByTask = this.records.latestByTask();
+    const titles = new Map<string, ListEntry[]>();
     const works = this.records.tasks().flatMap((task) => {
       const latest = latestByTask.get(task.id);
-      return latest ? [this.summary(task, latest)] : [];
+      if (!latest) return [];
+      const work = this.summary(task, latest);
+      const group = titles.get(work.title) ?? [];
+      group.push({ task, work });
+      titles.set(work.title, group);
+      return [work];
     });
+    for (const group of titles.values()) distinguishTitles(group);
     works.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return {
       works,

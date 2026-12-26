@@ -135,6 +135,10 @@ function RecordName({ title, name }: { title: string; name: string }) {
   );
 }
 
+function Distinction({ work }: { work: WorkSummary }) {
+  return work.distinction && <span className="record-distinction">{work.distinction}</span>;
+}
+
 function dateLabel(date: string) {
   const value = new Date(date);
   return Number.isNaN(value.getTime()) ? '' : dateTime.format(value);
@@ -236,6 +240,7 @@ function FindWork({
         if (!words[0]) return true;
         const text = [
           work.title.normalize(),
+          work.distinction,
           stateLabel(work.state, work.mode),
           work.mode === 'demo' ? '演示' : '本机 Codex',
           work.archivedAt ? '已归档' : '',
@@ -349,7 +354,10 @@ function FindWork({
                 <Link href={workHref(work.id)} navigate={select} selected={work.id === current}>
                   <Icon name={work.archivedAt ? 'archive' : 'work'} />
                   <span className="find-name">
-                    <strong>{work.title}</strong>
+                    <strong>
+                      {work.title}
+                      <Distinction work={work} />
+                    </strong>
                     <small>
                       {work.id === current && <b>当前 · </b>}
                       {work.archivedAt ? '已归档 · ' : ''}
@@ -424,6 +432,7 @@ export function Sidebar({
             className="record-item"
           >
             <RecordName title={work.title} name={name} />
+            <Distinction work={work} />
             <span className="record-meta">
               {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
               {status(work.state, work.mode)}
@@ -459,7 +468,10 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
                   <Icon name="archive" />
                 </span>
                 <span className="archive-name">
-                  <strong title={work.title}>{name}</strong>
+                  <strong title={work.title}>
+                    {name}
+                    <Distinction work={work} />
+                  </strong>
                   <small>
                     {work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                     {work.archivedAt && dateLabel(work.archivedAt)} 归档
