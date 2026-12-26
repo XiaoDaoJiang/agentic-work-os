@@ -13,9 +13,10 @@
   "scripts": {
     "lint": "oxlint apps/server/src apps/server/test apps/web/src tests/e2e tools playwright.config.mjs",
     "lint:fix": "npm run lint -- --fix",
-    "fmt": "oxfmt \"apps/server/src/work-*.ts\" \"apps/web/src/studio*.{tsx,css}\" apps/web/src/theme.css tools/check.mjs tools/oxlint-work.mjs tools/test-quality.mjs .oxlintrc.json .oxfmtrc.json",
+    "fmt": "oxfmt \"apps/server/src/work-*.ts\" \"apps/web/src/studio*.{tsx,css}\" \"apps/web/src/{theme.css,appearance.tsx,diff-viewer.tsx,poll-visible.ts,work-location.ts}\" tools/check.mjs tools/oxlint-work.mjs tools/test-quality.mjs .oxlintrc.json .oxfmtrc.json",
     "fmt:check": "npm run fmt -- --check",
     "test:quality": "node --test tools/test-quality.mjs",
+    "spec": "npm run build:server && node --test apps/server/test/work-domain.test.mjs apps/server/test/work-service.test.mjs apps/server/test/work-journey.test.mjs",
     "build:server": "tsc -p apps/server/tsconfig.json",
     "typecheck": "tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "build": "npm run build:server && node tools/build-web.mjs",
