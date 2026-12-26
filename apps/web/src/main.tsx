@@ -141,6 +141,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
   const currentRead=resourcesReady && !!context && !readError && (run.state==='completed')===!!context.decision;
   const can = (action: ReviewContext['actions'][number]) =>
     currentRead && !busy && (!resourceLock || action === 'reject') && context.actions.includes(action);
+  const canDownload = can('download');
   async function decide(decision:'accept'|'reject') {
     if(!context?.package || !can(decision)) return;
     setBusy(true);setError('');
@@ -149,7 +150,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     catch(err){setError(message(err));}finally{setBusy(false);}
   }
   async function download() {
-    if(!can('download'))return;
+    if(!canDownload)return;
     setBusy(true);setError('');
     try {if(!sessionToken)await readSession();
       const response=await fetch(`/api/runs/${run.id}/delivery`,{method:'POST',headers:{'Content-Type':'application/json','X-WorkOS-Session':sessionToken},body:'{}'});
@@ -184,11 +185,19 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       : !can('accept')&&!context.blockers.length && <p className="warning">本次未开放接受权限，请检查当前环境和封存状态。</p>
     )}
     {context?.decision?<div className="review-decision"><strong data-testid="review-decision">{context.decision.decision==='accept'?'已接受交付物':'已拒绝本次结果'}</strong><p className="hint">{new Date(context.decision.decided_at).toLocaleString('zh-CN')} · 历史决定保持不变</p>
-      <p data-testid="review-next-step" className="notice">下一步 · {!currentRead?'等待读取恢复，当前审核与资源状态无法确认。':context.decision.decision==='reject'?'保留拒绝决定，调整任务后显式发起下一次尝试。':resourceLock?'先检查当前全局持锁对象，暂停交付物下载。':context.delivery_integrity?.value!=='healthy'?'当前交付物不可下载，保留接受记录并检查本地封存对象。':'查看当前完整性，检查并下载交付物。'}</p>
+      <p data-testid="review-next-step" className={currentRead && (context.decision.decision==='reject' || canDownload) ? 'notice' : 'warning'}>
+        下一步 · {!currentRead ? '等待读取恢复，当前审核与资源状态无法确认。'
+          : context.decision.decision==='reject' ? '保留拒绝决定，调整任务后显式发起下一次尝试。'
+          : resourceLock ? '先检查当前全局持锁对象，暂停交付物下载。'
+          : context.delivery_integrity?.value!=='healthy' ? '当前交付物不可下载，保留接受记录并检查本地封存对象。'
+          : busy ? '正在处理交付物，请稍候。'
+          : canDownload ? '查看当前完整性，检查并下载交付物。'
+          : '当前不可下载。下载权限恢复后可重试，历史接受记录不变。'}
+      </p>
       {context.delivery_integrity&&<p data-testid="delivery-integrity" className={!currentRead?'warning':context.delivery_integrity.value==='healthy'?'notice':'error'}>{!currentRead?'当前交付完整性无法确认。上次读取结果 · ':''}{(currentRead?{healthy:'当前封存对象完整',missing:'当前交付物缺失',corrupt:'当前交付物损坏'}:{healthy:'封存对象完整',missing:'交付物缺失',corrupt:'交付物损坏'})[context.delivery_integrity.value]}。接受记录不会因此改写。</p>}
       {context.decision.decision==='accept'&&<div className="review-actions">
         {context.package && <button type="button" ref={previewButton} onClick={()=>setPreviewOpen(true)}>预览交付物</button>}
-        <button type="button" className="primary" disabled={!can('download')} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
+        <button type="button" className="primary" disabled={!canDownload} onClick={()=>void download()}>{busy?'检查交付物…':'检查并下载交付物'}</button>
         <button type="button" disabled={workspaceCleaned||!can('cleanup')} onClick={()=>void cleanupWorkspace()}>{workspaceCleaned?'工作副本已清理':'清理工作副本'}</button>
         {previewOpen && <dialog className="delivery-preview" ref={preview} aria-label="交付物预览" onClose={()=>{setPreviewOpen(false);previewButton.current?.focus();}}>
           <h3>交付物预览</h3>

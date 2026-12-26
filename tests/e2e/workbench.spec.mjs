@@ -719,6 +719,40 @@ test('W3: freshly loaded review records cannot reopen decisions or delivery duri
   } finally {await f.close();}
 });
 
+test('W3: download guidance follows revoked and restored actions on a healthy accepted delivery', async ({page}, info) => {
+  const f = await fixture(page);
+  const accepted = frozenRun(seededRuns[1], 'verify-accepted', 'completed', 'complete');
+  f.state.runs[1] = accepted;
+  const review = sealedReview(accepted, true);
+  f.state.reviews[accepted.id] = review;
+  try {
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${accepted.id}`);
+    const next = page.getByTestId('review-next-step');
+    const download = page.getByRole('button', {name: '检查并下载交付物', exact: true});
+    await expect(download).toBeEnabled();
+    await expect(next).toContainText('检查并下载');
+    f.state.reviews[accepted.id] = {...review, actions: [], blockers: ['当前环境只允许查看历史']};
+    await expect(download).toBeDisabled();
+    await expect(page.getByRole('button', {name: '清理工作副本'})).toBeDisabled();
+    await expect(next).toContainText('当前不可下载');
+    await expect(next).not.toContainText('检查并下载');
+    await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
+    await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
+    for (const [width, height] of [[1280, 720], [1440, 900]]) {
+      await page.setViewportSize({width, height});
+      await next.evaluate(node => node.scrollIntoView({block: 'center'}));
+      await expect(next).toBeInViewport();
+      await expect(download).toBeInViewport();
+      await page.screenshot({path: info.outputPath(`permission-after-accept-${width}.png`)});
+    }
+    f.state.reviews[accepted.id] = {...review, actions: ['download']};
+    await expect(download).toBeEnabled();
+    await expect(next).toContainText('检查并下载');
+    await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
 test('W3: a different Run holds the lock while an accepted history stays readable, including later damage', async ({page}) => {
   const f = await fixture(page);
   const accepted = frozenRun(seededRuns[1], 'verify-frozen-after-lock', 'completed', 'complete');
