@@ -32,7 +32,7 @@ type Entry = { prompt: WorkInteraction; reply?: WorkReply };
 type Session = {
   workId: string;
   runId: string;
-  server: Server;
+  server?: Server;
   socket?: Socket;
   entries: Map<string, Entry>;
 };
@@ -79,7 +79,7 @@ export class WorkInteractions {
   async open(workId: string, runId: string, channel: string) {
     if (this.active) throw new Error('Interaction channel busy');
     const server = createServer();
-    const session: Session = { workId, runId, server, entries: new Map() };
+    const session: Session = { workId, runId, entries: new Map() };
     this.active = session;
     server.once('connection', (socket) => {
       if (this.active !== session) {
@@ -94,11 +94,13 @@ export class WorkInteractions {
       });
     });
     server.maxConnections = 1;
-    server.listen(interactionPipe(channel));
     try {
+      server.listen(interactionPipe(channel));
       await once(server, 'listening');
+      if (this.active === session) session.server = server;
+      else server.close();
     } catch (error) {
-      this.close(runId);
+      if (this.active === session) this.close(runId);
       throw error;
     }
   }
@@ -200,7 +202,7 @@ export class WorkInteractions {
     const session = this.active;
     if (!session || session.runId !== runId) return;
     this.active = undefined;
-    if (session.server.listening) session.server.close();
+    if (session.server?.listening) session.server.close();
     session.socket?.destroy();
     for (const entry of session.entries.values())
       if (entry.prompt.state === 'pending' || entry.prompt.state === 'submitted')

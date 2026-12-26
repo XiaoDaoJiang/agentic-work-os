@@ -41,7 +41,13 @@ async function launch(t, mode, channel) {
 }
 
 test('an unsupported confidential question never becomes an empty reply or a public prompt', async (t) => {
-  const child = await launch(t, 'secret');
+  const { WorkInteractions } = await import('../dist/work-interactions.js');
+  const channel = randomUUID();
+  const events = [];
+  const bridge = new WorkInteractions((...event) => events.push(event));
+  await bridge.open('work_synthetic', 'secret-run', channel);
+  t.after(() => bridge.close('secret-run'));
+  const child = await launch(t, 'secret', channel);
   const [code] = await child.closed;
   assert.equal(code, 1);
   assert.equal(
@@ -49,6 +55,16 @@ test('an unsupported confidential question never becomes an empty reply or a pub
     false,
   );
   assert.ok(!child.text().includes('不可显示的合成问题'));
+  assert.deepEqual(events, []);
+});
+
+test('closing a channel during startup never strands the stop operation', { timeout: 3000 }, async () => {
+  const { WorkInteractions } = await import('../dist/work-interactions.js');
+  const bridge = new WorkInteractions(() => assert.fail('no prompt was submitted'));
+  const opening = bridge.open('work_a', 'run_aborted', randomUUID());
+  bridge.close('run_aborted');
+  await opening;
+  assert.equal(bridge.view('run_aborted'), undefined);
 });
 
 test('two simultaneous questions and one permission reach only their own native callbacks', async (t) => {

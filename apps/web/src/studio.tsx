@@ -17,6 +17,7 @@ import type {
   WorkInput,
   WorkList,
   WorkResult,
+  WorkReply,
 } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import {
@@ -564,6 +565,20 @@ function App() {
     main.current?.focus({ preventScroll: true });
   }
 
+  async function respond(reply: WorkReply) {
+    if (!current || reply.runId !== current.current.id || refreshError) throw new Error('当前工作已变化');
+    const snapshot = navigation.current;
+    const session = await openSession();
+    if (snapshot !== navigation.current) throw new Error('当前工作已变化');
+    await json('/api/works/' + encodeURIComponent(current.work.id) + '/respond', {
+      method: 'POST',
+      signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': session.session_token },
+      body: JSON.stringify(reply),
+    });
+    if (snapshot === navigation.current) refreshData();
+  }
+
   function onAction(action: WorkAction, instruction?: string, choice?: DownloadChoice) {
     if (refreshError || !current?.actions.includes(action)) return;
     const data: Omit<WorkChange, 'requestId'> = {
@@ -732,6 +747,7 @@ function App() {
                 pending={currentStop && !currentStop.error ? 'cancel' : pending}
                 materials={materials}
                 onAction={onAction}
+                onRespond={respond}
                 revision={revisions[current.current.id] ?? ''}
                 options={revisionOptions[current.current.id] ?? {}}
                 onOptions={(changes) =>

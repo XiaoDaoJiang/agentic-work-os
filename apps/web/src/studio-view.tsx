@@ -14,6 +14,7 @@ import type {
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
 import { HandoffPanel, type HandoffLoader } from './studio-handoff';
+import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
 import { exampleEdit } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
 import { ResultComparison, ResultContent } from './studio-content';
@@ -854,6 +855,7 @@ export function Composer({
         </div>
         {!list && <p className="loading-note">正在读取示例…</p>}
       </section>
+      <TryQuestions />
     </section>
   );
 }
@@ -1126,6 +1128,7 @@ export function WorkView({
   detail,
   loadHandoff,
   organize,
+  onRespond,
   navigate,
   pending,
   onAction,
@@ -1139,6 +1142,7 @@ export function WorkView({
   detail: WorkDetail;
   loadHandoff: HandoffLoader;
   organize: ReactNode;
+  onRespond: Respond;
   navigate: Navigate;
   pending?: string;
   onAction: RunAction;
@@ -1292,6 +1296,14 @@ export function WorkView({
                   </button>
                 )
               }
+            />
+          )}
+          {running && latest && detail.interactions && (
+            <InteractionPanel
+              view={detail.interactions}
+              runId={current.id}
+              disabled={busy}
+              respond={onRespond}
             />
           )}
           {running && latest && (
