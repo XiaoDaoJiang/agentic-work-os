@@ -13,7 +13,6 @@ import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
 import { WorkLinks } from './work-links.js';
 import { parseHandoffQuery } from './work-handoff.js';
-import { WorkOrganization } from './work-organization.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
 
 const maxBodyBytes = 32 * 1024;
@@ -74,7 +73,7 @@ export async function createApplication(options: ApplicationOptions) {
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
     examples, demoResult, demoSteps
   });
-  const organization = new WorkOrganization(store, works);
+  const organization = works.organization;
   const links = new WorkLinks(works, organization);
   const capabilities = () => {
     const access = options.diagnostic
@@ -161,6 +160,10 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (workMatch?.[2] === 'practices' && (method === 'GET' || method === 'POST')) {
+      const id=workMatch[1]!;
+      send(res,200,method==='GET'?works.practices.list(id):works.practices.update(id,await readJson(req)));return;
+    }
     if (workMatch?.[2] === 'organization' && (method === 'GET' || method === 'POST')) {
       const id = workMatch[1]!;
       send(res, 200, method === 'GET' ? await organization.inspect(id) : await organization.update(id, await readJson(req)));

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { Store } from './store.js';
-import type { WorkAction, WorkContext, WorkResult } from './work-contract.js';
+import type { PracticeRating, WorkAction, WorkContext, WorkResult } from './work-contract.js';
 
 export interface WorkRequest {
   request_id: string;
@@ -15,6 +15,7 @@ export interface WorkRequest {
 
 export type WorkTask = Task & { work: WorkContext; archivedAt: string | null; changedAt: string | null };
 export type WorkRun = Run & {
+  rating: PracticeRating | null;
   decision: 'accept' | 'reject' | 'revise' | null;
   decidedPackageId: string | null;
   decidedHash: string | null;
@@ -136,6 +137,10 @@ export class WorkStore {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
       this.store.insertTask(taskId, { goal: work.instruction, work });
+      if (work.practice?.project)
+        this.store.db
+          .prepare("INSERT INTO work_organization VALUES (?,NULL,?,'[]','[]',1)")
+          .run(taskId, work.practice.project);
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }
@@ -169,7 +174,8 @@ export class WorkStore {
   runs(taskId: string): WorkRun[] {
     return this.store.db
       .prepare(`SELECT r.*, ${decision}, d.change_package_artifact_id AS decidedPackageId,
-        d.change_package_sha256 AS decidedHash ${runsWithDecisions} WHERE r.task_id=? ORDER BY r.rowid`)
+        d.change_package_sha256 AS decidedHash, f.rating ${runsWithDecisions}
+        LEFT JOIN work_practice_feedback f ON f.run_id=r.id WHERE r.task_id=? ORDER BY r.rowid`)
       .all(taskId)
       .map((row) => this.store.run(row) as WorkRun);
   }

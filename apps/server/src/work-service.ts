@@ -3,6 +3,8 @@ import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
 import { projectHandoff } from './work-handoff.js';
 import type { Store } from './store.js';
+import { WorkOrganization } from './work-organization.js';
+import { WorkPractices } from './work-practices.js';
 import type {
   WorkAction,
   WorkAttempt,
@@ -135,6 +137,12 @@ function requirementsText(text: unknown) {
   return text.trim();
 }
 
+function practiceRef(practiceId: unknown) {
+  if (practiceId === undefined) return {};
+  if (typeof practiceId !== 'string' || !requestPattern.test(practiceId)) throw invalid('请选择有效的做法。');
+  return { practiceId };
+}
+
 function parseRevision(value: Record<string, unknown>) {
   const { sourceRunId, requirements, once } = value;
   if (sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !requestPattern.test(sourceRunId)))
@@ -146,6 +154,7 @@ function parseRevision(value: Record<string, unknown>) {
     ...(sourceRunId ? { sourceRunId } : {}),
     ...(requirements !== undefined ? { requirements: requirementsText(requirements) } : {}),
     ...(once ? { once: true as const } : {}),
+    ...practiceRef(value.practiceId),
   };
 }
 
@@ -154,7 +163,9 @@ function parseChange(action: WorkAction, raw: unknown): WorkChange {
     'runId',
     'requestId',
     'packageHash',
-    ...(action === 'revise' ? ['instruction', 'materials', 'sourceRunId', 'requirements', 'once'] : []),
+    ...(action === 'revise'
+      ? ['instruction', 'materials', 'sourceRunId', 'requirements', 'once', 'practiceId']
+      : []),
   ]);
   if (typeof value.runId !== 'string' || !requestPattern.test(value.runId)) throw invalid('请选择工作尝试');
   if (
@@ -172,6 +183,8 @@ function parseChange(action: WorkAction, raw: unknown): WorkChange {
 }
 
 export class WorkService {
+  readonly organization: WorkOrganization;
+  readonly practices: WorkPractices;
   private readonly records: WorkStore;
   private pending?: { requestId: string; key: string; response: Promise<WorkDetail | WorkResult> };
 
@@ -184,6 +197,14 @@ export class WorkService {
     this.records = new WorkStore(store);
     this.execution = new WorkExecution(store, this.records, ...drivers);
     this.examples = drivers[2].examples;
+    this.organization = new WorkOrganization(store, this);
+    this.practices = new WorkPractices(store, this.organization, (id, runId) => {
+      const work = this.load(id, runId);
+      const view = this.view(work);
+      if (view.attempt.state !== 'accepted' || !view.result || !view.actions.includes('download')) return;
+      const { mode, title } = this.summary(work.task, work.latest);
+      return { mode, title, version: work.runs.indexOf(work.run) + 1 };
+    });
   }
 
   matchingGoals(query: string) {
@@ -282,7 +303,7 @@ export class WorkService {
   }
 
   async create(raw: unknown): Promise<WorkDetail> {
-    const value = fields(raw, ['mode', 'instruction', 'requestId', 'exampleId', 'materials']);
+    const value = fields(raw, ['mode', 'instruction', 'requestId', 'exampleId', 'materials', 'practiceId']);
     if (value.mode !== 'demo' && value.mode !== 'codex') throw invalid('请选择一种运行模式');
     if (value.exampleId !== undefined && typeof value.exampleId !== 'string') throw invalid('示例不合法');
     const text = instruction(value.instruction);
@@ -297,6 +318,7 @@ export class WorkService {
       requestId: requestId(value.requestId),
       ...(example ? { exampleId: example.id } : {}),
       ...readMaterials(value.materials),
+      ...practiceRef(value.practiceId),
     };
     if (input.materials && input.mode === 'demo')
       throw invalid('演示不能读取材料，请移除材料或选择本机 Codex。');
@@ -307,10 +329,11 @@ export class WorkService {
         const replay = this.records.replayRun(request);
         if (replay) return this.detail(request.task_id, replay);
       }
+      const practice = input.practiceId ? this.practices.resolve(input.practiceId, input.mode) : undefined;
       this.execution.assertStart(input.mode);
       if (!request) {
-        const { requestId, materials: _materials, ...work } = input;
-        request = this.records.create(requestId, work, payload);
+        const { requestId, materials: _materials, practiceId: _practiceId, ...work } = input;
+        request = this.records.create(requestId, { ...work, ...(practice ? { practice } : {}) }, payload);
       }
       const started = await this.execution.start(this.store.getTask(request.task_id), request);
       return this.detail(started.task_id, started.id);
@@ -356,15 +379,20 @@ export class WorkService {
         const requirements =
           input.requirements ??
           requirementsText(nextRequirements(work.task.goal, run.input_snapshot.task.work!));
+        const practice = input.practiceId
+          ? this.practices.resolve(input.practiceId, work.task.work.mode, id)
+          : undefined;
         request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
           await view.apply('revise', request, input.instruction!);
           this.execution.assertStart(mode);
+          if (practice) this.practices.resolve(practice.id, mode, id);
         }
         const task = this.records.revise(work.task, {
           mode,
           instruction: input.instruction!,
+          ...(practice ? { practice } : {}),
           ...(requirements ? { requirements } : {}),
           ...(input.once ? { once: input.once } : {}),
           ...(exampleId ? { exampleId } : {}),
@@ -443,13 +471,15 @@ export class WorkService {
   }
 
   private attempt(run: WorkRun): WorkAttempt {
-    const { instruction, parentRunId, requirements, once } = run.input_snapshot.task.work!;
+    const { instruction, parentRunId, requirements, once, practice } = run.input_snapshot.task.work!;
     return {
       id: run.id,
       instruction,
       ...(parentRunId ? { parentRunId } : {}),
       ...(requirements ? { requirements } : {}),
       ...(once ? { once } : {}),
+      ...(practice ? { practice } : {}),
+      ...(run.rating ? { rating: run.rating } : {}),
       state: attemptState(run.state, run.execution_mode === 'mock', run.decision),
       createdAt: run.created_at,
       finishedAt: run.finished_at,

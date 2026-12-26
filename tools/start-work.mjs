@@ -22,7 +22,7 @@ async function alreadyRunning() {
       signal: AbortSignal.timeout(1200),
     });
     const health = await response.json();
-    return health.status === 'ok' && health.execution_mode === 'mock' && health.schema_version === 10;
+    return health.status === 'ok' && health.execution_mode === 'mock' && health.schema_version === 11;
   } catch {
     return false;
   }

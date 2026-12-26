@@ -229,6 +229,20 @@ CREATE INDEX work_backlinks ON work_references(to_work_id);
 DROP INDEX one_active_run;
 CREATE UNIQUE INDEX one_running_run ON runs((1)) WHERE state='running';
 CREATE UNIQUE INDEX one_open_run_per_task ON runs(task_id) WHERE state IN ('running','waiting_review');
+` }, {version:11,name:'work_practices',sql:`
+CREATE TABLE work_practices(
+  id TEXT PRIMARY KEY,
+  source_run_id TEXT NOT NULL REFERENCES runs(id),
+  project TEXT NOT NULL,
+  text TEXT NOT NULL,
+  disabled_at TEXT,
+  UNIQUE(source_run_id,project,text)
+) STRICT;
+CREATE INDEX practices_by_project ON work_practices(project);
+CREATE TABLE work_practice_feedback(
+  run_id TEXT PRIMARY KEY REFERENCES runs(id),
+  rating TEXT NOT NULL CHECK(rating IN ('helpful','neutral','harmful'))
+) STRICT;
 ` }];
 
 export function migrate(db: DatabaseSync): void {

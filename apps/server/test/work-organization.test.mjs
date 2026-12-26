@@ -64,11 +64,11 @@ test('W1 W8 v8 work gains grouping without changing its goal, revision or decisi
   await first.close();
   const db = new DatabaseSync(databasePath);
   db.exec(
-    "DROP INDEX one_running_run; DROP INDEX one_open_run_per_task; CREATE UNIQUE INDEX one_active_run ON runs((1)) WHERE state IN ('running','waiting_review'); DROP TABLE IF EXISTS work_references; DROP TABLE IF EXISTS work_organization; DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8",
+    "DROP INDEX one_running_run; DROP INDEX one_open_run_per_task; CREATE UNIQUE INDEX one_active_run ON runs((1)) WHERE state IN ('running','waiting_review'); DROP TABLE work_practice_feedback; DROP TABLE work_practices; DROP TABLE IF EXISTS work_references; DROP TABLE IF EXISTS work_organization; DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8",
   );
   db.close();
   const next = await start();
-  assert.equal(next.store.schemaVersion(), 10);
+  assert.equal(next.store.schemaVersion(), 11);
   assert.deepEqual(next.store.getTask(work.id), task);
   assert.deepEqual(await request(path), accepted);
   assert.equal(next.store.db.prepare('SELECT COUNT(*) AS n FROM work_organization').get().n, 0);
@@ -165,4 +165,106 @@ test('W7 W8 references pin a specific readable version, explicitly permit cross 
   assert.deepEqual(await revoked.references(source), []);
   assert.deepEqual((await revoked.inspect(source)).references, []);
   assert.deepEqual((await request(path, { revision: 1, remove: ref })).references, []);
+});
+
+test('W2 W5 W6 W7 practices need a deliberate choice, a readable source and the same project', async (t) => {
+  const { start, request, create } = setup(t);
+  const app = await start();
+  const source = await create('研发周报');
+  const target = await create('研发周报');
+  const poster = await create('活动海报');
+  const path = (item) => '/works/' + item.work.id;
+  const practices = (item) => path(item) + '/practices';
+  const change = (item) => ({ runId: item.current.id, requestId: randomUUID(), packageHash: null });
+  const assign = (item, project, revision = 0) =>
+    request(path(item) + '/organization', {
+      parentId: null,
+      project,
+      tags: [],
+      directories: ['共用素材'],
+      revision,
+    });
+  const text = '每项附依据，缺失时写待核对';
+  const save = { action: 'save', runId: source.current.id, text };
+  await request(practices(source), save, 409);
+  await request(path(source) + '/accept', change(source));
+  assert.deepEqual((await request(practices(source))).choices, []);
+  await request(practices(source), { ...save, text: '  ' }, 400);
+  const local = await request(practices(source), save);
+  assert.equal(local.choices.length, 1);
+  const another = { mode: 'demo', requestId: randomUUID(), instruction: '下周周报' };
+  await request('/works', { ...another, practiceId: local.choices[0].id }, 409);
+  assert.deepEqual((await request(practices(target))).choices, []);
+  await assign(source, '研发');
+  await assign(target, '研发');
+  await assign(poster, '宣传');
+  assert.deepEqual((await request(practices(target))).choices, []);
+  const saved = await request(practices(source), save);
+  assert.deepEqual(await request(practices(source), save), saved);
+  const [practice] = saved.choices;
+  assert.equal(practice.sourceRunId, source.current.id);
+  assert.equal(practice.text, text);
+  await request('/works', { ...another, mode: 'codex', practiceId: practice.id }, 409);
+  const reused = await request('/works', { ...another, practiceId: practice.id }, 201);
+  assert.equal(reused.current.practice.id, practice.id);
+  assert.equal((await request(path(reused) + '/organization')).project, '研发');
+  for (let tries = 0; tries < 100 && (await request(path(reused))).current.state === 'running'; tries++)
+    await delay(10);
+  assert.deepEqual((await request(practices(target))).choices, [practice]);
+  assert.equal((await request(practices(poster))).choices.length, 0);
+  const revise = { ...change(target), instruction: '只写结论', practiceId: practice.id };
+  await request(path(poster) + '/revise', { ...revise, ...change(poster) }, 409);
+  await request(path(target) + '/revise', { ...revise, practice: { text: '换成另一条' } }, 400);
+  await request(practices(target), { action: 'disable', practiceId: practice.id }, 409);
+  await request(practices(target), { action: 'rate', runId: target.current.id, rating: 'helpful' }, 409);
+  await request(path(source) + '/revise', { ...change(source), instruction: '不动原版' });
+  for (let tries = 0; tries < 100 && (await request(path(source))).current.state === 'running'; tries++)
+    await delay(10);
+  const next = await request(path(target) + '/revise', revise);
+  const runId = next.current.id;
+  assert.equal(next.current.practice.id, practice.id);
+  const snapshot = app.store.getRun(runId).input_snapshot.task;
+  assert.equal(snapshot.work.practice.text, text);
+  assert.equal(snapshot.work.practice.sourceRunId, source.current.id);
+  assert.ok(!snapshot.work.requirements);
+  const { workPrompt } = await import('../dist/work-output.js');
+  assert.match(workPrompt(snapshot), /每项附依据/);
+  await request(path(target) + '/revise', { ...revise, practiceId: randomUUID() }, 409);
+  let final;
+  for (let tries = 0; tries < 100; tries++) {
+    final = await request(path(target));
+    if (final.current.state === 'ready') break;
+    await delay(10);
+  }
+  assert.equal(final.current.state, 'ready');
+  assert.ok(!final.nextRequirements.includes(text));
+  const rate = { action: 'rate', runId, rating: 'helpful' };
+  await request(practices(target), rate);
+  await request(practices(target), rate);
+  assert.equal((await request(path(target))).current.rating, 'helpful');
+  assert.equal(app.store.db.prepare('select count(*) as n from work_practice_feedback').get().n, 1);
+  await request(practices(target), { ...rate, rating: 'harmful' });
+  assert.equal(
+    (await request('/works', { ...another, practiceId: practice.id }, 201)).current.id,
+    reused.current.id,
+  );
+  await request('/works', { ...another, requestId: randomUUID(), practiceId: practice.id }, 409);
+  assert.deepEqual((await request(practices(target))).choices, []);
+  await request(path(target) + '/revise', { ...revise, ...change(final) }, 409);
+  assert.equal((await request(path(target) + '/revise', revise)).current.id, runId);
+  await app.close();
+  await start();
+  const reopened = await request(path(target));
+  assert.equal(reopened.current.rating, 'harmful');
+  assert.equal(reopened.current.practice.text, text);
+  assert.equal(reopened.history.length, 2);
+  assert.equal((await request(path(source))).history[0].state, 'accepted');
+  const replacement = (await request(practices(source), { ...save, text: '按项目归类' })).choices[0];
+  await assign(source, '其他', 1);
+  assert.deepEqual((await request(practices(target))).choices, []);
+  await request(
+    path(target) + '/revise',
+    { ...change(final), instruction: '测试', practiceId: replacement.id },
+    409,
+  );
 });

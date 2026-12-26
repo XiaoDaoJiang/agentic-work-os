@@ -61,6 +61,8 @@ export interface WorkList {
 
 export interface WorkAttempt {
   id: string;
+  practice?: WorkPractice;
+  rating?: PracticeRating;
   instruction: string;
   parentRunId?: string;
   requirements?: string;
@@ -200,6 +202,7 @@ export interface WorkInteractionsView {
 }
 
 export interface WorkInput {
+  practiceId?: string;
   mode: WorkMode;
   instruction: string;
   materials?: WorkResult['outputs'];
@@ -208,6 +211,7 @@ export interface WorkInput {
 }
 
 export interface WorkChange {
+  practiceId?: string;
   runId: string;
   sourceRunId?: string;
   requirements?: string;
@@ -219,6 +223,7 @@ export interface WorkChange {
 }
 
 export interface WorkContext {
+  practice?: WorkPractice;
   mode: WorkMode;
   requirements?: string;
   once?: true;
@@ -226,6 +231,23 @@ export interface WorkContext {
   exampleId?: string;
   parentRunId?: string;
 }
+
+export type PracticeRating = 'helpful' | 'neutral' | 'harmful';
+export interface WorkPractice {
+  id: string;
+  sourceWorkId: string;
+  sourceRunId: string;
+  version: number;
+  title: string;
+  project: string;
+  mode: WorkMode;
+  text: string;
+}
+export interface PracticeList {
+  project: string;
+  choices: WorkPractice[];
+}
+export const practiceLimit = 500;
 
 export const maxMaterialCount = 8;
 export const maxMaterialBytes = 8 * 1024 * 1024;
