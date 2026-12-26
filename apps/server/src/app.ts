@@ -11,6 +11,8 @@ import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionPr
 import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
+import { WorkLinks } from './work-links.js';
+import { parseHandoffQuery } from './work-handoff.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
 
 const maxBodyBytes = 32 * 1024;
@@ -71,6 +73,7 @@ export async function createApplication(options: ApplicationOptions) {
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
     examples, demoResult, demoSteps
   });
+  const links = new WorkLinks(works);
   const capabilities = () => {
     const access = options.diagnostic
       ? { profile: options.diagnostic.profile, review: reviewGate() }
@@ -132,6 +135,19 @@ export async function createApplication(options: ApplicationOptions) {
     if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
+    const link = /^\/api\/works\/([^/]+)\/link$/.exec(path);
+    if (link && method === 'GET') {
+      send(res, 200, links.status(link[1]!, url.searchParams.get('runId') ?? '')); return;
+    }
+    if (link && method === 'POST') {
+      send(res, 200, await links.update(address.port,link[1]!,await readJson(req))); return;
+    }
+    if (path === '/api/agent-handoff' && method === 'GET') {
+      const access = req.headers['x-workos-link'];
+      const query = parseHandoffQuery(url.searchParams.getAll('arg'));
+      if (!query || typeof access !== 'string') { send(res, 403, {status:'unavailable'}); return; }
+      send(res, 200, await links.query(url.searchParams.get('run') ?? '',access,query)); return;
+    }
     const handoff = /^\/api\/works\/([^/]+)\/handoff$/.exec(path);
     if (handoff && (method === 'GET' || method === 'POST')) {
       const change = method === 'POST' ? await readJson(req) : undefined;

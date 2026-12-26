@@ -6,15 +6,51 @@ function readPack(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-function main(args) {
+async function readLink(path, args) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 2048) return { status: 'invalid_link' };
+  const { v, port, runId, access } = JSON.parse(readFileSync(path, 'utf8'));
+  if (
+    v !== 1 ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    typeof runId !== 'string' ||
+    typeof access !== 'string' ||
+    !/^[0-9a-f-]{36}$/.test(access)
+  )
+    return { status: 'invalid_link' };
+  const target = new URL('http://127.0.0.1:' + port + '/api/agent-handoff');
+  target.searchParams.set('run', runId);
+  for (const part of args) target.searchParams.append('arg', part);
+  const response = await fetch(target, {
+    headers: { 'x-workos-link': access },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  return response.ok ? response.json() : { status: 'unavailable' };
+}
+
+async function main(args) {
   const sources = [],
     queryArgs = [];
+  const links = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--pack') sources.push(args[++i]);
+    else if (args[i] === '--link') links.push(args[++i]);
     else queryArgs.push(args[i]);
   }
   const query = parseHandoffQuery(queryArgs);
   if (!query) return { status: 'invalid_query' };
+  if (!sources.length && !links.length && process.env.AW_LINK) links.push(process.env.AW_LINK);
+  if (links.length) {
+    if (links.length !== 1 || sources.length || !links[0]) return { status: 'invalid_query' };
+    try {
+      return await readLink(links[0], queryArgs);
+    } catch {
+      return { status: 'unavailable' };
+    }
+  }
   try {
     return resolveHandoff(sources.map(readPack), query);
   } catch {
@@ -22,6 +58,6 @@ function main(args) {
   }
 }
 
-const reply = main(process.argv.slice(2));
+const reply = await main(process.argv.slice(2));
 console.log(JSON.stringify(reply, null, 2));
 if (reply.status !== 'ok') process.exitCode = 2;
