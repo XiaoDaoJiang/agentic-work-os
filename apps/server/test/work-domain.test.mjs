@@ -4,9 +4,22 @@ import {
   attemptState,
   blocksStart,
   inspectAttempt,
+  nextRequirements,
   revisionSource,
   targetConflict,
 } from '../src/work-domain.ts';
+
+test('W5 a repeated multiline instruction belongs to continuing requirements only once', () => {
+  const prior = '预定周六\n参加者为儿童\n安排监护人';
+  assert.equal(
+    nextRequirements('读书会', {
+      mode: 'codex',
+      requirements: prior,
+      instruction: '参加者为儿童\n安排监护人',
+    }),
+    prior,
+  );
+});
 
 const answer = { summary: '周六下午两点，带一本喜欢的书到院子里。', outputs: [] };
 const file = { name: '邀请.txt', mimeType: 'text/plain', base64: 'V2VsY29tZQ==' };

@@ -57,12 +57,7 @@ export function revisionSource(recent: Iterable<{ id: string; readable: boolean 
 }
 
 export function nextRequirements(goal: string, { requirements = '', instruction, once }: WorkContext) {
-  if (
-    once ||
-    instruction === goal ||
-    requirements.split('\n').includes(instruction) ||
-    requirements === instruction
-  )
+  if (once || instruction === goal || `\n${requirements}\n`.includes(`\n${instruction}\n`))
     return requirements;
   return requirements ? requirements + '\n' + instruction : instruction;
 }
