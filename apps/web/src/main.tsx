@@ -152,7 +152,7 @@ function useReview(run?: Run) {
     refresh: () => poll.current?.refresh(),
   };
 }
-function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock}:{run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
+function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resourceLock,executing}:{executing:boolean;run:Run;evidence:RunEvidence|null;review:ReturnType<typeof useReview>;view:EvidenceView;onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock}) {
   const {context,readError}=review;
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [workspaceCleaned,setWorkspaceCleaned]=useState(false);
@@ -163,7 +163,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
   const pending=useRef<{decision:'accept'|'reject';request_id:string}|null>(null);
   const currentRead=resourcesReady && !!context && !review.stale && (run.state==='completed')===!!context.decision;
   const can = (action: ReviewContext['actions'][number]) =>
-    currentRead && !busy && (!resourceLock || action === 'reject') && context.actions.includes(action);
+    currentRead && !busy && !executing && (!resourceLock || action === 'reject') && context.actions.includes(action);
   const canDownload = can('download');
   async function decide(decision:'accept'|'reject') {
     if(!context?.package || !can(decision)) return;
@@ -204,6 +204,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     {context?.blockers.map(reason=><p className="warning" key={reason}>{reason}</p>)}
     {context&&!context.decision&&!busy&&(
       !currentRead ? <p className="warning">审核或资源状态尚未确认，暂不能接受或拒绝。</p>
+      : executing ? <p className="warning">其他工作正在执行，结束后再处理这一版。</p>
       : resourceLock ? <p className="warning">当前资源被锁定，暂停接受交付物。请核对持锁的运行。</p>
       : !can('accept')&&!context.blockers.length && <p className="warning">本次未开放接受权限，请检查当前环境和封存状态。</p>
     )}
@@ -211,6 +212,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
       <p data-testid="review-next-step" className={currentRead && (context.decision.decision==='reject' || canDownload) ? 'notice' : 'warning'}>
         下一步 · {!currentRead ? '等待读取恢复，当前审核与资源状态无法确认。'
           : context.decision.decision==='reject' ? '保留拒绝决定，调整任务后显式发起下一次尝试。'
+          : executing ? '其他工作正在执行，结束后再下载。'
           : resourceLock ? '先检查当前全局持锁对象，暂停交付物下载。'
           : context.delivery_integrity?.value!=='healthy' ? '当前交付物不可下载，保留接受记录并检查本地封存对象。'
           : busy ? '正在处理交付物，请稍候。'
@@ -244,7 +246,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
 // Let the previous run's diagnostics finish without applying them to a new
 // selection. Reopening that run or entering its terminal state waits for drain.
 const pendingDetails = new Set<string>();
-function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLock }: { run?: Run; onCancel: () => Promise<string>; busy: boolean; onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock }) {
+function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLock, executing }: { executing: boolean; run?: Run; onCancel: () => Promise<string>; busy: boolean; onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock }) {
   const [cancelStatus, setCancelStatus] = useState('');
   const [logs, setLogs] = useState<RunLog[]>([]); const [evidence,setEvidence]=useState<RunEvidence|null>(null); const [error, setError] = useState('');
   const [facts,setFacts]=useState<unknown>(null),[loaded,setLoaded]=useState(false);
@@ -335,7 +337,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
         <VerificationOutput evidence={evidence}/>
       </>}
     </section>}
-    {hasReview && <ReviewPanel run={run} evidence={evidence} review={review} view={view} onChanged={onChanged} resourcesReady={resourcesReady} resourceLock={resourceLock}/>}
+    {hasReview && <ReviewPanel executing={executing} run={run} evidence={evidence} review={review} view={view} onChanged={onChanged} resourcesReady={resourcesReady} resourceLock={resourceLock}/>}
     {view === '变更' && <section aria-label="捕获变更"><h3>版本捕获</h3><Captures evidence={evidence}/></section>}
     {!loaded&&!error&&<p role="status">正在读取执行证据与日志…</p>}
     {error&&<p role="alert" className="error">执行证据暂不可更新，旧记录已过期。{error}</p>}
@@ -507,8 +509,12 @@ function App() {
     && (!statusFilter || item.state === statusFilter || (statusFilter === 'blocked'
       && ['failed', 'interrupted'].includes(latestRunByTask.get(item.id)?.state ?? ''))));
 
-  const active = runs.find(r => r.state === 'running'||r.state==='waiting_review');
-  const canStart = resourcesReady && !resourceLock && !active && !activeWorkId && !busy && !saving && !dirty &&
+  const active = runs.find(r => r.state === 'running');
+  const executing = !!active || !!activeWorkId;
+  const waiting = runs.filter(r => r.state === 'waiting_review');
+  const taskWaiting = waiting.some(r => r.task_id === task?.id);
+  const otherReviews = waiting.filter(r => r.id !== run?.id);
+  const canStart = resourcesReady && !resourceLock && !executing && !taskWaiting && !busy && !saving && !dirty &&
     (mode !== 'real' || capabilities.real_execution);
   const selectedLoading=!loaded&&!!(selection.taskId||selection.runId);
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : runs;
@@ -550,7 +556,7 @@ function App() {
       return '尚未确认收到请求。可重新请求取消。' + message(err);
     } finally { setBusy(false); }
   }
-  const runControl = task && !invalidSelection && <section className="panel run-control"><h3>下一次运行 · v{task.revision}</h3><code className="identity">{task.id}</code><p className="task-state">{{ready:'ready · 待执行',review:'等待审核本次结果，暂不能启动新运行',done:'done · 已接受可重放交付物',blocked:'已拒绝结果，资源仍待核对'}[task.state]}</p>
+  const runControl = task && !invalidSelection && <section className="panel run-control"><h3>下一次运行 · v{task.revision}</h3><code className="identity">{task.id}</code><p className="task-state">{taskWaiting ? '这项任务有待审核的成果，请先处理这一版。' : {ready:'ready · 待执行',review:'等待审核本次结果，暂不能启动新运行',done:'done · 已接受可重放交付物',blocked:'已拒绝结果，资源仍待核对'}[task.state]}</p>
             <label htmlFor="execution-mode">执行方式</label><select id="execution-mode" value={mode} disabled={busy || !!pendingStart} onChange={e => {setMode(e.target.value as Run['execution_mode']);setVerificationChoice(null);}}><option value="mock">模拟 · 不读取仓库</option><option value="real" disabled={!capabilities.real_execution}>Codex · 本机 Windows</option></select>
             {mode === 'mock' && <><label htmlFor="scenario">模拟场景</label><select id="scenario" value={scenario} disabled={busy || !!pendingStart} onChange={e => setScenario(e.target.value as Scenario)}><option value="success">成功 · 固定模拟步骤</option><option value="failure">失败 · 模拟 Agent 阶段失败</option><option value="cancel">取消 · 固定模拟取消</option></select></>}
             {mode==='real' && <div className="verification-choice"><label><input type="checkbox" checked={!!verification} disabled={busy||!!pendingStart}
@@ -586,7 +592,7 @@ function App() {
       {connectionError && <p role="alert" className="error">{connectionError}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
-      {activeWorkId && resourcesReady ? <p className="active-strip">工作首页有一项工作正在处理或等待确认。
+      {activeWorkId && resourcesReady ? <p className="active-strip">工作首页有一项工作正在执行或占用资源。
         <a href={`/?work=${encodeURIComponent(activeWorkId)}`}>查看进行中的工作</a>
       </p> : (!resourcesReady || resourceLock) && <div role={resourceLock?'alert':undefined} data-testid="current-resource" className="warning">
         {!resourcesReady ? '当前资源状态无法确认，暂停新运行。'
@@ -606,7 +612,13 @@ function App() {
       {loaded&&selection.runId&&!selectedRun&&<p className="warning">所选 Run 不存在。请从运行历史选择已有记录。</p>}
       {wrongOwner && <section className="warning"><strong>运行不属于当前任务</strong> <button type="button" onClick={() => navigate(selectedRun.task_id, selectedRun.id)}>打开 Run 所属任务</button></section>}
       {loaded && selection.taskId && !task && <p className="warning">所选任务不存在，请从任务列表重新选择。</p>}
-      {active && run?.id !== active.id && <div className="active-strip">另有一次运行正在处理或等待审核。<button type="button" className="link" onClick={() => openAttempt(active.task_id, active.id)}>查看活动运行</button></div>}
+      {active && run?.id !== active.id && <div className="active-strip">另有一次运行正在执行。<button type="button" className="link" onClick={() => openAttempt(active.task_id, active.id)}>查看活动运行</button></div>}
+      {otherReviews.length > 0 && <nav className="active-strip review-queue" aria-label="其他待审核结果">
+        <span>待审核 · {otherReviews.length}</span>
+        {otherReviews.map(item => <button key={item.id} type="button" className="link" title={item.id} onClick={() => openAttempt(item.task_id, item.id)}>
+          查看待审核 Run · {item.input_snapshot.task.goal}
+        </button>)}
+      </nav>}
       <div className="workspace">
         <aside className="panel task-list"><div className="section-heading">
           <h2>任务</h2>
@@ -663,7 +675,7 @@ function App() {
             <option value="">选择一次运行</option>
             {taskRuns.map(item => <option key={item.id} value={item.id}>{new Date(item.created_at).toLocaleString('zh-CN')} · v{item.input_snapshot.task.revision} · {stateLabel(item)} · {item.id}</option>)}
           </select></div>
-          {!selectedLoading&&!invalidSelection&&<RunDetail key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={reviewedRun} />}
+          {!selectedLoading&&!invalidSelection&&<RunDetail executing={executing} key={run?.id??'empty'} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={reviewedRun} />}
         </div>}
         <div className="attempt-tools">
           {runControl}

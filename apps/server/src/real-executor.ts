@@ -374,10 +374,8 @@ export class RealExecutor {
         }
         const identity=run.input_snapshot.execution?.review_identity;
         const qualified=!!identity && this.reviewGate()===identity;
-        const unlocked=!this.store.resourceLock();
         const matches=evidence.verification?.version_match==='match';
         if(!qualified)blockers.push('当前 G2 未开放；已封存历史只读');
-        if(!unlocked)blockers.push('资源状态未知或检查中，保持全局锁');
         if(!matches)blockers.push('验证前后版本不一致，拒绝后创建新的执行');
         if(check?.drift!=='clear')blockers.push('上次检查存在漂移或无法确认，接受或下载前将重新检查');
         const replay=this.store.lastSuccessfulReplay(id);
@@ -385,10 +383,15 @@ export class RealExecutor {
             manifestValidator:()=>{try{this.sealed(run);return true;}catch{return false;}},
             replayValidator:bytes=>{try {const manifest=validateChangePackageBytes(bytes);return replay?.package_sha256===createHash('sha256').update(bytes).digest('hex')&&replay.replay?.base_revision===manifest.base_revision&&replay.replay.result_tree_hash===manifest.result_tree_hash;}catch{return false;}}});
         const actions: ReviewContext['actions']=[];
+        const running = this.store.activeRun();
+        const locked = this.store.resourceLock();
+        const unlocked = !running && !locked;
+        if (running) blockers.push('其他工作正在执行。请在执行结束后再审核或下载。');
+        else if (locked) blockers.push('资源状态未知或检查中，保持全局锁');
         const pkg=artifacts.find(item=>item.artifact.type==='change_package');
         if (qualified && run.state==='waiting_review' && !decision && pkg?.status==='healthy') {
             if (unlocked && matches && diff!==null) actions.push('accept');
-            actions.push('reject');
+            if (!running) actions.push('reject');
         }
         if (qualified && unlocked && decision?.decision==='accept' && delivery_integrity?.value==='healthy') {
             actions.push('download','cleanup');
@@ -445,7 +448,7 @@ export class RealExecutor {
     review(id:string,request:ReviewRequest) {
         const previous=this.store.replayReview(id,request);
         if(previous)return Promise.resolve({run:this.store.getRun(id),decision:previous,replay:true});
-        if(this.operation||this.active||this.preparing)throw new ApiError(409,'BUSY','当前检查或执行尚未结束，请稍后重试');
+        if(this.operation||this.active||this.preparing||this.store.activeRun())throw new ApiError(409,'BUSY','当前检查或执行尚未结束，请稍后重试');
         if(this.closing)throw new ApiError(503,'CLOSING','服务正在关闭');
         const operation=(async()=>{
             const run=this.store.getRun(id);this.assertReviewGate(run);
@@ -513,7 +516,7 @@ export class RealExecutor {
         }
     }
     delivery(id:string, cleanupWorkspace = false):Promise<{bytes:Buffer;package:Artifact}> {
-        if(this.operation||this.active||this.preparing)throw new ApiError(409,'BUSY','当前检查或执行尚未结束');
+        if(this.operation||this.active||this.preparing||this.store.activeRun())throw new ApiError(409,'BUSY','当前检查或执行尚未结束');
         if(this.closing)throw new ApiError(503,'CLOSING','服务正在关闭');
         if (cleanupWorkspace) this.store.assertResourcesAvailable();
         const operation=(async()=>{

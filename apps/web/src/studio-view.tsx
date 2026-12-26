@@ -693,7 +693,7 @@ export function Composer({
             {active?.state === 'interrupted'
               ? '上次工作已中断，尚未确认本机资源已释放。暂时不能开始新工作。'
               : active
-                ? '已有工作在进行或等待处理，暂时不能开始新工作。'
+                ? '已有工作在进行，结束后可以开始新工作。'
                 : '本机资源仍被占用，暂时不能开始新工作。请在代码工作台查看状态。'}
           </p>
           {list.activeWorkId ? (

@@ -226,9 +226,9 @@ export class WorkService {
     const work = this.load(id, runId);
     const { run, latest } = work;
     const view = this.view(work);
-    const { attempt, result, packageHash, lock, realAccess } = view;
+    const { attempt, result, packageHash, lock, active, realAccess } = view;
     let notice: string | null = null;
-    if (lock && (run.state !== 'running' || lock.run_id !== run.id)) {
+    if (lock && !active && (run.state !== 'running' || lock.run_id !== run.id)) {
       notice = '本机资源仍被锁定。已有结果可以查看，等待资源检查后再继续。';
     } else if (run.execution_mode === 'real' && run.state !== 'running' && !realAccess) {
       notice = '这次工作使用的本机配置已变化。你仍可查看历史，暂时无法操作这份成果。';
@@ -236,13 +236,15 @@ export class WorkService {
       notice = '没有收到正文或文件，请换个说法后重试。';
     } else if (['ready', 'accepted', 'rejected', 'retained'].includes(attempt.state) && !result) {
       notice = '本次成果暂时无法读取，请保留记录并检查本机成果。';
+    } else if (active && run.execution_mode === 'real' && result) {
+      notice = '其他工作正在执行。可先查看内容，待执行结束后再操作这份成果。';
     } else if (run.state === 'waiting_review') {
       notice =
         view.check === 'changed'
           ? '检查期间文件发生变化。请退回这次结果或继续修改。'
           : view.check !== 'passed'
             ? '文件检查未通过。请仔细核对成果后再决定。'
-            : '请先验收、继续修改或退回这次成果，再开始其他工作。';
+            : '可现在处理，也可稍后验收，不影响开始其他工作。';
     } else if (run.state === 'failed') {
       notice =
         run.terminal_reason === 'agent_timeout'
@@ -346,8 +348,7 @@ export class WorkService {
         this.records.complete(request);
         return this.detail(id, run.id);
       }
-      if (action === 'revise')
-        this.execution.assertStart(work.task.work.mode, run.state === 'waiting_review' ? run.id : undefined);
+      if (action === 'revise') this.execution.assertStart(work.task.work.mode);
       if (!view.actions.includes(action)) throw unavailable();
       if (action === 'revise') {
         const parentRunId = revisionSource(this.recent(work.runs, view.result, input.sourceRunId));
@@ -459,6 +460,7 @@ export class WorkService {
     const attempt = this.attempt(run);
     const version = this.execution.inspect(run);
     const lock = this.store.resourceLock();
+    const active = run.state === 'running' ? null : this.store.activeRun();
     const { result, actions, withoutAccess, requiresAccess } = inspectAttempt({
       result: version.result,
       delivery: version.delivery,
@@ -467,11 +469,19 @@ export class WorkService {
       latestId: latest.id,
       state: attempt.state,
       archived: !!task.archivedAt,
-      active: run.state === 'running' ? null : this.store.activeRun(),
+      active,
       locked: !!lock,
     });
     const realAccess = this.execution.canAct(run, requiresAccess);
-    return { ...version, attempt, result, lock, realAccess, actions: realAccess ? actions : withoutAccess };
+    return {
+      ...version,
+      attempt,
+      result,
+      lock,
+      active,
+      realAccess,
+      actions: realAccess ? actions : withoutAccess,
+    };
   }
 
   private *recent(runs: WorkRun[], latest: WorkResult | null, sourceRunId?: string) {

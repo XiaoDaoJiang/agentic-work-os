@@ -968,7 +968,7 @@ test('W1: a cross-Task Run hash cannot mix evidence or expose writes, and offers
   } finally {await f.close();}
 });
 
-test('W1: a filtered-out review occupies the global Run slot, and an unknown lock remains reachable', async ({page}) => {
+test('W1: a filtered-out review releases other tasks, blocks its own task and keeps unknown locks reachable', async ({page}) => {
   const f = await fixture(page);
   f.state.runs[2] = {...f.state.runs[2], execution_mode: 'real', state: 'waiting_review', phase: 'review', input_snapshot: {...f.state.runs[2].input_snapshot, execution: {review_identity: 'ui-only'}, verification: {requested_command: 'DO_NOT_EXECUTE'}}};
   f.state.evidence['beta-old'] = {...emptyEvidence, verification: {outcome: 'passed', exit_code: 0, version_match: 'match'}};
@@ -979,9 +979,11 @@ test('W1: a filtered-out review occupies the global Run slot, and an unknown loc
     await page.getByLabel('搜索任务', {exact: true}).fill('snapshot');
     await expect(taskButton(page, beta.goal)).toHaveCount(0);
     expect(f.state.lock).toBeNull();
-    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeEnabled();
     await page.getByRole('button', {name: /查看(?:活动运行|待审核 Run)/}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
+    await expect(page.getByText('这项任务有待审核的成果，请先处理这一版。')).toBeVisible();
     await expect(page.getByTestId('frozen-goal')).toHaveText('Beta frozen goal');
     await expect(page.getByTestId('current-phase')).toContainText('人工审核');
     await expect(page.getByTestId('verification-result')).toContainText('验证前后捕获版本一致');

@@ -39,10 +39,12 @@ test('W3 only the current running attempt can stop, an unknown resource cannot s
   const running = { ...pending, state: 'running', locked: true, active: { id: 'second', state: 'running' } };
   assert.deepEqual(workActions(running), ['cancel']);
   assert.deepEqual(workActions({ ...running, latestId: 'third' }), []);
-  assert.equal(blocksStart(running.active, running.id), true);
-  assert.equal(blocksStart(pending.active), true);
-  assert.equal(blocksStart(pending.active, pending.id), false);
+  assert.equal(blocksStart(running.active), true);
+  assert.equal(blocksStart(pending.active), false);
+  assert.equal(blocksStart(null), false);
   assert.deepEqual(workActions({ ...pending, locked: true }), ['reject']);
+  assert.deepEqual(workActions({ ...pending, active: running.active }), []);
+  assert.deepEqual(workActions({ ...pending, active: running.active, state: 'accepted' }), ['archive']);
   assert.deepEqual(workActions({ ...running, state: 'interrupted', active: null, result: null }), [
     'archive',
   ]);

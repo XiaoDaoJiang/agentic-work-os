@@ -627,9 +627,20 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   await assert.rejects(work.change(id, 'archive', change(first.current)), {
     code: 'WORK_ACTION_UNAVAILABLE',
   });
-  await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项确认', requestId: randomUUID() }), {
-    code: 'ACTIVE_RUN',
+  assert.equal(work.list().busy, false);
+  assert.match(first.notice, /稍后验收/);
+  const next = await work.create({ mode: 'demo', instruction: '另一个计划', requestId: randomUUID() });
+  const awaiting = await work.detail(id);
+  assert.equal(awaiting.current.state, 'ready');
+  assert.match(awaiting.notice, /其他工作/);
+  assert.deepEqual(awaiting.actions, []);
+  assert.equal(awaiting.result.summary, input.instruction);
+  await assert.rejects(work.change(id, 'accept', change(first.current, { packageHash: first.packageHash })), {
+    code: 'WORK_ACTION_UNAVAILABLE',
   });
+  assert.equal(store.getReviewDecision(first.current.id), null);
+  await settled(work, next.work.id);
+  assert.ok((await work.detail(id)).actions.includes('accept'));
   await assert.rejects(work.create({ ...input, mode: 'demo' }), { code: 'IDEMPOTENCY_CONFLICT' });
   await assert.rejects(work.change(id, 'accept', change(first.current, { packageHash: 'f'.repeat(64) })), {
     code: 'PACKAGE_MISMATCH',
@@ -719,7 +730,14 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   );
   assert.deepEqual(drifted.actions, ['revise', 'reject']);
   assert.match(drifted.notice, /文件发生变化/);
-  assert.deepEqual(work.list().works, [drifted.work]);
+  assert.deepEqual(
+    work.list().works.filter((row) => row.id === id),
+    [drifted.work],
+  );
+  assert.deepEqual(
+    work.list().works.filter((row) => row.id !== id),
+    [(await work.detail(next.work.id)).work],
+  );
   await assert.rejects(
     work.change(id, 'accept', change(drifted.current, { packageHash: drifted.packageHash })),
     { code: 'WORK_ACTION_UNAVAILABLE' },

@@ -49,8 +49,8 @@ export function nextRequirements(goal: string, { requirements = '', instruction,
   return requirements ? requirements + '\n' + instruction : instruction;
 }
 
-export function blocksStart(active: ActiveAttempt, reviewingId?: string) {
-  return !!active && !(active.state === 'waiting_review' && active.id === reviewingId);
+export function blocksStart(active: ActiveAttempt) {
+  return active?.state === 'running';
 }
 
 function needsAccess(action: WorkAction) {
@@ -88,7 +88,8 @@ function workActions(facts: AttemptFacts, readable: boolean): WorkAction[] {
 
   const actions: WorkAction[] = [];
   const matchedVersion = facts.delivery === 'matched';
-  const delivery = state === 'accepted' && matchedVersion && !locked && active?.state !== 'running';
+  const running = blocksStart(active);
+  const delivery = state === 'accepted' && matchedVersion && !locked && !running;
   if (readable && (preview || delivery)) {
     actions.push('download');
     if (!preview && !facts.cleaned) actions.push('cleanup');
@@ -98,9 +99,9 @@ function workActions(facts: AttemptFacts, readable: boolean): WorkAction[] {
   const reviewing = !preview && state === 'ready';
   if (!reviewing) actions.push('archive');
   const retryable = state === 'failed' || state === 'cancelled' || state === 'interrupted';
-  const canStart = !locked && !blocksStart(active, reviewing ? id : undefined);
+  const canStart = !locked && !running;
   if (canStart && (retryable || readable)) actions.push('revise');
-  if (state === 'ready' && (preview ? readable : facts.delivery !== 'missing')) {
+  if (state === 'ready' && (preview ? readable : !running && facts.delivery !== 'missing')) {
     actions.push('reject');
     if (readable && (preview || (canStart && matchedVersion))) actions.push('accept');
   }

@@ -131,12 +131,18 @@ export class WorkExecution {
     }));
   }
 
-  assertStart(mode: WorkContext['mode'], reviewingRunId?: string) {
+  assertStart(mode: WorkContext['mode']) {
     if (mode === 'codex' && !this.options.canRun()) throw disabled();
     this.store.assertResourcesAvailable();
     const active = this.store.activeRun();
-    if (active && blocksStart(active, reviewingRunId)) {
-      throw new ApiError(409, 'ACTIVE_RUN', '本机已有活动工作，请先处理当前执行', undefined, active.id);
+    if (active && blocksStart(active)) {
+      throw new ApiError(
+        409,
+        'ACTIVE_RUN',
+        '本机已有工作在执行，请等待完成或确认停止。',
+        undefined,
+        active.id,
+      );
     }
     if (mode === 'demo') this.mock.assertHealthy();
   }
