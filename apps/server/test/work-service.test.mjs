@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ApiError } from '../dist/contracts.js';
 import { MockExecutor } from '../dist/mock-executor.js';
 import { Store } from '../dist/store.js';
+import { deliveryState } from '../dist/work-execution.js';
 import { WorkService } from '../dist/work-service.js';
 import { WorkStore } from '../dist/work-store.js';
 import { workPrompt } from '../dist/work-output.js';
@@ -732,4 +733,21 @@ test('W1 W2 work materials reach only the selected attempt, without leaking into
     code: 'IDEMPOTENCY_CONFLICT',
   });
   assert.equal(received.length, 1);
+});
+
+test('W6 only the exact decided package is eligible for reading and delivery', () => {
+  const pkg = { id: 'invitation', sha256: 'a'.repeat(64) };
+  const run = { state: 'completed', decidedPackageId: pkg.id, decidedHash: pkg.sha256 };
+  const output = { pkg, check: 'passed', result: { summary: '邀请', outputs: [] }, progress: [] };
+  assert.equal(deliveryState(output, run), 'matched');
+  assert.equal(deliveryState({ ...output, check: 'failed' }, run), 'matched');
+  assert.equal(deliveryState({ ...output, check: 'changed' }, run), 'unmatched');
+  assert.equal(deliveryState({ ...output, pkg: undefined }, run), 'missing');
+  for (const mismatch of [
+    { decidedPackageId: 'other' },
+    { decidedHash: 'b'.repeat(64) },
+    { decidedHash: null },
+  ]) {
+    assert.equal(deliveryState(output, { ...run, ...mismatch }), 'missing');
+  }
 });

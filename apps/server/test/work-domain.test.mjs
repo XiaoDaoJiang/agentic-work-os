@@ -23,18 +23,15 @@ test('W5 a repeated multiline instruction belongs to continuing requirements onl
 
 const answer = { summary: '周六下午两点，带一本喜欢的书到院子里。', outputs: [] };
 const file = { name: '邀请.txt', mimeType: 'text/plain', base64: 'V2VsY29tZQ==' };
-const pkg = { id: 'invitation', sha256: 'a'.repeat(64) };
 const pending = {
   id: 'second',
   latestId: 'second',
-  demo: false,
+  delivery: 'matched',
   archived: false,
   state: 'ready',
   active: { id: 'second', state: 'waiting_review' },
   locked: false,
   result: answer,
-  pkg,
-  check: 'passed',
 };
 const workActions = (facts) => inspectAttempt(facts).actions;
 
@@ -86,40 +83,34 @@ test('W5 only the newest readable version can supply a revision', () => {
   assert.equal(revisionSource(recent.slice(0, 2)), undefined);
 });
 
-test('W6 an undecided version needs a human decision and a real result stays bound to its package', () => {
+test('W6 an undecided version needs a human decision and only matching results can be accepted', () => {
   assert.equal(attemptState('waiting_review', false, null), 'ready');
   assert.equal(attemptState('succeeded', true, 'revise'), 'retained');
   assert.equal(attemptState('completed', false, 'revise'), 'retained');
   assert.equal(attemptState('succeeded', true, 'reject'), 'rejected');
-  const kept = { ...pending, state: 'retained', decided: pkg, active: null, latestId: 'third' };
+  const kept = { ...pending, state: 'retained', active: null, latestId: 'third' };
   assert.deepEqual(inspectAttempt(kept).result, answer);
   assert.deepEqual(workActions(kept), []);
-  assert.equal(inspectAttempt({ ...kept, decided: undefined }).result, null);
+  assert.equal(inspectAttempt({ ...kept, delivery: 'missing' }).result, null);
   assert.equal(attemptState('succeeded', false, null), 'failed');
   assert.equal(attemptState('completed', false, null), 'failed');
   assert.equal(attemptState('completed', false, 'accept'), 'accepted');
   assert.deepEqual(workActions(pending), ['revise', 'reject', 'accept']);
-  assert.deepEqual(workActions({ ...pending, check: 'changed' }), ['revise', 'reject']);
-  assert.deepEqual(workActions({ ...pending, check: 'failed' }), ['revise', 'reject', 'accept']);
-  assert.deepEqual(workActions({ ...pending, pkg: undefined, result: null }), []);
+  assert.deepEqual(workActions({ ...pending, delivery: 'unmatched' }), ['revise', 'reject']);
+  assert.deepEqual(workActions({ ...pending, delivery: 'matched' }), ['revise', 'reject', 'accept']);
+  assert.deepEqual(workActions({ ...pending, delivery: 'missing', result: null }), []);
   assert.deepEqual(inspectAttempt(pending).withoutAccess, []);
-  for (const decided of [
-    { ...pkg, id: 'other' },
-    { ...pkg, sha256: 'b'.repeat(64) },
-  ]) {
-    const view = inspectAttempt({ ...pending, state: 'accepted', decided });
-    assert.equal(view.result, null);
-    assert.deepEqual(view.actions, ['archive']);
-  }
+  const missing = inspectAttempt({ ...pending, state: 'accepted', delivery: 'missing' });
+  assert.equal(missing.result, null);
+  assert.deepEqual(missing.actions, ['archive']);
 });
 
 test('W7 W8 viewing a prior version, archiving and cleaning up never replace a decision', () => {
-  const prior = { ...pending, state: 'accepted', decided: pkg, latestId: 'third', active: null };
-  const request = { runId: prior.id, packageHash: pkg.sha256 };
+  const prior = { ...pending, state: 'accepted', latestId: 'third', active: null };
   for (const action of ['cancel', 'accept', 'reject', 'revise', 'archive', 'restore']) {
-    assert.equal(targetConflict(action, request, prior.latestId, pkg.sha256), 'STALE_WORK_ATTEMPT');
+    assert.equal(targetConflict(action, prior.id, prior.latestId, true), 'STALE_WORK_ATTEMPT');
   }
-  assert.equal(targetConflict('download', request, prior.latestId, 'b'.repeat(64)), 'PACKAGE_MISMATCH');
+  assert.equal(targetConflict('download', prior.id, prior.latestId, false), 'PACKAGE_MISMATCH');
   assert.deepEqual(workActions(prior), ['download', 'cleanup']);
   assert.deepEqual(workActions({ ...prior, cleaned: true }), ['download']);
   assert.deepEqual(workActions({ ...prior, locked: true }), []);
@@ -129,4 +120,26 @@ test('W7 W8 viewing a prior version, archiving and cleaning up never replace a d
     'cleanup',
     'restore',
   ]);
+});
+
+test('W4 W6 a plain answer can be reviewed using work facts alone', () => {
+  const facts = {
+    id: 'local',
+    latestId: 'local',
+    active: null,
+    locked: false,
+    archived: false,
+    state: 'ready',
+    result: answer,
+    delivery: 'matched',
+  };
+  assert.deepEqual(inspectAttempt(facts).result, answer);
+  assert.deepEqual(workActions(facts), ['revise', 'reject', 'accept']);
+  assert.deepEqual(workActions({ ...facts, state: 'accepted', cleaned: true }), [
+    'download',
+    'archive',
+    'revise',
+  ]);
+  assert.deepEqual(workActions({ ...facts, delivery: 'unmatched' }), ['revise', 'reject']);
+  assert.equal(inspectAttempt({ ...facts, delivery: 'missing' }).result, null);
 });

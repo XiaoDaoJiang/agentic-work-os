@@ -1,12 +1,5 @@
 import type { RunState } from './contracts.js';
-import type {
-  WorkAction,
-  WorkChange,
-  WorkContext,
-  WorkOutput,
-  WorkResult,
-  WorkState,
-} from './work-contract.js';
+import type { WorkAction, WorkContext, WorkResult, WorkState } from './work-contract.js';
 
 type Decision = 'accept' | 'reject' | 'revise' | null;
 type ActiveAttempt = { id: string; state: RunState } | null;
@@ -35,16 +28,10 @@ function validFile(file: WorkResult['outputs'][number]) {
   );
 }
 
-type Version = Pick<WorkOutput, 'result' | 'pkg'> & {
-  state: WorkState;
-  demo: boolean;
-  decided?: WorkOutput['pkg'];
-};
-
-export function readableResult({ state, demo, result, pkg, decided }: Version): WorkResult | null {
-  if (!['ready', 'accepted', 'rejected', 'retained'].includes(state)) return null;
-  if (!demo && (!pkg || (state !== 'ready' && !decided))) return null;
-  if (decided && (pkg?.id !== decided.id || pkg.sha256 !== decided.sha256)) return null;
+export type Delivery = 'preview' | 'missing' | 'unmatched' | 'matched';
+type Version = { state: WorkState; result: WorkResult | null; delivery: Delivery };
+export function readableResult({ state, result, delivery }: Version): WorkResult | null {
+  if (!['ready', 'accepted', 'rejected', 'retained'].includes(state) || delivery === 'missing') return null;
   if (typeof result?.summary !== 'string' || !Array.isArray(result.outputs)) return null;
   if (!result.summary.trim() && !result.outputs.length) return null;
   return result.outputs.every(validFile) ? result : null;
@@ -70,55 +57,52 @@ function needsAccess(action: WorkAction) {
   return action !== 'cancel' && action !== 'archive' && action !== 'restore';
 }
 
-export function targetConflict(
-  action: WorkAction,
-  input: Pick<WorkChange, 'runId' | 'packageHash'>,
-  latestId: string,
-  packageHash: string | null,
-) {
-  if (input.runId !== latestId && action !== 'download' && action !== 'cleanup') return 'STALE_WORK_ATTEMPT';
-  if (needsAccess(action) && input.packageHash !== packageHash) return 'PACKAGE_MISMATCH';
+export function targetConflict(action: WorkAction, runId: string, latestId: string, sameVersion: boolean) {
+  if (runId !== latestId && action !== 'download' && action !== 'cleanup') return 'STALE_WORK_ATTEMPT';
+  if (needsAccess(action) && !sameVersion) return 'PACKAGE_MISMATCH';
   return null;
 }
 
-type AttemptFacts = Version &
-  Pick<WorkOutput, 'check' | 'cleaned'> & {
-    id: string;
-    latestId: string;
-    archived: boolean;
-    active: ActiveAttempt;
-    locked: boolean;
-  };
+type AttemptFacts = Version & {
+  cleaned?: boolean;
+  id: string;
+  latestId: string;
+  archived: boolean;
+  active: ActiveAttempt;
+  locked: boolean;
+};
 
 export function inspectAttempt(facts: AttemptFacts) {
   const result = readableResult(facts);
   const actions = workActions(facts, result !== null);
-  const withoutAccess = facts.demo ? actions : actions.filter((action) => !needsAccess(action));
+  const withoutAccess =
+    facts.delivery === 'preview' ? actions : actions.filter((action) => !needsAccess(action));
   return { result, actions, withoutAccess, requiresAccess: actions.length !== withoutAccess.length };
 }
 
 function workActions(facts: AttemptFacts, readable: boolean): WorkAction[] {
-  const { id, state, demo, pkg, locked, active, check } = facts;
+  const { id, state, locked, active } = facts;
+  const preview = facts.delivery === 'preview';
   const latest = facts.latestId === id;
   if (state === 'running') return latest ? ['cancel'] : [];
 
   const actions: WorkAction[] = [];
-  const verifiedVersion = check === 'passed' || check === 'failed';
-  const delivery = state === 'accepted' && pkg && verifiedVersion && !locked && active?.state !== 'running';
-  if (readable && (demo || delivery)) {
+  const matchedVersion = facts.delivery === 'matched';
+  const delivery = state === 'accepted' && matchedVersion && !locked && active?.state !== 'running';
+  if (readable && (preview || delivery)) {
     actions.push('download');
-    if (!demo && !facts.cleaned) actions.push('cleanup');
+    if (!preview && !facts.cleaned) actions.push('cleanup');
   }
   if (!latest) return actions;
   if (facts.archived) return [...actions, 'restore'];
-  const reviewing = !demo && state === 'ready';
+  const reviewing = !preview && state === 'ready';
   if (!reviewing) actions.push('archive');
   const retryable = state === 'failed' || state === 'cancelled' || state === 'interrupted';
   const canStart = !locked && !blocksStart(active, reviewing ? id : undefined);
   if (canStart && (retryable || readable)) actions.push('revise');
-  if (state === 'ready' && (demo ? readable : pkg)) {
+  if (state === 'ready' && (preview ? readable : facts.delivery !== 'missing')) {
     actions.push('reject');
-    if (readable && (demo || (canStart && verifiedVersion))) actions.push('accept');
+    if (readable && (preview || (canStart && matchedVersion))) actions.push('accept');
   }
   return actions;
 }
