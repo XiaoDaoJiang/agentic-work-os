@@ -9,6 +9,7 @@ import { ApiError } from '../dist/contracts.js';
 import { MockExecutor } from '../dist/mock-executor.js';
 import { Store } from '../dist/store.js';
 import { WorkService } from '../dist/work-service.js';
+import { WorkStore } from '../dist/work-store.js';
 
 function fixture(t, options = {}, executor = () => ({})) {
   const directory = mkdtempSync(join(tmpdir(), 'work-service-'));
@@ -55,7 +56,7 @@ async function settled(work, id) {
   assert.fail('work did not finish');
 }
 
-test('demo versions and decisions survive reopening and requests replay without changing history', async (t) => {
+test('W2 W6 W8 demo versions and decisions survive reopening and requests replay without changing history', async (t) => {
   const { reopen } = fixture(t);
   let { work, store } = reopen();
   const input = { mode: 'demo', instruction: '  拟一份周末行程  ', requestId: randomUUID() };
@@ -92,7 +93,43 @@ test('demo versions and decisions survive reopening and requests replay without 
   assert.equal((await work.change(id, 'accept', accept)).current.state, 'accepted');
   const restored = await work.change(id, 'restore', change(current.current));
   assert.equal(restored.work.archivedAt, null);
+  assert.deepEqual(restored.history, current.history);
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
+});
+
+test('W1 W2 identical goals are separate work unless the original request is replayed', async (t) => {
+  const { work } = fixture(t).reopen();
+  const input = { mode: 'demo', instruction: '给邻居写一封周末换书会邀请', requestId: randomUUID() };
+  await assert.rejects(work.create({ ...input, instruction: '  ' }), { code: 'INVALID_INPUT' });
+  const first = await work.create(input);
+  await settled(work, first.work.id);
+  const second = await work.create({ ...input, requestId: randomUUID() });
+  assert.notEqual(second.work.id, first.work.id);
+  assert.notEqual(second.current.id, first.current.id);
+  assert.equal((await work.create(input)).current.id, first.current.id);
+  assert.equal(work.list().works.length, 2);
+});
+
+test('W4 W7 empty or malformed saved results cannot be accepted, downloaded or reused', async (t) => {
+  for (const result of [
+    { summary: ' \n ', outputs: [] },
+    { summary: '缺字段' },
+    { summary: '', outputs: [null] },
+    { summary: '', outputs: [{ name: '邀请.txt', mimeType: 'text/plain', base64: '?' }] },
+  ]) {
+    const { work } = fixture(t, { demoResult: () => result }).reopen();
+    const { work: item } = await work.create({ mode: 'demo', instruction: '邀请', requestId: randomUUID() });
+    const detail = await settled(work, item.id);
+    assert.equal(detail.result, null);
+    assert.ok(detail.notice);
+    for (const action of ['accept', 'download', 'revise']) {
+      assert.ok(!detail.actions.includes(action));
+      const options = action === 'revise' ? { instruction: '继续' } : {};
+      await assert.rejects(work.change(item.id, action, change(detail.current, options)), {
+        code: 'WORK_ACTION_UNAVAILABLE',
+      });
+    }
+  }
 });
 
 test('long work titles keep distinct endings and never split a grapheme', async (t) => {
@@ -189,7 +226,7 @@ test('work summaries stay on the latest attempt even when timestamps tie and an 
   assert.deepEqual(work.list().works, [restored.work]);
 });
 
-test('ordinary creation and revision persist the user intent without engineering placeholders', async (t) => {
+test('W1 W5 ordinary creation and revision persist the user intent without engineering placeholders', async (t) => {
   const { work, store } = fixture(t).reopen();
   const first = await work.create({ mode: 'demo', instruction: '整理周末行程', requestId: randomUUID() });
   const { id } = first.work;
@@ -240,7 +277,7 @@ test('foreign attempts cannot be read or acted on, and an interrupted demo can b
   assert.equal(ready.result.summary, '菜单 / 加一份素菜');
 });
 
-test('a revision following cancellation resumes from the most recent readable result', async (t) => {
+test('W5 a revision following cancellation and failure resumes from the most recent readable result', async (t) => {
   const { work, store } = fixture(t).reopen();
   const first = await work.create({ mode: 'demo', instruction: '设计一张卡片', requestId: randomUUID() });
   const id = first.work.id;
@@ -249,20 +286,47 @@ test('a revision following cancellation resumes from the most recent readable re
   const cancelled = await work.change(id, 'cancel', change(revised.current));
   assert.equal(cancelled.current.state, 'cancelled');
   assert.equal(cancelled.result, null);
-  const started = await work.change(id, 'revise', change(cancelled.current, { instruction: '换成蓝色' }));
+  const retry = await work.change(id, 'revise', change(cancelled.current, { instruction: '改为绿色' }));
+  store.finishRun(retry.current.id, 'failed', 'agent', 'fixture');
+  const started = await work.change(id, 'revise', change(retry.current, { instruction: '换成蓝色' }));
   const final = await settled(work, id);
   assert.equal(store.getRun(started.current.id).input_snapshot.task.work.parentRunId, first.current.id);
   assert.deepEqual(
     final.history.map((item) => item.state),
-    ['rejected', 'cancelled', 'ready'],
+    ['rejected', 'cancelled', 'failed', 'ready'],
   );
   assert.equal(final.result.summary, '设计一张卡片 / 换成蓝色');
 });
 
-test('a safely failed preflight can retry the same request and locked history stays readable', async (t) => {
+test('W5 W7 revisions skip a damaged middle version and never replace its original decision', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  const first = await work.create({ mode: 'demo', instruction: '换书会', requestId: randomUUID() });
+  const id = first.work.id;
+  await settled(work, id);
+  const second = await work.change(id, 'revise', change(first.current, { instruction: '改到上午' }));
+  await settled(work, id);
+  await work.change(id, 'accept', change(second.current));
+  const third = await work.change(id, 'revise', change(second.current, { instruction: '增加地点' }));
+  store.finishRun(third.current.id, 'failed', 'agent', 'fixture');
+  const read = WorkStore.prototype.demoResult;
+  t.mock.method(WorkStore.prototype, 'demoResult', function (runId) {
+    return runId === second.current.id ? { summary: ' ', outputs: [] } : read.call(this, runId);
+  });
+  const older = await work.detail(id, second.current.id);
+  assert.equal(older.current.state, 'accepted');
+  assert.equal(older.result, null);
+  assert.deepEqual(older.actions, []);
+  const last = await work.change(id, 'revise', change(third.current, { instruction: '增加雨天安排' }));
+  assert.equal(store.getRun(last.current.id).input_snapshot.task.work.parentRunId, first.current.id);
+  assert.equal((await settled(work, id)).result.summary, '换书会 / 增加雨天安排');
+});
+
+test('W2 W3 a safely failed preflight can retry the same request and locked history stays readable', async (t) => {
   let launches = 0;
-  const { reopen } = fixture(t, { canRun: () => true }, (store) => ({
+  const canRun = t.mock.fn(() => true);
+  const { reopen } = fixture(t, { canRun }, (store) => ({
     inspectWork: () => ({ progress: [], result: null }),
+    cancel: (id) => store.getRun(id),
     async start(id, requestId, selection) {
       launches += 1;
       assert.equal(selection.expected_task_revision, store.getTask(id).revision);
@@ -297,6 +361,9 @@ test('a safely failed preflight can retry the same request and locked history st
   assert.equal(launches, 2);
   assert.equal(work.list().busy, true);
   assert.equal(work.list().activeWorkId, started.work.id);
+  const stopping = await work.change(started.work.id, 'cancel', change(started.current));
+  assert.equal(stopping.current.state, 'running');
+  assert.equal(stopping.result, null);
   await assert.rejects(work.create({ mode: 'demo', instruction: '等前一项结束', requestId: randomUUID() }), {
     code: 'RESOURCE_HELD',
   });
@@ -311,22 +378,26 @@ test('a safely failed preflight can retry the same request and locked history st
   assert.equal(detail.current.state, 'interrupted');
   assert.ok(detail.notice);
   assert.ok(!detail.actions.includes('revise'));
+  assert.equal(canRun.mock.callCount(), 2, 'only the two launch attempts check local executables');
   await assert.rejects(
     work.change(detail.work.id, 'revise', change(detail.current, { instruction: '继续' })),
     { code: 'RESOURCE_HELD' },
   );
 });
-test('real review and delivery keep the same package across rejection, retry and visible history', async (t) => {
+test('W6 W7 W8 real review and delivery keep the same package across rejection, retry and visible history', async (t) => {
   let starts = 0;
+  let executionOpen = true;
   let reviewOpen = true;
   let resultReadable = true;
   let deliverySafe = true;
+  let otherPackage = false;
+  const cleaned = [];
   const verification = { outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'fixture' };
   const output = (run) => ({ summary: run.input_snapshot.task.work.instruction, outputs: [] });
   const { reopen } = fixture(
     t,
     {
-      canRun: () => true,
+      canRun: () => executionOpen,
       canReview: () => reviewOpen,
     },
     (store) => ({
@@ -335,7 +406,9 @@ test('real review and delivery keep the same package across rejection, retry and
         return {
           progress: proof.output.map((frame) => ({ label: frame.text, status: 'complete' })),
           result: resultReadable ? output(run) : null,
-          pkg: store.artifacts(run.id).find((item) => item.type === 'change_package'),
+          pkg: otherPackage
+            ? { id: 'replacement', sha256: 'a'.repeat(64) }
+            : store.artifacts(run.id).find((item) => item.type === 'change_package'),
           check: proof.verification?.version_match === 'match' ? 'passed' : 'changed',
         };
       },
@@ -376,8 +449,9 @@ test('real review and delivery keep the same package across rejection, retry and
       async review(id, request) {
         return store.decideReview(id, request);
       },
-      async delivery(id) {
+      async delivery(id, cleanup) {
         if (!deliverySafe) throw new ApiError(409, 'CHECK_FAILED', 'fixture drift');
+        if (cleanup) cleaned.push(id);
         return { package: store.artifacts(id).find((item) => item.type === 'change_package') };
       },
     }),
@@ -417,6 +491,10 @@ test('real review and delivery keep the same package across rejection, retry and
   assert.equal(starts, 3);
 
   const accept = change(second.current, { packageHash: second.packageHash });
+  executionOpen = false;
+  assert.deepEqual((await work.detail(id)).actions, []);
+  await assert.rejects(work.change(id, 'accept', accept), { code: 'WORK_ACTION_UNAVAILABLE' });
+  executionOpen = true;
   resultReadable = false;
   assert.ok(!(await work.detail(id)).actions.includes('accept'));
   assert.ok(!(await work.detail(id)).actions.includes('revise'));
@@ -424,6 +502,13 @@ test('real review and delivery keep the same package across rejection, retry and
   resultReadable = true;
   await work.change(id, 'accept', accept);
   const download = change(second.current, { packageHash: second.packageHash });
+  otherPackage = true;
+  const damaged = await work.detail(id);
+  assert.equal(damaged.current.state, 'accepted');
+  assert.equal(damaged.result, null);
+  assert.deepEqual(damaged.actions, ['archive']);
+  assert.equal(store.getReviewDecision(second.current.id).change_package_sha256, second.packageHash);
+  otherPackage = false;
   deliverySafe = false;
   await assert.rejects(work.change(id, 'download', download), { code: 'CHECK_FAILED' });
   assert.equal((await work.detail(id)).current.state, 'accepted');
@@ -441,6 +526,17 @@ test('real review and delivery keep the same package across rejection, retry and
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   await work.change(id, 'reject', change(third.current, { packageHash: third.packageHash }));
+  const cleanup = change(second.current, { packageHash: second.packageHash });
+  deliverySafe = false;
+  await assert.rejects(work.change(id, 'cleanup', cleanup), { code: 'CHECK_FAILED' });
+  assert.deepEqual(cleaned, []);
+  deliverySafe = true;
+  await work.change(id, 'cleanup', cleanup);
+  ({ work, store } = reopen());
+  const cleanedVersion = await work.change(id, 'cleanup', cleanup);
+  assert.deepEqual(cleaned, [second.current.id]);
+  assert.deepEqual(cleanedVersion.actions, ['download']);
+  assert.equal(cleanedVersion.current.state, 'accepted');
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
   verification.version_match = 'changed';
   const drifted = await work.change(

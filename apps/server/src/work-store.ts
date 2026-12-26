@@ -14,7 +14,11 @@ export interface WorkRequest {
 }
 
 export type WorkTask = Task & { work: WorkContext; archivedAt: string | null; changedAt: string | null };
-export type WorkRun = Run & { decision: 'accept' | 'reject' | 'revise' | null };
+export type WorkRun = Run & {
+  decision: 'accept' | 'reject' | 'revise' | null;
+  decidedPackageId: string | null;
+  decidedHash: string | null;
+};
 export type WorkRunSummary = Pick<
   WorkRun,
   'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'
@@ -30,12 +34,13 @@ const workTasks = `
 
 const decision = `
   CASE r.execution_mode
-    WHEN 'real' THEN (SELECT decision FROM review_decisions WHERE run_id=r.id)
+    WHEN 'real' THEN d.decision
     ELSE (SELECT action FROM work_requests AS cmd
       WHERE target_run_id=r.id AND action IN ('accept','reject','revise')
       AND (completed_at IS NOT NULL OR (action='revise' AND EXISTS (SELECT 1 FROM runs WHERE request_id=cmd.operation_id)))
       ORDER BY cmd.rowid LIMIT 1)
   END AS decision`;
+const runsWithDecisions = 'FROM runs r LEFT JOIN review_decisions d ON d.run_id=r.id';
 
 export class WorkStore {
   constructor(private readonly store: Store) {}
@@ -95,7 +100,8 @@ export class WorkStore {
 
   runs(taskId: string): WorkRun[] {
     return this.store.db
-      .prepare(`SELECT r.*, ${decision} FROM runs r WHERE r.task_id=? ORDER BY r.rowid`)
+      .prepare(`SELECT r.*, ${decision}, d.change_package_artifact_id AS decidedPackageId,
+        d.change_package_sha256 AS decidedHash ${runsWithDecisions} WHERE r.task_id=? ORDER BY r.rowid`)
       .all(taskId)
       .map((row) => this.store.run(row) as WorkRun);
   }
@@ -104,7 +110,7 @@ export class WorkStore {
     const rows = this.store.db
       .prepare(`
       SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
-      FROM runs r WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
+      ${runsWithDecisions} WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
       AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`)
       .all() as WorkRunSummary[];
     return new Map(rows.map((run) => [run.task_id, run]));
