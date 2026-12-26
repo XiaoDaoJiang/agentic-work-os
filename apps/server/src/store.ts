@@ -213,7 +213,7 @@ export class Store {
       this.db.prepare('INSERT INTO verification_results VALUES (?,?)').run(id,JSON.stringify(verification));
       this.db.prepare("UPDATE runs SET state='waiting_review',phase='review' WHERE id=?").run(id);
       this.db.prepare("UPDATE tasks SET state=CASE WHEN revision=? THEN 'review' ELSE 'ready' END WHERE id=?").run(run.input_snapshot.task.revision,run.task_id);
-      this.event(id,'review.ready',{package_id:pkg.id,package_sha256:pkg.sha256});
+      this.event(id,'review.ready',{package_id:pkg.id,package_sha256:pkg.sha256,at:now()});
       this.db.prepare('DELETE FROM resource_lock WHERE run_id=?').run(id);
       return this.getRun(id);
     });

@@ -50,24 +50,71 @@ export function projectHandoff(
     trace.push({ ...event, v: 1, workId, attemptId, seq, at, summary, id: attemptId + '_' + seq });
   }
   add(1, run.created_at, '已收到本次要求', { kind: 'attempt.started', source: 'workbench', ref: attemptId });
+  const pending = new Map<string, string>();
+  for (const { sequence, opened, fact } of times.interactions ?? []) {
+    const { id: ref, at, kind, blocking, outcome } = fact;
+    const seq = sequence * 2;
+    if (opened) {
+      pending.set(ref, attemptId + '_' + seq);
+      add(seq, at, kind === 'question' ? 'Agent 提出了问题' : '收到操作许可请求', {
+        kind: kind === 'question' ? 'question.opened' : 'permission.opened',
+        source: 'adapter',
+        ref,
+        blocking,
+      });
+      continue;
+    }
+    const replyTo = pending.get(ref);
+    if (!replyTo || !outcome) continue;
+    pending.delete(ref);
+    if (kind === 'question' && outcome !== 'denied')
+      add(seq, at, outcome === 'answered' ? '已确认收到答复' : '问题已失效', {
+        kind: 'question.closed',
+        source: 'adapter',
+        ref,
+        replyTo,
+        outcome,
+      });
+    if (kind === 'permission' && outcome !== 'answered')
+      add(seq, at, outcome === 'denied' ? '已拒绝操作' : '许可请求已失效', {
+        kind: 'permission.closed',
+        source: 'adapter',
+        ref,
+        replyTo,
+        outcome,
+      });
+  }
   if (times.sealedAt)
-    add(times.sealedOrder + 1, times.sealedAt, '本次成果已封存', {
+    add(times.sealedOrder * 2, times.sealedAt, '本次成果已封存', {
       kind: 'result.sealed',
       source: 'executor',
       ref: attemptId,
     });
+  if (times.readyAt && times.sealedAt && times.released) {
+    add(times.sealedOrder * 2 + 1, times.readyAt, '执行已结束，资源已释放', {
+      kind: 'execution.ended',
+      source: 'executor',
+      outcome: 'success',
+      resources: 'released',
+    });
+  }
   if (
     run.finished_at &&
     run.state !== 'completed' &&
     run.state !== 'waiting_review' &&
     run.state !== 'running'
   ) {
-    add(2, run.finished_at, work.mode === 'demo' ? '演示已结束' : '本次执行已结束', {
-      kind: 'execution.ended',
-      source: 'executor',
-      outcome: run.state === 'succeeded' ? 'success' : run.state,
-      resources: work.mode === 'demo' || times.released ? 'released' : 'unknown',
-    });
+    add(
+      (trace.at(-1)?.seq ?? 1) + 1,
+      run.finished_at,
+      work.mode === 'demo' ? '演示已结束' : '本次执行已结束',
+      {
+        kind: 'execution.ended',
+        source: 'executor',
+        outcome: run.state === 'succeeded' ? 'success' : run.state,
+        resources: work.mode === 'demo' || times.released ? 'released' : 'unknown',
+      },
+    );
   }
   const decision = decisions.find((item) => item.attemptId === attemptId);
   if (decision && times.decidedAt) {
@@ -76,7 +123,7 @@ export function projectHandoff(
       rejected: '已退回',
       retained: '已保留原稿',
     }[decision.state];
-    add(times.decisionOrder ? times.decisionOrder + 1 : 3, times.decidedAt, label, {
+    add(times.decisionOrder ? times.decisionOrder * 2 : 3, times.decidedAt, label, {
       kind: 'review.decided',
       source: 'workbench',
       ref: 'decision_' + attemptId,

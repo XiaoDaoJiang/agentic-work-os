@@ -66,16 +66,30 @@ export class WorkStore {
       return { decidedAt: row?.at as string | undefined };
     }
     const events = this.store.db
-      .prepare(`SELECT e.type,e.sequence,a.sealed_at,d.decided_at
+      .prepare(`SELECT e.type,e.sequence,a.sealed_at,d.decided_at,e.payload_json
       FROM events e LEFT JOIN artifacts a ON e.type='review.ready' AND a.run_id=e.run_id
         AND a.id=json_extract(e.payload_json,'$.package_id') AND a.sha256=json_extract(e.payload_json,'$.package_sha256')
       LEFT JOIN review_decisions d ON d.run_id=e.run_id AND e.type='review.decided'
-      WHERE e.run_id=? AND e.type IN ('review.ready','review.decided') ORDER BY sequence`)
+      WHERE e.run_id=? AND e.type IN ('review.ready','review.decided','interaction.opened','interaction.closed') ORDER BY sequence`)
       .all(run.id);
     const sealed = events.find((e) => e.type === 'review.ready');
     const decision = events.find((e) => e.type === 'review.decided');
     const facts = this.store.getExecutionFacts(run.id) as { resource_state?: string } | null;
     return {
+      interactions: events
+        .filter((e) => e.type === 'interaction.opened' || e.type === 'interaction.closed')
+        .map((e) => ({
+          sequence: Number(e.sequence),
+          opened: e.type === 'interaction.opened',
+          fact: JSON.parse(String(e.payload_json)) as {
+            id: string;
+            at: string;
+            kind: 'question' | 'permission';
+            blocking: boolean;
+            outcome?: 'answered' | 'denied' | 'expired' | 'withdrawn';
+          },
+        })),
+      readyAt: sealed ? (JSON.parse(String(sealed.payload_json)).at as string | undefined) : undefined,
       sealedAt: sealed?.sealed_at as string | undefined,
       decidedAt: decision?.decided_at as string | undefined,
       sealedOrder: Number(sealed?.sequence),

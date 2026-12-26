@@ -563,6 +563,21 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
           selection,
         );
         const hash = starts.toString(16).repeat(64);
+        for (const kind of ['question', 'permission']) {
+          const id = randomUUID();
+          store.recordInteraction(run.id, 'interaction.opened', {
+            kind,
+            id,
+            blocking: true,
+            at: new Date().toISOString(),
+          });
+          store.recordInteraction(run.id, 'interaction.closed', {
+            kind,
+            id,
+            outcome: kind === 'question' ? 'answered' : 'denied',
+            at: new Date().toISOString(),
+          });
+        }
         store.appendOutput(run.id, 'agent', 'stdout', '完成检查 ' + starts);
         for (const type of ['change_package', 'diff', 'agent_log', 'verification_result']) {
           store.db
@@ -591,6 +606,22 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   assert.equal(first.current.state, 'ready');
   assert.equal('repository_path' in store.getTask(id), false);
   assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task, false);
+  const projected = await work.handoff(id, first.current.id);
+  assert.deepEqual(
+    projected.trace.map((event) => event.kind),
+    [
+      'attempt.started',
+      'question.opened',
+      'question.closed',
+      'permission.opened',
+      'permission.closed',
+      'result.sealed',
+      'execution.ended',
+    ],
+  );
+  for (const i of [1, 3]) assert.equal(projected.trace[i + 1].replyTo, projected.trace[i].id);
+  assert.equal(projected.trace.at(-1).resources, 'released');
+  assert.ok(!JSON.stringify(projected).includes('完成检查'));
   assert.deepEqual(first.progress, [{ label: '完成检查 1', status: 'complete' }]);
   assert.ok(!first.actions.includes('archive'));
   await assert.rejects(work.change(id, 'archive', change(first.current)), {
