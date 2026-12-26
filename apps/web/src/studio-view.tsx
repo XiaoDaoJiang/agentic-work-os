@@ -73,7 +73,7 @@ const categoryIcons: Record<string, IconName> = {
 
 const labels: Record<WorkState, string> = {
   running: '进行中',
-  ready: '等你验收',
+  ready: '未验收',
   accepted: '已验收',
   rejected: '已退回',
   failed: '执行失败',
@@ -89,9 +89,13 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
 });
 
 function stateLabel(state: WorkState, mode: WorkMode) {
-  if (mode === 'demo' && state === 'ready') return '等你确认';
+  if (mode === 'demo' && state === 'ready') return '未确认';
   if (mode === 'demo' && state === 'accepted') return '演示已确认';
   return labels[state];
+}
+
+function decisionPrompt(mode: WorkMode) {
+  return mode === 'demo' ? '等你确认' : '等你验收';
 }
 
 function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -144,11 +148,11 @@ function dateLabel(date: string) {
   return Number.isNaN(value.getTime()) ? '' : dateTime.format(value);
 }
 
-function status(state: WorkState, mode: WorkMode) {
+function status(state: WorkState, mode: WorkMode, canAccept = false) {
   return (
     <span className={`work-state state-${state}`}>
       <i />
-      {stateLabel(state, mode)}
+      {canAccept ? decisionPrompt(mode) : stateLabel(state, mode)}
     </span>
   );
 }
@@ -242,6 +246,7 @@ function FindWork({
           work.title.normalize(),
           work.distinction,
           stateLabel(work.state, work.mode),
+          work.state === 'ready' ? decisionPrompt(work.mode) : '',
           work.mode === 'demo' ? '演示' : '本机 Codex',
           work.archivedAt ? '已归档' : '',
         ]
@@ -457,7 +462,7 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
     <section className="archive-page">
       <div className="page-heading">
         <h1>已归档</h1>
-        <p>这里可以找回归档的工作和每次成果。</p>
+        <p>归档只把工作移出日常列表，保留每一版成果和原有决定。</p>
       </div>
       {works.length ? (
         <ul className="archive-list">
@@ -819,6 +824,13 @@ function Progress({
 
 const revisionLimit = 4000;
 
+function revisionNote(state: WorkState, demo: boolean) {
+  if (state === 'ready') return '提交后会退回这一版，保留原稿并开始新的一版。';
+  if (state === 'accepted')
+    return demo ? '提交后会另做一版，保留这一版和你的确认。' : '提交后会另做一版，保留这一版和你的验收决定。';
+  return '提交后会按新要求再做一次，保留之前的记录。';
+}
+
 export function WorkView({
   detail,
   navigate,
@@ -860,6 +872,7 @@ export function WorkView({
   const can = (action: WorkAction) => actions.includes(action);
   const version = history.findIndex((attempt) => attempt.id === current.id) + 1;
   const canRevise = latest && can('revise');
+  const canAccept = latest && can('accept');
   const editing = editor === 'revise' && canRevise;
   const previous =
     latest && result && version > 1
@@ -872,7 +885,7 @@ export function WorkView({
   function closeRevision() {
     setEditor(undefined);
     setQuoteNotice('');
-    reviseButton.current?.focus();
+    requestAnimationFrame(() => reviseButton.current?.focus());
   }
 
   function focusDraft() {
@@ -916,7 +929,8 @@ export function WorkView({
       <div className="work-heading">
         <div className="work-meta" role="status">
           <span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>
-          {status(current.state, work.mode)}
+          {status(current.state, work.mode, canAccept && !editing && !refreshError)}
+          {current.state === 'accepted' && !can('download') && <span className="work-state">暂不可下载</span>}
           {work.archivedAt && (
             <span className="archived-label">
               <Icon name="archive" />
@@ -1072,14 +1086,14 @@ export function WorkView({
               </div>
             )}
           </section>
-          {actions.some((action) => action !== 'download' && action !== 'cancel') && (
-            <div className={editing || editor === 'cleanup' ? 'work-actions' : 'work-actions docked'}>
+          {!editing && actions.some((action) => action !== 'download' && action !== 'cancel') && (
+            <div className={editor === 'cleanup' ? 'work-actions' : 'work-actions docked'}>
               {(['archive', 'restore', 'reject', 'cleanup'] as const).filter(can).map((action) => (
                 <button
                   type="button"
                   className="button button-quiet"
                   key={action}
-                  disabled={busy || editing}
+                  disabled={busy}
                   onClick={() => (action === 'cleanup' ? setEditor('cleanup') : onAction(action))}
                 >
                   {secondaryActions[action]}
@@ -1092,18 +1106,17 @@ export function WorkView({
                     type="button"
                     className="button button-secondary"
                     disabled={busy}
-                    onClick={() => (editing ? closeRevision() : setEditor('revise'))}
-                    aria-expanded={editing}
+                    onClick={() => setEditor('revise')}
                   >
                     <Icon name="pen" />
                     继续修改
                   </button>
                 )}
-                {latest && can('accept') && (
+                {canAccept && (
                   <button
                     type="button"
                     className="button button-primary"
-                    disabled={busy || editing}
+                    disabled={busy}
                     onClick={() => onAction('accept')}
                   >
                     <Icon name="check" />
@@ -1123,11 +1136,8 @@ export function WorkView({
             >
               <label htmlFor="revision">这次想改什么？</label>
               <p id="revision-note">
-                {demo
-                  ? '可以试试「精简一点」「提炼要点」或「改成表格」。'
-                  : current.state === 'ready'
-                    ? '本次成果会标为退回。Codex 将按你的要求做出新版本，原版仍可查看。'
-                    : 'Codex 会开始新的一次处理，之前的成果仍可查看。'}
+                {revisionNote(current.state, demo)}
+                {demo && '演示可试「精简一点」「提炼要点」或「改成表格」。'}
               </p>
               <textarea
                 ref={revisionInput}

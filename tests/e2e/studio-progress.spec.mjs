@@ -232,6 +232,67 @@ test('unknown resources block starts until recovery, without an automatic retry'
   expect(studio.posts).toHaveLength(0);
 });
 
+for (const mode of ['demo', 'codex']) {
+  test(`a ${mode} result without accept never prompts a decision in detail or search`, async ({
+    page,
+    studio,
+  }) => {
+    const label = mode === 'demo' ? '未确认' : '未验收';
+    const previous = mode === 'demo' ? '等你确认' : '等你验收';
+    const data = detail('ready');
+    data.work.mode = mode;
+    data.actions = mode === 'demo' ? ['archive'] : ['reject'];
+    data.result = null;
+    studio.selected = data;
+    await studio.open();
+    await expect(page.getByText('这次没有可读成果')).toBeVisible();
+    await expect(page.getByRole('main')).toContainText(label);
+    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText(label);
+    await expect(page.getByRole('button', { name: /确认演示|验收成果|下载/ })).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog');
+    for (const keyword of [previous, label]) {
+      await dialog.getByRole('searchbox').fill(keyword);
+      await expect(dialog.getByRole('link')).toContainText(title);
+      await expect(dialog.getByRole('link')).toContainText(label);
+    }
+    await expect(page.getByText(previous, { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    if (mode === 'codex') {
+      data.result = { summary: '可阅读但不可验收', outputs: [] };
+      data.actions = ['reject', 'revise'];
+      await page.reload();
+      await expect(page.getByRole('button', { name: '退回成果' })).toBeEnabled();
+      await expect(page.getByRole('button', { name: '验收成果' })).toHaveCount(0);
+      await expect(page.getByRole('main')).not.toContainText(previous);
+      await page.getByRole('button', { name: '继续修改' }).click();
+      await expect(page.getByRole('textbox')).toHaveAccessibleDescription(/退回.*保留/);
+    }
+  });
+}
+
+test('a past acceptance remains visible separately from current download availability', async ({
+  page,
+  studio,
+}) => {
+  const data = detail('accepted');
+  data.work.mode = 'codex';
+  data.actions = ['archive'];
+  studio.selected = data;
+  await studio.open();
+  await expect(page.getByRole('main')).toContainText('已验收');
+  await expect(page.getByRole('main')).toContainText('暂不可下载');
+  await expect(page.getByRole('button', { name: /下载|清理|验收成果/ })).toHaveCount(0);
+  data.result = { summary: '已保存的安排', outputs: [] };
+  await page.reload();
+  await expect(page.getByText(data.result.summary)).toBeVisible();
+  await expect(page.getByRole('main')).toContainText('暂不可下载');
+  data.actions.push('download');
+  await page.reload();
+  await expect(page.getByRole('button', { name: '下载' })).toBeEnabled();
+  await expect(page.getByRole('main')).not.toContainText('暂不可下载');
+});
+
 test('hidden work waits until visible to fetch the latest progress', async ({ page, studio }) => {
   await page.clock.install();
   await studio.open();

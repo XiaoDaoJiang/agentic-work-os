@@ -18,12 +18,27 @@ test('a one-line work reopens with its original result, revision, and archive de
     await expect(page.getByRole('heading', { name: goal })).toBeVisible();
     await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled(demoReady);
     const workUrl = page.url();
-    await page.getByRole('button', { name: '继续修改' }).click();
-    await page.getByRole('textbox', { name: '这次想改什么？' }).fill(revision);
+    const revise = page.getByRole('button', { name: '继续修改' });
+    const editor = page.getByRole('textbox', { name: '这次想改什么？' });
+    await revise.click();
+    await expect(editor).toHaveAccessibleDescription(/退回.*保留/);
+    await expect(revise).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '确认演示' })).toHaveCount(0);
+    await editor.fill(revision);
+    await page.getByRole('button', { name: '收起' }).click();
+    await expect(revise).toBeFocused();
+    await revise.press('Enter');
+    await expect(editor).toHaveValue(revision);
     await page.getByRole('button', { name: '开始修改（演示）' }).click();
     await expect(page.getByText(revision, { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText('已退回');
     await page.getByRole('button', { name: '确认演示' }).click();
     await expect(page.getByText('演示已确认', { exact: true }).first()).toBeVisible();
+    await revise.click();
+    await expect(editor).toHaveAccessibleDescription(/保留.*确认/);
+    await expect(editor).not.toHaveAccessibleDescription(/退回/);
+    await editor.press('Escape');
+    await expect(revise).toBeFocused();
     await page.getByText('下载', { exact: true }).click();
     const saved = page.waitForEvent('download');
     await page.getByRole('button', { name: '完整结果（JSON）' }).click();
@@ -41,6 +56,36 @@ test('a one-line work reopens with its original result, revision, and archive de
     await expect(page.getByRole('button', { name: '继续修改' })).toHaveCount(0);
     await page.goto(workUrl);
     await expect(page.getByText(revision, { exact: true })).toBeVisible();
+  } finally {
+    await page.close();
+    await service.stop();
+  }
+});
+
+test('archiving an undecided demo keeps its result without asking for a decision', async ({ page }) => {
+  const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-archive-')));
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const goal = '准备换书会';
+  try {
+    await page.goto(service.origin);
+    await page.getByRole('textbox', { name: '你想完成什么？' }).fill(goal);
+    await button('开始演示').click();
+    await expect(button('确认演示')).toBeEnabled(demoReady);
+    await expect(page.getByRole('main')).toContainText('等你确认');
+    await button('归档').click();
+    await expect(button('移出归档')).toBeEnabled();
+    await expect(button('下载')).toBeEnabled();
+    await expect(button('确认演示')).toHaveCount(0);
+    await expect(page.getByRole('main')).not.toContainText(/等你确认|演示已确认/);
+    await expect(page.getByRole('link', { name: /第 1 次/ })).toContainText('未确认');
+    await page.getByRole('link', { name: '已归档', exact: true }).click();
+    const archived = page.getByRole('link', { name: new RegExp(goal) });
+    await expect(archived).toContainText('未确认');
+    await archived.click();
+    await button('移出归档').click();
+    await expect(button('确认演示')).toBeEnabled();
+    await expect(page.getByRole('main')).toContainText('等你确认');
+    await expect(page.getByRole('link', { name: /第 2 次/ })).toHaveCount(0);
   } finally {
     await page.close();
     await service.stop();

@@ -140,9 +140,10 @@ test('active and actionable work stay in view and arrow navigation keeps the que
   );
   await page.reload();
   const records = page.getByRole('navigation', { name: '工作记录' });
-  for (const state of ['进行中', '等你确认', '执行失败']) {
+  for (const state of ['进行中', '未确认', '执行失败']) {
     await expect(records.getByText(state)).toBeInViewport();
   }
+  await expect(records.getByRole('link', { name: /导览手册 16/ })).toContainText('未确认');
   await expect(records.getByRole('link', { name: /东馆 👩‍💻/ })).toBeInViewport();
   await expect(records.getByRole('link', { name: /西馆 👩‍💻/ })).toBeInViewport();
   await page.screenshot({ path: info.outputPath('priority.png') });
