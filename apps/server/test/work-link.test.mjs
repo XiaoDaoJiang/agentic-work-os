@@ -77,6 +77,57 @@ test('a revocable local handoff binds only the chosen version and never carries 
   const copy = await cli(grant, 'read', runId);
   assert.deepEqual(copy.result, view.result);
   const other = await create('另一场活动');
+  const attach = async (url, dirs) => {
+    const request = await send(url + '/organization', {
+      revision: 0,
+      parentId: null,
+      project: '活动',
+      tags: [],
+      directories: dirs,
+    });
+    assert.equal(request.status, 200);
+  };
+  await attach(route, ['活动资料', '设计稿']);
+  await attach(other.route, ['设计稿']);
+  const otherId = other.view.current.id;
+  assert.equal(
+    (
+      await send(route + '/organization', {
+        revision: 1,
+        add: { workId: other.view.work.id, attemptId: otherId },
+      })
+    ).status,
+    200,
+  );
+  const second = await send(other.route + '/link', {
+    action: 'issue',
+    runId: otherId,
+    requestId: randomUUID(),
+    packageHash: null,
+    includeResult: true,
+  });
+  assert.equal(second.status, 200);
+  const source = join(dir, 'other.awlink');
+  writeFileSync(source, JSON.stringify(await second.json()));
+  const find = (...args) => cli(grant, ...args, '--link', source);
+  assert.equal((await find('current', '--directory', '设计稿')).status, 'ambiguous');
+  assert.equal((await find('current', '--directory', '不存在')).status, 'unbound');
+  const hit = await find('current', '--directory', '活动资料');
+  assert.equal(hit.workId, view.work.id);
+  assert.equal(hit.references.length, 2);
+  assert.equal((await find('show', view.work.id)).references[1].attemptId, otherId);
+  assert.deepEqual((await find('read', otherId)).result, other.view.result);
+  assert.equal((await cli(grant, 'current')).references.length, 1);
+  assert.equal(
+    (
+      await send(route + '/organization', {
+        revision: 2,
+        remove: { workId: other.view.work.id, attemptId: otherId },
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await find('show', view.work.id)).references.length, 1);
   assert.notEqual((await cli(grant, 'show', other.view.work.id)).status, 'ok');
   assert.notEqual((await cli(grant, 'read', other.view.current.id)).status, 'ok');
   assert.equal((await get(path + '?runId=' + runId)).active, true);

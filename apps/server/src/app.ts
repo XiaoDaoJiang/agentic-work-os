@@ -74,8 +74,8 @@ export async function createApplication(options: ApplicationOptions) {
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
     examples, demoResult, demoSteps
   });
-  const links = new WorkLinks(works);
   const organization = new WorkOrganization(store, works);
+  const links = new WorkLinks(works, organization);
   const capabilities = () => {
     const access = options.diagnostic
       ? { profile: options.diagnostic.profile, review: reviewGate() }
@@ -149,7 +149,7 @@ export async function createApplication(options: ApplicationOptions) {
       const access = req.headers['x-workos-link'];
       const query = parseHandoffQuery(url.searchParams.getAll('arg'));
       if (!query || typeof access !== 'string') { send(res, 403, {status:'unavailable'}); return; }
-      send(res, 200, await links.query(url.searchParams.get('run') ?? '',access,query)); return;
+      send(res, 200, await links.query(access,query,url.searchParams.get('directory'))); return;
     }
     const handoff = /^\/api\/works\/([^/]+)\/handoff$/.exec(path);
     if (handoff && (method === 'GET' || method === 'POST')) {

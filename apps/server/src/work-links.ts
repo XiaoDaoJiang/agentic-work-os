@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ApiError } from './contracts.js';
 import type { HandoffQuery, HandoffReply, HandoffSnapshot, WorkResult } from './work-contract.js';
-import { queryHandoff } from './work-handoff.js';
+import { resolveHandoff } from './work-handoff.js';
 import type { WorkService } from './work-service.js';
+import type { WorkOrganization } from './work-organization.js';
 
 type Grant = {
   workId: string;
@@ -19,6 +20,7 @@ export class WorkLinks {
   private readonly grants = new Map<string, Grant>();
   constructor(
     private readonly works: Pick<WorkService, 'handoff' | 'detail'>,
+    private readonly organization: Pick<WorkOrganization, 'candidates' | 'references'>,
     private readonly now = Date.now,
   ) {}
 
@@ -53,14 +55,12 @@ export class WorkLinks {
       throw invalid();
     const current = this.active(runId);
     const include = body.includeResult;
-    if (include && (!('requestId' in body) || !('packageHash' in body))) throw invalid();
-    const pack = await this.works.handoff(
-      workId,
-      runId,
-      include && 'requestId' in body && 'packageHash' in body
-        ? { runId, requestId: body.requestId, packageHash: body.packageHash }
-        : undefined,
-    );
+    let change;
+    if (include) {
+      if (!('requestId' in body) || !('packageHash' in body)) throw invalid();
+      change = { runId, requestId: body.requestId, packageHash: body.packageHash };
+    }
+    const pack = await this.works.handoff(workId, runId, change);
     if (this.active(runId) !== current) throw new ApiError(409, 'LINK_CHANGED', '授权已更新，请重新确认。');
     const reference = pack.snapshot.references.find((r) => r.id === runId);
     const result = pack.results[runId];
@@ -72,28 +72,68 @@ export class WorkLinks {
     return { v: 1, port, runId, access: grant.access, expiresAt: grant.expiresAt };
   }
 
-  async query(runId: string, access: string, query: HandoffQuery): Promise<HandoffReply> {
-    const grant = this.active(runId);
-    if (!grant || access !== grant.access) return unavailable;
-    if ('workId' in query && query.workId !== grant.workId) return unavailable;
-    if (query.op === 'read' && (!grant.result || query.ref !== runId)) return unavailable;
+  async query(header: string, query: HandoffQuery, directory: string | null): Promise<HandoffReply> {
+    let keys: unknown;
     try {
-      const pack = await this.works.handoff(grant.workId, runId);
-      if (grant.result) {
-        const detail = await this.works.detail(grant.workId, runId);
-        if (
-          !detail.actions.includes('download') ||
-          !detail.result ||
-          digest(detail.result) !== grant.result.digest
-        )
-          return unavailable;
-        pack.snapshot.references = [grant.result.reference];
-        pack.results[runId] = detail.result;
-      }
-      if (this.active(runId) !== grant) return unavailable;
-      return queryHandoff(pack, query);
+      keys = JSON.parse(header);
     } catch {
       return unavailable;
     }
+    if (!Array.isArray(keys) || !keys.length) return unavailable;
+    const grants = new Map<string, Grant>();
+    for (const key of keys) {
+      const value = this.active(key?.runId);
+      if (!value || key.access !== value.access) return unavailable;
+      grants.set(value.runId, value);
+    }
+    let scope = [...grants.values()];
+    if (directory !== null) {
+      if (query.op !== 'current' || !directory.trim()) return { status: 'invalid_query' };
+      const matches = this.organization.candidates(directory, new Set(scope.map((entry) => entry.workId)));
+      scope = scope.filter((entry) => matches.includes(entry.workId));
+      if (!scope.length) return { status: 'unbound' };
+    }
+    try {
+      const selected = [];
+      for (const grant of scope) {
+        if ('workId' in query && query.workId !== grant.workId) continue;
+        if (query.op === 'trace' && query.attemptId && grant.runId !== query.attemptId) continue;
+        if (query.op === 'read' && (!grant.result || grant.runId !== query.ref)) continue;
+        const pack = await this.load(grant);
+        if (!pack) return unavailable;
+        selected.push(pack);
+      }
+      if (!selected.length) return unavailable;
+      const reply = resolveHandoff(selected, query);
+      if (reply.status === 'ok' && 'references' in reply && grants.size > 1) {
+        for (const edge of await this.organization.references(reply.workId)) {
+          const other = grants.get(edge.attemptId);
+          if (!other?.result || other.workId !== edge.workId) continue;
+          if (await this.load(other)) reply.references.push(other.result.reference);
+        }
+      }
+      for (const grant of grants.values()) if (this.active(grant.runId) !== grant) return unavailable;
+      return reply;
+    } catch (error) {
+      if (error instanceof ApiError) return unavailable;
+      throw error;
+    }
+  }
+
+  private async load(grant: Grant) {
+    const { workId, runId } = grant;
+    const pack = await this.works.handoff(workId, runId);
+    if (grant.result) {
+      const detail = await this.works.detail(grant.workId, runId);
+      if (
+        !detail.actions.includes('download') ||
+        !detail.result ||
+        digest(detail.result) !== grant.result.digest
+      )
+        return;
+      pack.snapshot.references = [grant.result.reference];
+      pack.results[runId] = detail.result;
+    }
+    return pack;
   }
 }
