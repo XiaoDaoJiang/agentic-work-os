@@ -331,9 +331,7 @@ export function ResultComparison({
             {snippets && (
               <>
                 <p className="comparison-label">正文片段</p>
-                <p className="comparison-text">
-                  {snippets[index]?.trim() ? snippets[index] : '本版没有对应片段。'}
-                </p>
+                <RichText text={snippets[index]?.trim() || '本版没有对应片段。'} />
               </>
             )}
           </div>

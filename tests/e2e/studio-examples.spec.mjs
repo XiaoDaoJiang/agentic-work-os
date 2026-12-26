@@ -269,6 +269,10 @@ test('a compact phone displays a revision as a table with readable headers', asy
     const header = page.getByRole('columnheader', { name: '要点' });
     await expect(header).toBeVisible();
     expect(await header.evaluate((th) => th.getBoundingClientRect().width)).toBeGreaterThanOrEqual(50);
+    await page.getByText('与上一版成果对照', { exact: true }).click();
+    const comparison = page.getByRole('region', { name: '成果对照' });
+    await expect(comparison.getByRole('columnheader', { name: '要点' })).toBeVisible();
+    await expect(comparison).not.toContainText('| ---');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {
     await page.close();
