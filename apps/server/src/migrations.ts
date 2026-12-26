@@ -206,6 +206,25 @@ CREATE TRIGGER immutable_review_decisions_update BEFORE UPDATE ON review_decisio
 BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
 CREATE TRIGGER immutable_review_decisions_delete BEFORE DELETE ON review_decisions
 BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
+` }, {version:9,name:'work_organization',sql:`
+CREATE TABLE work_organization(
+  work_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  parent_id TEXT REFERENCES tasks(id) CHECK(parent_id!=work_id),
+  project TEXT NOT NULL,
+  tags_json TEXT NOT NULL CHECK(json_type(tags_json)='array'),
+  directories_json TEXT NOT NULL CHECK(json_type(directories_json)='array'),
+  revision INTEGER NOT NULL CHECK(revision>0)
+) STRICT;
+CREATE INDEX work_children ON work_organization(parent_id);
+CREATE TABLE work_references(
+  from_work_id TEXT NOT NULL REFERENCES tasks(id),
+  to_work_id TEXT NOT NULL REFERENCES tasks(id) CHECK(to_work_id!=from_work_id),
+  to_run_id TEXT NOT NULL REFERENCES runs(id),
+  from_project TEXT NOT NULL,
+  to_project TEXT NOT NULL,
+  PRIMARY KEY(from_work_id,to_run_id)
+) STRICT;
+CREATE INDEX work_backlinks ON work_references(to_work_id);
 ` }];
 
 export function migrate(db: DatabaseSync): void {
