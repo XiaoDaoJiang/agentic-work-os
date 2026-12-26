@@ -1,3 +1,4 @@
+import { validMaterialName, maxMaterialCount, maxMaterialBytes } from './work-contract.js';
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { MockExecutor } from './mock-executor.js';
 import type { RealExecutor } from './real-executor.js';
@@ -81,6 +82,30 @@ function instruction(raw: unknown) {
   return value;
 }
 
+function readMaterials(value: unknown) {
+  if (value === undefined) return {};
+  if (!Array.isArray(value) || value.length > maxMaterialCount) throw invalid('每次最多添加 8 份材料。');
+  if (!value.length) return {};
+  const names = new Set<string>();
+  let bytes = 0;
+  const materials = value.map((file) => {
+    const { name, mimeType, base64 } = fields(file, ['name', 'mimeType', 'base64']);
+    if (typeof name !== 'string' || !validMaterialName(name))
+      throw invalid('材料名称或格式不支持，请更换文件。');
+    const key = name.normalize().toLowerCase();
+    if (names.has(key)) throw invalid('材料名称重复，请先重命名。');
+    names.add(key);
+    if (typeof mimeType !== 'string' || mimeType.length > 128 || typeof base64 !== 'string')
+      throw invalid('材料内容不完整。');
+    const content = Buffer.from(base64, 'base64');
+    bytes += content.length;
+    if (bytes > maxMaterialBytes) throw invalid('材料总量不能超过 8 MiB。');
+    if (content.toString('base64') !== base64) throw invalid('材料内容不完整，请重新选择文件。');
+    return { name, mimeType, base64 };
+  });
+  return { materials };
+}
+
 function summaryTitle(goal: string) {
   const title = goal.replace(/\s+/g, ' ');
   const limit = 80;
@@ -128,7 +153,7 @@ function parseChange(action: WorkAction, raw: unknown): WorkChange {
     'runId',
     'requestId',
     'packageHash',
-    ...(action === 'revise' ? ['instruction'] : []),
+    ...(action === 'revise' ? ['instruction', 'materials'] : []),
   ]);
   if (typeof value.runId !== 'string' || !requestPattern.test(value.runId)) throw invalid('请选择工作尝试');
   if (
@@ -141,7 +166,9 @@ function parseChange(action: WorkAction, raw: unknown): WorkChange {
     runId: value.runId,
     requestId: requestId(value.requestId),
     packageHash: value.packageHash,
-    ...(action === 'revise' ? { instruction: instruction(value.instruction) } : {}),
+    ...(action === 'revise'
+      ? { instruction: instruction(value.instruction), ...readMaterials(value.materials) }
+      : {}),
   };
 }
 
@@ -222,7 +249,7 @@ export class WorkService {
   }
 
   async create(raw: unknown): Promise<WorkDetail> {
-    const value = fields(raw, ['mode', 'instruction', 'requestId', 'exampleId']);
+    const value = fields(raw, ['mode', 'instruction', 'requestId', 'exampleId', 'materials']);
     if (value.mode !== 'demo' && value.mode !== 'codex') throw invalid('请选择一种运行模式');
     if (value.exampleId !== undefined && typeof value.exampleId !== 'string') throw invalid('示例不合法');
     const text = instruction(value.instruction);
@@ -234,7 +261,10 @@ export class WorkService {
       instruction: text,
       requestId: requestId(value.requestId),
       ...(example ? { exampleId: example.id } : {}),
+      ...readMaterials(value.materials),
     };
+    if (input.materials && input.mode === 'demo')
+      throw invalid('演示不能读取材料，请移除材料或选择本机 Codex。');
     const payload = JSON.stringify(input);
     return this.exclusive(input.requestId, payload, async () => {
       let request = this.previous(input.requestId, null, 'create', payload);
@@ -244,7 +274,7 @@ export class WorkService {
       }
       this.assertStart(input.mode);
       if (!request) {
-        const { requestId, ...work } = input;
+        const { requestId, materials: _materials, ...work } = input;
         request = this.records.create(requestId, work, payload);
       }
       const started = await this.start(this.store.getTask(request.task_id), request);
@@ -260,6 +290,7 @@ export class WorkService {
     return this.exclusive(input.requestId, JSON.stringify([id, action, payload]), async () => {
       let request = this.previous(input.requestId, id, action, payload);
       const work = this.load(id, input.runId);
+      if (input.materials && work.task.work.mode === 'demo') throw invalid('演示不能读取材料，请移除材料。');
       const { run } = work;
       const replay = request && this.records.replayRun(request);
       if (replay) return this.detail(id, replay);

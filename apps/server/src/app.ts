@@ -14,7 +14,7 @@ import { WorkService } from './work-service.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
 
 const maxBodyBytes = 32 * 1024;
-function readJson(req: IncomingMessage): Promise<unknown> {
+function readJson(req: IncomingMessage, limit = maxBodyBytes): Promise<unknown> {
   if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     req.resume(); throw new ApiError(415, 'JSON_REQUIRED', '状态修改接口仅接受 application/json');
   }
@@ -22,8 +22,8 @@ function readJson(req: IncomingMessage): Promise<unknown> {
     let bytes = 0; const chunks: Buffer[] = []; let oversized = false;
     req.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > maxBodyBytes) {
-        if (!oversized) { oversized = true; chunks.length = 0; reject(new ApiError(413, 'BODY_TOO_LARGE', '请求体超过 32 KiB')); }
+      if (bytes > limit) {
+        if (!oversized) { oversized = true; chunks.length = 0; reject(new ApiError(413, 'BODY_TOO_LARGE', limit === maxBodyBytes ? '请求体超过 32 KiB' : '材料过大，请将文件总量控制在 8 MiB 以内。')); }
       } else if (!oversized) chunks.push(chunk);
     });
     req.on('end', () => {
@@ -129,13 +129,14 @@ export async function createApplication(options: ApplicationOptions) {
     if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
     if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
     if (path === '/api/works' && method === 'GET') { send(res, 200, works.list()); return; }
-    if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req))); return; }
+    const workBodyLimit = 12 * 1024 * 1024;
+    if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
     if (workMatch && !workMatch[2] && method === 'GET') {
       send(res, 200, await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined)); return;
     }
     if (workMatch?.[2] && method === 'POST') {
-      send(res, 200, await works.change(workMatch[1]!, workMatch[2], await readJson(req))); return;
+      send(res, 200, await works.change(workMatch[1]!, workMatch[2], await readJson(req, workMatch[2] === 'revise' ? workBodyLimit : maxBodyBytes))); return;
     }
     if (mutating && (/^\/api\/(?:accepted-deliveries|deliveries|verification|execute)(?:\/|$)/.test(path)
       || /^\/api\/runs\/real$/.test(path) || /^\/api\/runs\/[^/]+\/(?:accept|deliveries|verification|execute)$/.test(path))) {

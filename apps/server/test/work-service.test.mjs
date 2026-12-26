@@ -555,3 +555,40 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   assert.equal((await work.detail(id, second.current.id)).result.summary, '按文件名排序');
   await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
 });
+
+test('W1 W2 work materials reach only the selected attempt, without leaking into history', async (t) => {
+  const original = {
+    name: '要点.txt',
+    mimeType: 'text/plain',
+    base64: Buffer.from('约定周六见').toString('base64'),
+  };
+  const input = { mode: 'codex', instruction: '阅读材料', materials: [original], requestId: randomUUID() };
+  const received = [];
+  const { work, store } = fixture(t, { canRun: () => true }, (db) => ({
+    async start(taskId, operationId) {
+      received.push(new WorkStore(db).materials(taskId, operationId));
+      throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture');
+    },
+  })).reopen();
+  for (const name of ['../escape', 'a/b.txt', 'name:payload', 'NUL.txt', 'x\\y', '.']) {
+    await assert.rejects(work.create({ ...input, materials: [{ ...original, name }] }), {
+      code: 'INVALID_INPUT',
+    });
+  }
+  for (const materials of [
+    [original, original],
+    [{ ...original, base64: 'abc!' }],
+    [{ ...original, base64: Buffer.alloc(8388609).toString('base64') }],
+  ]) {
+    await assert.rejects(work.create({ ...input, materials }), { code: 'INVALID_INPUT' });
+  }
+  await assert.rejects(work.create({ ...input, mode: 'demo' }), { code: 'INVALID_INPUT' });
+  await assert.rejects(work.create(input), { code: 'REPOSITORY_UNAVAILABLE' });
+  const record = new WorkStore(store).request(input.requestId);
+  assert.equal(JSON.stringify(store.getTask(record.task_id)).includes(original.base64), false);
+  assert.deepEqual(received, [[original]]);
+  await assert.rejects(work.create({ ...input, materials: [{ ...original, base64: 'YQ==' }] }), {
+    code: 'IDEMPOTENCY_CONFLICT',
+  });
+  assert.equal(received.length, 1);
+});

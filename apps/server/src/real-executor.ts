@@ -12,6 +12,7 @@ import { computeDeliveryIntegrity } from '../../../experiments/milestone-0/src/d
 import { ensureRepositoryMarker } from '../../../experiments/milestone-0/src/repository-marker.mjs';
 import { ApiError, agentTimeoutMs, type Run, type RealSnapshot, type ExecutionStage, type VerificationSelection, type VerificationResult, type CapturedVersion, type Artifact, type ReviewRequest, type ResourceCheck, type ReviewContext } from './contracts.js';
 import { Store } from './store.js';
+import { WorkStore } from './work-store.js';
 import { codexInvocation, codexProfile } from './codex-adapter.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationArgv, verificationEnvironment } from './verification.js';
@@ -156,7 +157,13 @@ export class RealExecutor {
                     previous = this.sealed(parent);
                 }
             }
-            const prompt = task.work ? workPrompt(task, previous?.summary) : this.prompt(task);
+            const materials = task.work ? new WorkStore(this.store).materials(task.id, requestId) : [];
+            if (materials.length) {
+                const inputs = join(directory, 'materials');
+                mkdirSync(inputs);
+                for (const file of materials) writeFileSync(join(inputs, file.name), file.base64, {flag:'wx', encoding:'base64'});
+            }
+            const prompt = task.work ? workPrompt(task, previous?.summary, materials.map(file => file.name)) : this.prompt(task);
             if (task.work) writeFileSync(join(directory,'instruction.txt'),prompt,{flag:'wx'});
             const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable,task.work?'file':'inline');
             if (Buffer.byteLength(JSON.stringify(invocation.argv)) > 50000)
