@@ -1,4 +1,5 @@
 import React from 'react';
+import {DiffViewer} from './diff-viewer';
 import type {ExecutionStage, Phase, ReviewContext, CodeRun as Run, RunEvidence, VerificationResult} from '../../server/src/contracts';
 
 export const phaseLabels: Record<Phase, string> = {
@@ -60,22 +61,22 @@ export function VerificationSummary({run, evidence, stale, main}: {
   run: Run; evidence: RunEvidence | null; stale: boolean; main?: boolean;
 }) {
   const frozen = run.input_snapshot.verification;
-  if (!frozen) return <p className="hint">{run.execution_mode === 'mock' ? '模拟 Run 没有真实验证结果。' : '本次未选择验证。'}</p>;
+  if (!frozen) return <p className="hint">{run.execution_mode === 'mock' ? '演示没有真实验证结果。' : '本次未选择验证。'}</p>;
   const result = evidence?.verification;
   return <>
-    <p className="evidence-input">冻结命令 <code>{frozen.requested_command}</code></p>
+    <p className="evidence-input">本次命令 <code>{frozen.requested_command}</code></p>
     {stale && <p className="warning">验证证据暂不可更新，当前结果无法确认。</p>}
     {result ? <dl className="evidence-fields" data-testid={main ? 'verification-result' : undefined}>
       <dt>命令结果</dt><dd>{result.reason === 'agent_not_successful' || result.reason === 'initial_capture_error' ? '验证命令未启动' : outcomes[result.outcome]}</dd>
       <dt>退出码</dt><dd>{result.exit_code ?? '未取得'}</dd>
-      <dt>版本关系</dt><dd>{versions[result.version_match]}</dd>
+      <dt>版本关系</dt><dd className={result.version_match !== 'match' ? 'version-risk' : undefined}>{versions[result.version_match]}</dd>
     </dl> : !stale && <p>{!evidence ? '正在读取验证证据…' : run.state === 'running' ? '等待验证结果' : '验证结果尚未形成'}</p>}
   </>;
 }
 
 export function Captures({evidence}: {evidence: RunEvidence | null}) {
   if (!evidence) return null;
-  if (!evidence.captures.length) return <p className="hint">本次 Run 尚无版本捕获。</p>;
+  if (!evidence.captures.length) return <p className="hint">本次运行尚无版本捕获。</p>;
   return <>{evidence.captures.map(({point, version}) => {
     const label = point === 'before' ? '验证前' : '验证后';
     return <details className="capture" key={point}>
@@ -91,7 +92,7 @@ export function Captures({evidence}: {evidence: RunEvidence | null}) {
         <div><h4>捕获文件</h4>{version.entries.length ? <ul className="capture-files">{version.entries.map(entry =>
           <li key={entry.path}><small>{entry.op === 'delete' ? '删除' : '写入'}</small> <code>{entry.path}</code></li>
         )}</ul> : <p>文件清单为空</p>}</div>
-        <div><h4>完整原始 Diff</h4><pre className="review-diff">{version.diff || '没有文件变更'}</pre></div>
+        <DiffViewer diff={version.diff} label={`${label} Diff`}/>
       </div>
     </details>;
   })}</>;

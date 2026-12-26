@@ -390,6 +390,66 @@ test('W2: stages use frozen inputs and keep the selected evidence view through p
   } finally {await f.close();}
 });
 
+for (const [width, height] of [[1280, 720], [1440, 900]]) test(`W2: keyboard review of same-name files, long lines and opaque patches at ${width}px`, async ({page}, info) => {
+  const f = await fixture(page);
+  const run = frozenRun(seededRuns[0], 'check-summary', 'waiting_review', 'review');
+  const first = `diff --git a/src/a/index.ts b/src/a/index.ts\n--- a/src/a/index.ts\n+++ b/src/a/index.ts\n@@ -1 +1 @@\n-old\n+${'x'.repeat(8000)}END_1\n`;
+  const second = 'diff --git a/src/b/index.ts b/src/b/index.ts\n--- a/src/b/index.ts\n+++ b/src/b/index.ts\n@@ -1 +1 @@\n---before\n+++after\n';
+  const binary = 'diff --git a/icon 2.bin b/icon 2.bin\nGIT binary patch\nliteral 4\nz9=<opaque>&@@\n';
+  const rename = 'diff --git a/old entry.ts b/new entry.ts\nsimilarity index 100%\nrename from old entry.ts\nrename to new entry.ts\n';
+  const diff = first + second + binary + rename;
+  const artifact = {run_id: run.id, id: 'fixture-package', type: 'change_package', sha256: 'd'.repeat(64)};
+  f.state.tasks[0].state = 'review';
+  f.state.runs[0] = run;
+  f.state.evidence[run.id] = {...emptyEvidence, verification: {outcome: 'passed', version_match: 'changed', exit_code: 0}};
+  f.state.reviews[run.id] = {package: artifact, artifacts: [{artifact, status: 'healthy'}], blockers: ['版本变化'], actions: ['reject'], decision: null, diff, last_check: null, delivery_integrity: null};
+  try {
+    await page.setViewportSize({width, height});
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${run.id}`);
+    const code = page.getByTestId('review-diff');
+    const firstFile = page.getByRole('radio', {name: /src\/a\/index.ts/});
+    await expect(firstFile).toBeChecked();
+    await expect(page.getByTestId('verification-result')).toContainText('最终版本未被同一结果证明');
+    await expect(page.getByRole('button', {name: '重新检查并接受'})).toBeDisabled();
+    await page.screenshot({path: info.outputPath(`overview-${width}.png`)});
+    await expect(page.getByTestId('frozen-goal')).toBeInViewport();
+    await expect(page.getByLabel('运行尝试', {exact: true})).toBeInViewport();
+    await expect(page.getByTestId('verification-result')).toBeInViewport();
+    await expect(taskButton(page, beta.goal)).toBeInViewport();
+    await expect(page.getByRole('button', {name: '开始演示'})).toBeInViewport();
+    expect(await code.textContent()).toBe(first);
+    expect(await code.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await firstFile.focus();
+    await page.keyboard.press('Tab');
+    await expect(code).toBeFocused();
+    await page.keyboard.press('Control+End');
+    await expect(code.getByText(/END_1/)).toBeInViewport();
+    await expect.poll(() => code.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(2);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('radio', {name: /src\/b\/index.ts/})).toBeChecked();
+    expect(await code.textContent()).toBe(second);
+    await expect(code.locator('.diff-add')).toHaveText('+++after');
+    await expect(code.locator('.diff-remove')).toHaveText('---before');
+    await page.screenshot({path: info.outputPath(`review-${width}.png`)});
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('radio', {name: /icon 2.bin/})).toBeChecked();
+    expect(await code.textContent()).toBe(binary);
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('radio', {name: /old entry.ts.*new entry.ts/})).toBeChecked();
+    expect(await code.textContent()).toBe(rename);
+    await expect(page.getByRole('radio', {name: /[+−]0/})).toHaveCount(0);
+    await page.getByRole('button', {name: '完整原始 Diff'}).press('Enter');
+    expect(await code.textContent()).toBe(diff);
+    await page.getByRole('button', {name: '按文件查看'}).press('Enter');
+    expect(await code.textContent()).toBe(rename);
+    await expect(page.getByTestId('run-id')).toHaveText(run.id);
+    await expect(page.getByRole('button', {name: '重新检查并接受'})).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(f.state.writes).toEqual([]);
+  } finally {await f.close();}
+});
+
 test('W2: captured file entries and raw diffs stay distinct from the sealed review diff', async ({page}, testInfo) => {
   const f = await fixture(page);
   const run = frozenRun(seededRuns[1], 'verify-review-candidate', 'waiting_review', 'review');

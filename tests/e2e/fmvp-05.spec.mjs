@@ -79,6 +79,7 @@ test('V1 journey: 需处理包含最新失败或中断，恢复后的任务不�
   await expect(card).toBeVisible();
   await page.getByLabel('任务状态', {exact: true}).selectOption({label: '需处理'});
   await expect(card).toBeVisible();
+  await expect(card).toContainText('上次运行失败');
   await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
   state.runs = [runs[1], failed];
   await expect(card).toHaveCount(0);
@@ -86,6 +87,7 @@ test('V1 journey: 需处理包含最新失败或中断，恢复后的任务不�
   const interrupted = {...runs[1], execution_mode: 'real', state: 'interrupted', phase: 'agent', terminal_reason: 'resource_unknown'};
   state.runs = [interrupted, failed];
   await expect(card).toBeVisible();
+  await expect(card).toContainText('上次停止状态未知');
   await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
   expect(state.writes).toBe(0);
  } finally {await page.close(); await service.stop();}
@@ -288,10 +290,8 @@ test('W3 accessibility: 375px 和减少动效下可读取完整长路径、Diff 
   await expect(capture.getByText(path, {exact: true})).toBeVisible();
   const raw = capture.locator('pre').filter({hasText: 'LongDiff'});
   expect(await raw.textContent()).toBe(diff);
-  expect(await raw.evaluate(node => {
-   node.scrollLeft = node.scrollWidth;
-   return node.scrollLeft > 0 && node.scrollWidth > node.clientWidth;
-  })).toBe(true);
+  await expect(raw).toBeVisible();
+  expect(await raw.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   const edit = page.getByRole('button', {name: '编辑输入', exact: true});
   await tabTo(page, edit);
   await page.keyboard.press('Enter');
@@ -354,6 +354,7 @@ test('UI injection: review read failure closes stale actions and recovery clears
   await expect(page.getByTestId('historical-resource')).toContainText('当时已确认安全');
   state.lock={run_id:'other-run',task_id:null,facts:{resource_state:'unknown'}};
   await expect(page.getByTestId('current-resource')).toContainText('当前全局持锁');await expect(accept).toBeDisabled();
+  await expect(page.getByRole('region',{name:'交付物审核'})).toContainText('当前资源被锁定，暂停接受交付物');
   await expect(page.getByRole('button',{name:'拒绝本次结果',exact:true})).toBeEnabled();state.lock=null;
   await expect(accept).toBeEnabled();state.reviewOffline=true;
   await expect(page.getByTestId('review-read-status')).toContainText('无法确认');await expect(accept).toBeDisabled();
@@ -375,7 +376,8 @@ test('UI injection: review read failure closes stale actions and recovery clears
   await page.screenshot({path:info.outputPath('accepted-corrupt.png'),fullPage:true});
   await page.setViewportSize({width:375,height:812});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  expect(await page.getByTestId('review-diff').evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
+  expect(await page.getByTestId('review-diff').textContent()).toBe(state.review.diff);
+  expect(await page.getByTestId('review-diff').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('narrow-corrupt.png'),fullPage:true});expect(state.writes).toBe(0);
   state.review={...state.review,actions:[],decision:{decision:'reject',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:null};
   await expect(page.getByTestId('review-next-step')).toContainText('调整任务');

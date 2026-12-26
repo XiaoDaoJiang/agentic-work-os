@@ -16,7 +16,11 @@ test('create Task → mock logs → close page → restart service → persisted
     await page.goto(service.origin + '/?view=code');
     await page.getByRole('button', { name: '创建任务', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('请修正');
+    await expect(page.getByLabel('目标', { exact: true })).toBeFocused();
+    await expect(page.locator('#error-goal')).toHaveText('请填写目标');
     await page.getByLabel('目标', { exact: true }).fill('FMVP-01 browser fixture');
+    await page.getByRole('button', { name: '创建任务', exact: true }).click();
+    await expect(page.getByLabel('完成标准（每行一条）')).toBeFocused();
     await page.getByLabel('完成标准（每行一条）').fill('Can inspect saved logs\nCan reopen a stable Run');
     await page.getByLabel('仓库绝对路径').fill('/disposable/not-opened');
     await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_EXECUTE');
