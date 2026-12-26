@@ -142,6 +142,42 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   cli(['current'], 'unbound');
   assert.equal(cli(['current', '--pack', file, '--pack', other], 'ambiguous').choices.length, 2);
   cli(['current', '--pack', join(dir, 'test.sqlite')], 'invalid_pack');
+  const fact = pack.trace[0];
+  const revisit = (trace) => queryHandoff({ ...pack, trace }, { op: 'trace', workId: id });
+  const asked = {
+    ...fact,
+    id: 'q',
+    seq: 4,
+    kind: 'question.opened',
+    ref: 'q1',
+    blocking: true,
+    source: 'adapter',
+  };
+  const answered = { ...asked, id: 'a', seq: 9, kind: 'question.closed', replyTo: 'q', outcome: 'answered' };
+  delete answered.blocking;
+  assert.deepEqual(revisit([fact, fact, asked, answered]).events, [fact, asked, answered]);
+  for (const bad of [
+    { ...asked, source: 'workbench' },
+    { ...asked, kind: 'made.up' },
+    { ...asked, id: 'another', seq: 1 },
+    { ...answered, replyTo: 'other' },
+    { ...answered, outcome: 'allowed' },
+    { ...pack.trace.at(-1), resultRef: first.current.id },
+    { ...pack.trace.at(-1), at: '2026-02-31T00:00:00Z' },
+  ])
+    assert.equal(revisit([fact, bad]).status, 'invalid_pack');
+  cli(
+    [
+      'current',
+      '--pack',
+      save({ ...pack, snapshot: { ...pack.snapshot, status: 'wrong', session: 'private' } }),
+    ],
+    'invalid_pack',
+  );
+  cli(
+    ['current', '--pack', save({ ...pack, snapshot: { ...pack.snapshot, mode: 'codex', state: 'ready' } })],
+    'invalid_pack',
+  );
   cli(['current', '--pack', save({ ...pack, results: firstPack.results })], 'invalid_pack');
   cli(
     [

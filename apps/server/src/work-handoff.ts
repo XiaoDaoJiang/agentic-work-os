@@ -113,10 +113,27 @@ export function parseHandoffQuery(argv: string[]): HandoffQuery | undefined {
 }
 
 const states = ['ready', 'accepted', 'rejected', 'retained', 'failed', 'interrupted', 'running', 'cancelled'];
+const snapshotKeys = new Set<keyof HandoffSnapshot>([
+  'v',
+  'workId',
+  'attemptId',
+  'revision',
+  'mode',
+  'state',
+  'goal',
+  'instruction',
+  'requirements',
+  'nextRequirements',
+  'once',
+  'parentRunId',
+  'decisions',
+  'references',
+]);
 function validSnapshot(pack: Handoff) {
   const s = pack?.snapshot;
   if (
     !s ||
+    !Object.keys(s).every((name) => snapshotKeys.has(name as keyof HandoffSnapshot)) ||
     s.v !== 1 ||
     !validId(s.workId) ||
     !validId(s.attemptId) ||
@@ -125,10 +142,19 @@ function validSnapshot(pack: Handoff) {
     !['codex', 'demo'].includes(s.mode) ||
     !states.includes(s.state) ||
     typeof s.goal !== 'string' ||
+    !s.goal.trim() ||
     typeof s.instruction !== 'string' ||
+    !s.instruction.trim() ||
+    (s.requirements !== undefined && typeof s.requirements !== 'string') ||
+    (s.nextRequirements !== undefined && typeof s.nextRequirements !== 'string') ||
+    (s.parentRunId !== undefined && !validId(s.parentRunId)) ||
+    (s.once !== undefined && s.once !== true) ||
     !Array.isArray(s.decisions) ||
     !s.decisions.every(
-      (d) => validId(d?.attemptId) && ['accepted', 'retained', 'rejected'].includes(d.state),
+      (d) =>
+        validId(d?.attemptId) &&
+        Object.keys(d).length === 2 &&
+        ['accepted', 'retained', 'rejected'].includes(d.state),
     ) ||
     !Array.isArray(s.references) ||
     s.references.length > 1 ||
@@ -142,6 +168,7 @@ function validSnapshot(pack: Handoff) {
     const ref = s.references[0]!;
     if (
       ref?.id !== s.attemptId ||
+      Object.keys(ref).length !== 4 ||
       ref.workId !== s.workId ||
       ref.attemptId !== s.attemptId ||
       typeof ref.title !== 'string' ||
@@ -165,6 +192,44 @@ function validSnapshot(pack: Handoff) {
   return true;
 }
 
+function validEvent(fact: HandoffFact, seen: Map<string, HandoffFact>) {
+  switch (fact.kind) {
+    case 'attempt.started':
+      return !seen.size && fact.source === 'workbench' && validId(fact.ref);
+    case 'milestone':
+      return fact.source === 'agent';
+    case 'result.sealed':
+      return fact.source === 'executor' && validId(fact.ref);
+    case 'review.decided':
+      return (
+        fact.source === 'workbench' &&
+        validId(fact.ref) &&
+        fact.resultRef === fact.attemptId &&
+        ['accepted', 'rejected', 'retained'].includes(fact.outcome)
+      );
+    case 'execution.ended':
+      return (
+        fact.source === 'executor' &&
+        ['success', 'cancelled', 'failed', 'interrupted'].includes(fact.outcome) &&
+        ['released', 'held', 'unknown'].includes(fact.resources)
+      );
+    case 'question.opened':
+    case 'permission.opened':
+      return fact.source === 'adapter' && validId(fact.ref) && typeof fact.blocking === 'boolean';
+    case 'question.closed':
+    case 'permission.closed': {
+      const opened = seen.get(fact.replyTo);
+      if (fact.source !== 'adapter' || !opened || !('ref' in opened) || opened.ref !== fact.ref) return false;
+      return fact.kind === 'question.closed'
+        ? opened.kind === 'question.opened' && ['answered', 'expired', 'withdrawn'].includes(fact.outcome)
+        : opened.kind === 'permission.opened' &&
+            ['allowed', 'denied', 'expired', 'withdrawn'].includes(fact.outcome);
+    }
+    default:
+      return false;
+  }
+}
+
 function orderedTrace(pack: Handoff) {
   if (!Array.isArray(pack.trace)) return;
   const { workId, attemptId } = pack.snapshot;
@@ -178,8 +243,11 @@ function orderedTrace(pack: Handoff) {
       fact.workId !== workId ||
       !Number.isSafeInteger(fact.seq) ||
       typeof fact.at !== 'string' ||
+      !/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(fact.at) ||
       !Number.isFinite(Date.parse(fact.at)) ||
+      new Date(fact.at.slice(0, 10)).toISOString().slice(0, 10) !== fact.at.slice(0, 10) ||
       typeof fact.summary !== 'string' ||
+      !fact.summary.trim() ||
       fact.summary.length > 180
     )
       return;
@@ -188,7 +256,7 @@ function orderedTrace(pack: Handoff) {
       if (JSON.stringify(old) !== JSON.stringify(fact)) return;
       continue;
     }
-    if (fact.seq <= (facts.at(-1)?.seq ?? 0)) return;
+    if (fact.seq <= (facts.at(-1)?.seq ?? 0) || !validEvent(fact, seen)) return;
     seen.set(fact.id, fact);
     facts.push(fact);
   }
