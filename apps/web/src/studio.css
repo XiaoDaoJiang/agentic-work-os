@@ -670,6 +670,22 @@ kbd {
   pointer-events: none;
 }
 
+.codex-help {
+  color: var(--soft-ink);
+  font-size: 13px;
+  margin-top: 8px;
+  line-height: 1.6;
+}
+
+.codex-help summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.codex-help p {
+  margin: 6px 0;
+}
+
 .examples {
   margin-top: 24px;
 }

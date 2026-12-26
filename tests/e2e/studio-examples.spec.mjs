@@ -322,3 +322,47 @@ test('a failed edit stays visible and can be retried with the keyboard on a phon
     await server.close();
   }
 });
+
+test('edited sample stays editable and unavailable Codex explains how to recheck without submitting', async ({
+  page,
+}) => {
+  const server = await studio();
+  const posts = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') posts.push(request.url());
+  });
+  try {
+    let checks = 0;
+    await page.route('**/api/session', async (route) => {
+      checks++;
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...data, real_execution: true, accept: checks > 1, accepted_delivery: checks > 1 },
+      });
+    });
+    await page.goto(server.origin);
+    await page.locator('.example-grid button').first().click();
+    const input = page.locator('#instruction');
+    const sample = await input.inputValue();
+    await input.fill(sample + '加一句玩笑。');
+    await expect(page.getByRole('button', { name: '恢复示例' })).toBeVisible();
+    await page.getByText('为什么用不了本机 Codex？', { exact: true }).click();
+    await expect(page.getByText(/执行可用，交付检查未通过/)).toBeVisible();
+    await page.getByRole('button', { name: '重新检查' }).click();
+    await expect(page.getByRole('button', { name: '本机 Codex', exact: true })).toBeEnabled();
+    await expect(input).toHaveValue(sample + '加一句玩笑。');
+    await expect(page.getByRole('button', { name: '演示', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: '恢复示例' }).click();
+    await expect(input).toHaveValue(sample);
+    await page.getByRole('button', { name: '恢复原文' }).click();
+    await expect(input).toHaveValue(sample + '加一句玩笑。');
+    expect(posts).toEqual([]);
+  } finally {
+    await server.close();
+  }
+});

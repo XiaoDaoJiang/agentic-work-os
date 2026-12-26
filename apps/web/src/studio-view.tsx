@@ -5,6 +5,7 @@ import type {
   WorkAttempt,
   WorkChange,
   WorkDetail,
+  WorkExample,
   WorkInput,
   WorkList,
   WorkMode,
@@ -511,6 +512,8 @@ export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: 
 export function Composer({
   list,
   available,
+  executionReady,
+  onRecheck,
   sessionReady,
   unavailable,
   pending,
@@ -523,6 +526,8 @@ export function Composer({
 }: {
   list?: WorkList;
   available: boolean;
+  executionReady: boolean;
+  onRecheck: () => void;
   sessionReady: boolean;
   unavailable: boolean;
   pending?: string;
@@ -534,6 +539,7 @@ export function Composer({
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
   const { instruction, exampleId, previous } = draft;
+  const [editedSample, setEditedSample] = useState<WorkExample>();
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
@@ -602,7 +608,10 @@ export function Composer({
           placeholder="比如，写一封周末换书会邀请，附上雨天安排。"
           value={instruction}
           readOnly={!!pending}
-          onChange={(event) => onDraft({ instruction: event.target.value, previous })}
+          onChange={(event) => {
+            if (exampleId) setEditedSample(list?.examples.find((item) => item.id === exampleId));
+            onDraft({ instruction: event.target.value, previous });
+          }}
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
@@ -667,6 +676,39 @@ export function Composer({
           </span>
         )}
       </p>
+      {mode === 'demo' && editedSample && !exampleId && instruction && (
+        <p className="mode-note">
+          编辑后将使用你的要求生成行动卡。
+          <button
+            className="plain-link"
+            type="button"
+            disabled={!!pending}
+            onClick={() => {
+              onDraft({
+                instruction: editedSample.instruction,
+                exampleId: editedSample.id,
+                previous: previous ?? instruction,
+              });
+              setEditedSample(undefined);
+              input.current?.focus();
+            }}
+          >
+            恢复示例
+          </button>
+        </p>
+      )}
+      {!available && sessionReady && !unavailable && (
+        <details className="codex-help">
+          <summary>为什么用不了本机 Codex？</summary>
+          <p>
+            {executionReady ? '执行可用，交付检查未通过。' : '本机执行尚未通过检查。'}请确认已安装 Git、已登录
+            Codex，并使用与当前版本匹配的本机检查记录。更新记录后请重启工作台。
+          </p>
+          <button className="plain-link" type="button" disabled={!!pending} onClick={onRecheck}>
+            重新检查
+          </button>
+        </details>
+      )}
       {recovery}
       <section className="examples" aria-label="示例">
         <div className="section-heading">
@@ -682,6 +724,7 @@ export function Composer({
               aria-current={exampleId === item.id ? 'true' : undefined}
               disabled={!!pending}
               onClick={() => {
+                setEditedSample(undefined);
                 onDraft({
                   instruction: item.instruction,
                   exampleId: item.id,

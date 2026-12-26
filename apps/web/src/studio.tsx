@@ -713,6 +713,13 @@ function App() {
             <Composer
               list={list}
               available={available}
+              executionReady={!!session?.real_execution}
+              onRecheck={() => {
+                sessionRequest = null;
+                setSession(undefined);
+                setSessionError('');
+                setSessionRefresh((value) => value + 1);
+              }}
               sessionReady={!!session || !!sessionError}
               unavailable={awaitingRead || !!readError}
               draft={draft}
