@@ -650,7 +650,7 @@ export function WorkView({
   pending,
   onAction,
   refreshError,
-  revision: draft,
+  revision,
   onRevision,
 }: {
   detail: WorkDetail;
@@ -658,12 +658,11 @@ export function WorkView({
   pending?: string;
   onAction: RunAction;
   refreshError: boolean;
-  revision?: string;
-  onRevision?: (draft: string) => void;
+  revision: string;
+  onRevision: (draft: string) => void;
 }) {
   const { work, current, result, progress, history, notice, actions } = detail;
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
-  const [localDraft, setLocalDraft] = useState('');
   const [compareOpen, setCompareOpen] = useState(false);
   const [openDownload, setOpenDownload] = useState(false);
   const reviseButton = useRef<HTMLButtonElement>(null);
@@ -675,7 +674,6 @@ export function WorkView({
   const version = history.findIndex((attempt) => attempt.id === current.id) + 1;
   const canRevise = latest && can('revise');
   const editing = editor === 'revise' && canRevise;
-  const revision = draft ?? localDraft;
   const previous =
     latest && result && version > 1
       ? history
@@ -910,7 +908,7 @@ export function WorkView({
                 aria-keyshortcuts="Control+Enter Meta+Enter Escape"
                 placeholder="写下要调整或补充的地方…"
                 value={revision}
-                onChange={(event) => (onRevision ?? setLocalDraft)(event.target.value)}
+                onChange={(event) => onRevision(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape' && !pending && !event.nativeEvent.isComposing) closeRevision();
                   else submitShortcut(event);
