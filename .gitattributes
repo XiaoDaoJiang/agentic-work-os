@@ -1,6 +1,7 @@
 apps/server/src/work-*.ts text eol=lf
 apps/server/test/work-*.test.mjs text eol=lf
 apps/web/src/studio* text eol=lf
+apps/web/src/work-location.ts text eol=lf
 apps/web/src/theme.css text eol=lf
 tests/e2e/studio-*.spec.mjs text eol=lf
 tools/start-work.mjs text eol=lf
