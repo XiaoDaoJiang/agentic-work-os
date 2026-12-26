@@ -11,6 +11,42 @@ const enabled =
   process.env.WORKOS_G2_EVIDENCE;
 test.skip(!enabled, 'Requires explicit disposable Codex verification');
 
+test('a local attachment is read and only the resulting file is delivered', async ({ page }) => {
+  test.setTimeout(12 * 60_000);
+  const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-local-material-')));
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  try {
+    await page.goto(service.origin);
+    await button('本机 Codex').click({ timeout: 30000 });
+    await page
+      .locator('#instruction')
+      .fill(
+        '请读取本次附带的 note.txt，把地点和时间按“地点 时间”写在一行，保存为 place.txt。只交这一个文件，不要复制原材料。',
+      );
+    await page
+      .locator('input[type=file]')
+      .setInputFiles({
+        name: 'note.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('虚构的读书会\n地点：紫竹厅\n时间：14:25\n'),
+      });
+    await expect(button('移除 note.txt')).toBeVisible();
+    await button('开始工作').click();
+    await expect(button('验收成果')).toBeEnabled({ timeout: 6 * 60_000 });
+    await button('place.txt').click();
+    await expect(page.locator('.result-body')).toContainText('紫竹厅 14:25');
+    await button('验收成果').click();
+    await button('下载').click({ timeout: 180000 });
+    const save = page.waitForEvent('download', { timeout: 180000 });
+    await button('完整结果（JSON）').click();
+    const { outputs } = JSON.parse(readFileSync(await (await save).path(), 'utf8'));
+    expect(outputs.map((file) => file.name)).toEqual(['place.txt']);
+    expect(Buffer.from(outputs[0].base64, 'base64').toString('utf8').trim()).toBe('紫竹厅 14:25');
+  } finally {
+    await service.stop();
+  }
+});
+
 test('local Codex produces a summary, then revises a file and retains it through cleanup and restart', async ({
   page,
 }, info) => {
