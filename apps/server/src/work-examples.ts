@@ -1,4 +1,5 @@
 import type { WorkExample, WorkResult } from './work-contract.js';
+import { exampleEdit } from './work-contract.js';
 
 type Format = 'full' | 'short' | 'points' | 'lead' | 'table';
 type Palette = 'cool' | 'warm';
@@ -328,14 +329,14 @@ function output(name: string, text: string, mimeType = 'text/plain'): Output {
 }
 
 export function demoResult(original: string, revisions: string[], exampleId?: string): WorkResult {
-  const scenario = scenarios.find(
-    ({ example }) => example.id === exampleId && example.instruction === original.trim(),
-  );
+  const selected = scenarios.find(({ example }) => example.id === exampleId);
+  const edit = selected && exampleEdit(selected.example, original);
+  const scenario = edit || selected?.example.instruction === original.trim() ? selected : undefined;
   const draft = scenario ?? customDraft(original);
   let format: Format = 'full';
   let palette: Palette = 'cool';
   let unsupported = false;
-  for (const revision of revisions) {
+  for (const revision of edit ? [edit, ...revisions] : revisions) {
     const request = revision.replace(/[\s。！？!?，,]+/g, '').replace(/^(?:请帮我|请|帮我)/, '');
     const choice = feedback.find(([pattern]) => pattern.test(request));
     unsupported = false;

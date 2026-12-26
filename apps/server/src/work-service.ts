@@ -1,4 +1,4 @@
-import { validMaterialName, maxMaterialCount, maxMaterialBytes } from './work-contract.js';
+import { validMaterialName, maxMaterialCount, maxMaterialBytes, exampleEdit } from './work-contract.js';
 import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
 import type { Store } from './store.js';
@@ -269,7 +269,9 @@ export class WorkService {
     if (value.exampleId !== undefined && typeof value.exampleId !== 'string') throw invalid('示例不合法');
     const text = instruction(value.instruction);
     const example = this.examples.find(
-      (item) => item.id === value.exampleId && item.instruction.trim() === text,
+      (item) =>
+        item.id === value.exampleId &&
+        (item.instruction.trim() === text || (value.mode === 'demo' && exampleEdit(item, text))),
     );
     const input: WorkInput = {
       mode: value.mode,

@@ -493,7 +493,7 @@ function App() {
         matchesDraft &&
         'mode' in data &&
         draft.instruction.trim() === data.instruction &&
-        (data.mode === 'codex' || data.exampleId === draft.exampleId)
+        (data.mode === 'codex' || data.exampleId === draft.exampleId || data.exampleId === draft.editedId)
       ) {
         if (files) materials.select([]);
         setDraft({ instruction: draft.previous ?? '' });

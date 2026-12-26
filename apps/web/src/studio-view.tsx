@@ -13,6 +13,7 @@ import type {
   WorkSummary,
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
+import { exampleEdit } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
@@ -565,6 +566,8 @@ export function Composer({
 }) {
   const { instruction, exampleId, previous } = draft;
   const editedSample = list?.examples.find((item) => item.id === draft.editedId);
+  const edit = editedSample && exampleEdit(editedSample, instruction);
+  const selectedExample = edit ? editedSample?.id : exampleId;
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
@@ -578,7 +581,7 @@ export function Composer({
     onStart({
       instruction: instruction.trim(),
       mode,
-      ...(mode === 'demo' && exampleId ? { exampleId } : {}),
+      ...(mode === 'demo' && selectedExample ? { exampleId: selectedExample } : {}),
     });
   }
   return (
@@ -691,18 +694,20 @@ export function Composer({
           '正在检查本机能否使用 Codex…'
         ) : (
           <span>
-            {exampleId
-              ? '演示将展示预设成果。编辑示例后会改用行动卡。'
-              : instruction.trim()
-                ? '演示只会摘录目标，生成待填写的行动卡。'
-                : '演示只生成行动卡或展示预设成果。'}
+            {edit
+              ? '演示将按「' + edit + '」调整示例成果。'
+              : exampleId
+                ? '演示将展示预设成果。可在末尾加「精简一点」「提炼要点」「改成表格」。'
+                : instruction.trim()
+                  ? '演示只会摘录目标，生成待填写的行动卡。'
+                  : '演示只生成行动卡或展示预设成果。'}
             {available ? '实际执行请选择「本机 Codex」。' : '本机 Codex 未启用。'}
           </span>
         )}
       </p>
       {mode === 'demo' && editedSample && !exampleId && instruction && (
         <p className="mode-note">
-          编辑后将使用你的要求生成行动卡。
+          {!edit && '其他改写仅生成待填写的行动卡。'}
           <button
             className="plain-link"
             type="button"

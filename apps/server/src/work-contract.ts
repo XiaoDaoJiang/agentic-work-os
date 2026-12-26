@@ -25,6 +25,17 @@ export interface WorkExample {
   instruction: string;
 }
 
+export function exampleEdit(example: WorkExample, input: string) {
+  if (!input.trim().startsWith(example.instruction)) return;
+  const extra = input.trim().slice(example.instruction.length).trim();
+  const command = extra
+    .replace(/^请/, '')
+    .replace(/[。！!]$/, '')
+    .trim();
+  if (['精简一点', '提炼要点', '改成表格'].includes(command)) return extra;
+  if (example.id === 'poster' && ['改成暖色', '改成冷色'].includes(command)) return extra;
+}
+
 export interface WorkResult {
   summary: string;
   outputs: { name: string; mimeType: string; base64: string }[];

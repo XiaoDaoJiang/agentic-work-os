@@ -323,6 +323,24 @@ test('a failed edit stays visible and can be retried with the keyboard on a phon
   }
 });
 
+test('an appended demo request updates the sample and preserves the original goal', async ({ page }) => {
+  const server = await studio();
+  try {
+    await page.goto(server.origin);
+    await page.locator('.example-grid button').first().click();
+    const input = page.locator('#instruction');
+    const goal = (await input.inputValue()) + ' 精简一点。';
+    await input.fill(goal);
+    await expect(input).toHaveAccessibleDescription(/精简一点/);
+    await page.getByRole('button', { name: '开始演示' }).click();
+    await expect(page.getByRole('button', { name: 'book-swap-invitation.md' })).toBeVisible();
+    await expect(page.locator('.result-body')).not.toContainText('行动卡');
+    await expect(page.locator('.request-panel').first()).toContainText(goal);
+  } finally {
+    await server.close();
+  }
+});
+
 test('edited sample stays editable and unavailable Codex explains how to recheck without submitting', async ({
   page,
 }) => {

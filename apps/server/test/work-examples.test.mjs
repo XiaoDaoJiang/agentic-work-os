@@ -124,3 +124,18 @@ test('downloaded code runs with Node and outputs a correct synthetic total', (t)
   assert.match(processResult.stdout, /梨：2/);
   assert.match(processResult.stdout, /总计：5/);
 });
+
+test('a supported edit appended to the example produces the same draft as an explicit refinement', () => {
+  const writing = example('写作');
+  assert.deepEqual(
+    demoResult(writing.instruction + ' 精简一点。', [], writing.id),
+    result('写作', '精简一点'),
+  );
+  assert.deepEqual(
+    demoResult(writing.instruction + ' 精简一点。', ['改成表格'], writing.id),
+    result('写作', '精简一点', '改成表格'),
+  );
+  const art = example('艺术');
+  assert.deepEqual(demoResult(art.instruction + '改成暖色', [], art.id), result('艺术', '改成暖色'));
+  assert.match(demoResult(writing.instruction + '精简一点并替我发送', [], writing.id).summary, /行动卡/);
+});
