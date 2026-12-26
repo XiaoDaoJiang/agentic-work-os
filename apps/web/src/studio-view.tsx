@@ -825,6 +825,37 @@ function PreviousResult({
   );
 }
 
+function ReviewChecklist({ detail }: { detail: WorkDetail }) {
+  const { history, current, result } = detail;
+  if (!result) return null;
+  const criteria = [
+    ['原目标', history[0]?.instruction],
+    ['沿用要求', current.requirements],
+    ['本次要求', history.length > 1 ? current.instruction : undefined],
+    ...result.outputs.map((file) => ['文件', file.name]),
+  ];
+  return (
+    <details className="review-checklist" aria-label="对照要求">
+      <summary>对照要求</summary>
+      <p>勾选仅供本页核对，不会提交验收。</p>
+      <div>
+        {criteria.map(
+          ([label, text], i) =>
+            text && (
+              <label key={i}>
+                <input type="checkbox" />
+                <span>
+                  <strong>{label}</strong>
+                  {text}
+                </span>
+              </label>
+            ),
+        )}
+      </div>
+    </details>
+  );
+}
+
 function ProgressSteps({ steps }: { steps: WorkDetail['progress'] }) {
   return (
     <ol>
@@ -1432,6 +1463,7 @@ export function WorkView({
           )}
         </div>
         <aside className="work-side" aria-label="进展和历史">
+          {canAccept && !editing && !refreshError && <ReviewChecklist detail={detail} />}
           {!running && <Progress detail={detail} />}
           <section className="version-history">
             <h2>历史版本</h2>

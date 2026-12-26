@@ -356,3 +356,30 @@ for (const end of ['ready', 'cancelled']) {
     expect(studio.posts[0]).toMatchObject({ instruction: '雨天改到室内', runId: 'run_1' });
   });
 }
+
+test('a checklist compares the brief, standing requirements and delivered files without deciding', async ({
+  page,
+  studio,
+}) => {
+  studio.selected = detail('ready', 2);
+  studio.busy = false;
+  studio.selected.current.instruction = '再准备活动海报';
+  studio.selected.current.requirements = '费用不能超过五百元';
+  studio.selected.result.outputs.push({ name: '活动.svg', mimeType: 'image/svg+xml', base64: 'PHN2Zy8+' });
+  await studio.open();
+  const check = page.getByText('对照要求', { exact: true });
+  await check.click({ timeout: 5000 });
+  const panel = page.getByRole('group', { name: '对照要求' });
+  await expect(panel).toContainText(goal);
+  await expect(panel).toContainText('费用不能超过五百元');
+  await expect(panel).toContainText('再准备活动海报');
+  await expect(panel).toContainText('活动.svg');
+  await panel.getByRole('checkbox').first().check();
+  expect(studio.posts).toEqual([]);
+  await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+  studio.selected = detail('ready', 3);
+  await page.reload();
+  await check.click();
+  await expect(panel.getByRole('checkbox').first()).not.toBeChecked();
+  await expect(panel).not.toContainText('活动.svg');
+});
