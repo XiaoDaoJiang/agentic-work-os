@@ -41,6 +41,7 @@ import {
 } from './studio-view';
 import { readRoute, workHref } from './work-location';
 import { pollVisible } from './poll-visible';
+import { Organize, useOrganization } from './studio-organization';
 import './studio.css';
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
@@ -220,6 +221,7 @@ function App() {
     optionsShape,
   );
   const [list, setList] = useState<WorkList>();
+  const organization = useOrganization(list?.works.length ?? 0, json);
   const [detail, setDetail] = useState<WorkDetail>();
   const [awaitingRead, setAwaitingRead] = useState(false);
   const [session, setSession] = useState<Session>();
@@ -645,7 +647,7 @@ function App() {
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
-      <Sidebar list={list} route={route} navigate={navigate} />
+      <Sidebar list={list} route={route} navigate={navigate} organization={organization} />
       <main className="studio-main" id="main" tabIndex={-1} ref={main}>
         <header className="topbar">
           <div className="breadcrumb">
@@ -702,6 +704,28 @@ function App() {
             current ? (
               <WorkView
                 key={current.current.id}
+                organize={
+                  <Organize
+                    work={current.work}
+                    works={list?.works ?? []}
+                    index={organization.index}
+                    read={json}
+                    write={async (path, body) =>
+                      json(path, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          'X-WorkOS-Session': (await openSession()).session_token,
+                        },
+                        signal: AbortSignal.timeout(30000),
+                        body: JSON.stringify(body),
+                      })
+                    }
+                    refresh={organization.refresh}
+                    frozen={refreshError || !!pending || current.current.id !== current.work.latestRunId}
+                    navigate={navigate}
+                  />
+                }
                 detail={current}
                 loadHandoff={loadHandoff}
                 navigate={navigate}

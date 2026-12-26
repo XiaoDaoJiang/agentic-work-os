@@ -19,6 +19,8 @@ import { useMaterials, type MaterialDraft } from './studio-materials';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
+import { ancestors, arrange, groups, pathOf, type Organizing, type Group } from './studio-grouping';
+import type { useOrganization } from './studio-organization';
 
 const paths = {
   compose: 'M5 12h14 M12 5v14',
@@ -211,10 +213,14 @@ function FindWork({
   works,
   current,
   navigate,
+  index,
+  titles,
 }: {
   works?: WorkSummary[];
   current: string | null;
   navigate: Navigate;
+  index: Organizing;
+  titles: ReadonlyMap<string, string>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -271,8 +277,13 @@ function FindWork({
     ? works?.filter((work) => {
         if (filter !== '全部' && workGroup(work) !== filter) return false;
         if (!words[0]) return true;
+        const org = index.get(work.id);
         const text = [
           work.title.normalize(),
+          org?.project,
+          ...(org?.tags ?? []),
+          ...(org?.directories ?? []),
+          pathOf(work.id, index, titles),
           work.distinction,
           stateLabel(work.state, work.mode),
           work.state === 'ready' ? decisionPrompt(work.mode) : '',
@@ -280,6 +291,7 @@ function FindWork({
           work.archivedAt ? '已归档' : '',
         ]
           .join(' ')
+          .normalize()
           .toLowerCase();
         return words.every((word) => text.includes(word) || hits?.[work.id]?.includes(word));
       })
@@ -352,7 +364,7 @@ function FindWork({
             aria-label="按标题或状态查找"
             aria-controls="work-matches"
             aria-activedescendant={activeId}
-            placeholder="查找标题、要求或状态"
+            placeholder="查找工作、状态、项目、目录或标签"
             value={query ?? ''}
             onChange={(e) => search(e.target.value, filter)}
           />
@@ -398,6 +410,8 @@ function FindWork({
                       {work.id === current && <b>当前 · </b>}
                       {work.archivedAt ? '已归档 · ' : ''}
                       {work.mode === 'demo' ? '演示' : '本机 Codex'} · {dateLabel(work.updatedAt)}
+                      {index.get(work.id)?.project && ' · ' + index.get(work.id)?.project}
+                      {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
                   </span>
                   {status(work.state, work.mode)}
@@ -415,10 +429,12 @@ export const Sidebar = memo(function Sidebar({
   list,
   route,
   navigate,
+  organization,
 }: {
   list?: WorkList;
   route: ReturnType<typeof readRoute>;
   navigate: Navigate;
+  organization: ReturnType<typeof useOrganization>;
 }) {
   const records = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -431,6 +447,19 @@ export const Sidebar = memo(function Sidebar({
   }
   const ordered = list?.works.slice().sort((a, b) => rank(a) - rank(b));
   const works = ordered?.filter((work) => !work.archivedAt) ?? [];
+  const [group, setGroup] = useState<Group>('工作树');
+  const [folds, setFolds] = useState({ at: route.workId, ids: new Set<string>() });
+  const { index } = organization;
+  const collapsed = new Set(folds.ids);
+  if (route.workId && folds.at !== route.workId) {
+    for (const id of ancestors(route.workId, index)) collapsed.delete(id);
+  }
+  const titles = new Map((ordered ?? []).map((w) => [w.id, workTitle(w.title)]));
+  const names = new Map(namedRecords(works).map(({ work, name }) => [work.id, name]));
+  const buckets = arrange(works, index, group, collapsed, (w) => stateLabel(w.state, w.mode));
+  useEffect(() => {
+    records.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [route.workId, index, group, folds]);
   const newWork = !route.workId && !route.archive;
   const source = returnToWork(route);
   return (
@@ -453,27 +482,74 @@ export const Sidebar = memo(function Sidebar({
             <Icon name="archive" />
             已归档
           </Link>
-          <FindWork works={ordered} current={route.workId} navigate={navigate} />
+          <FindWork
+            works={ordered}
+            current={route.workId}
+            navigate={navigate}
+            index={index}
+            titles={titles}
+          />
         </nav>
       </div>
       <nav ref={records} className="rail-records" aria-label="工作记录">
-        <h2>工作记录</h2>
+        <h2 className="sr-only">工作记录</h2>
+        {!!works.length && (
+          <div className="org-rail-head">
+            <span>{works.length} 项</span>
+            <select
+              aria-label="查看方式"
+              value={group}
+              onChange={(event) => setGroup(event.target.value as Group)}
+            >
+              {groups.map((g) => (
+                <option key={g}>{g}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {organization.error && (
+          <button className="plain-link" onClick={organization.refresh}>
+            重试读取分组
+          </button>
+        )}
         {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
-        {namedRecords(works).map(({ work, name }) => (
-          <Link
-            key={work.id}
-            href={workHref(work.id)}
-            navigate={navigate}
-            selected={route.workId === work.id}
-            className="record-item"
-          >
-            <RecordName title={work.title} name={name} />
-            <Distinction work={work} />
-            <span className="record-meta">
-              {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
-              {status(work.state, work.mode)}
-            </span>
-          </Link>
+        {buckets.map(({ label, items }) => (
+          <div key={label}>
+            {label && <h3 className="org-bucket">{label}</h3>}
+            {items.map(({ work, depth, branch }) => (
+              <div key={work.id} className="org-trunk" style={{ paddingLeft: Math.min(64, depth * 12) }}>
+                {branch && (
+                  <button
+                    className="toggle"
+                    aria-label={(collapsed.has(work.id) ? '展开' : '折叠') + titles.get(work.id)}
+                    aria-expanded={!collapsed.has(work.id)}
+                    onClick={() => {
+                      const next = new Set(collapsed);
+                      if (next.has(work.id)) next.delete(work.id);
+                      else next.add(work.id);
+                      setFolds({ at: route.workId, ids: next });
+                    }}
+                  >
+                    {collapsed.has(work.id) ? '▸' : '▾'}
+                  </button>
+                )}
+                <Link
+                  key={work.id}
+                  href={workHref(work.id)}
+                  navigate={navigate}
+                  selected={route.workId === work.id}
+                  className="record-item"
+                >
+                  <RecordName title={work.title} name={names.get(work.id) ?? work.title} />
+                  <Distinction work={work} />
+                  <span className="record-meta">
+                    {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
+                    {status(work.state, work.mode)}
+                  </span>
+                </Link>
+              </div>
+            ))}
+          </div>
         ))}
       </nav>
       <div className="rail-tools">
@@ -1049,6 +1125,7 @@ function revisionNote(state: WorkState, demo: boolean) {
 export function WorkView({
   detail,
   loadHandoff,
+  organize,
   navigate,
   pending,
   onAction,
@@ -1061,6 +1138,7 @@ export function WorkView({
 }: {
   detail: WorkDetail;
   loadHandoff: HandoffLoader;
+  organize: ReactNode;
   navigate: Navigate;
   pending?: string;
   onAction: RunAction;
@@ -1177,6 +1255,7 @@ export function WorkView({
           )}
         </div>
         <h1>{workTitle(work.title)}</h1>
+        {organize}
         <p>
           第 {version} 次 · {dateLabel(current.createdAt)}
           {!latest && (

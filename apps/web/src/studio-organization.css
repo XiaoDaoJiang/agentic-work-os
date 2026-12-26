@@ -1,0 +1,232 @@
+.org-rail-head,
+.org-trunk,
+.org-entry,
+.org-panel header,
+.org-panel footer,
+.org-panel nav,
+.org-edge,
+.org-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.org-rail-head,
+.org-panel header,
+.org-panel footer,
+.org-edge,
+.org-error {
+  justify-content: space-between;
+}
+.org-rail-head {
+  padding: 0 8px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.org-rail-head select {
+  max-width: 125px;
+  color: var(--ink);
+  background: var(--rail);
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+}
+.org-bucket {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  color: var(--muted);
+}
+.org-trunk {
+  gap: 0;
+  min-width: 0;
+}
+.org-trunk > .record-item {
+  min-width: 0;
+  flex: 1;
+}
+.rail-records:has(.toggle) .org-trunk > .record-item:only-child {
+  margin-left: 20px;
+}
+.org-entry .org-parents {
+  overflow: hidden;
+  max-width: min(26rem, 100%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-trunk .toggle {
+  color: var(--soft-ink);
+  background: none;
+  border: 0;
+  padding: 5px 4px;
+  min-width: 20px;
+}
+.org-trunk .toggle:hover {
+  color: var(--accent);
+}
+.org-entry {
+  font-size: 13px;
+  flex-wrap: wrap;
+  color: var(--soft-ink);
+  margin-top: 8px;
+}
+.org-entry span {
+  overflow-wrap: anywhere;
+}
+.org-entry span + span {
+  color: var(--accent);
+}
+.org-dialog {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  width: min(660px, 92vw);
+  padding: 0;
+  max-height: 88vh;
+  border-radius: 12px;
+}
+.org-dialog::backdrop {
+  background: #0a182762;
+}
+.org-panel {
+  padding: 18px 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.org-panel :is(h2, h3) {
+  margin: 0;
+  font-size: 17px;
+}
+.org-panel h3 {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.org-panel nav {
+  border-bottom: 1px solid var(--line);
+  gap: 16px;
+}
+.org-panel nav .button {
+  border-radius: 0;
+  padding: 5px 3px;
+  color: var(--soft-ink);
+}
+.org-panel nav .button[aria-pressed='true'] {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.org-entry .org-panel p,
+.org-panel small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  margin: 0;
+}
+.org-entry .org-panel .org-saved,
+.org-panel .plain-link {
+  color: var(--accent);
+}
+.org-panel .org-error {
+  color: var(--danger);
+}
+.org-panel fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.org-panel label {
+  display: grid;
+  font-size: 13px;
+  gap: 5px;
+  min-width: 0;
+}
+.org-panel :is(input:not([type='checkbox']), select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+  border: 1px solid var(--field-line);
+  background: var(--paper);
+  padding: 9px 11px;
+  font-size: 14px;
+  border-radius: 7px;
+  resize: vertical;
+}
+.org-panel footer {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.org-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.org-map span {
+  color: var(--muted);
+}
+.org-map strong,
+.org-node {
+  display: block;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--rail);
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 13px;
+}
+.org-map strong {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.org-node {
+  margin: 4px 0;
+  min-width: 0;
+  color: var(--ink);
+  width: 100%;
+}
+.org-node small {
+  display: block;
+}
+.org-node:hover {
+  border-color: var(--accent);
+}
+.org-links {
+  padding: 12px 0;
+  border-top: 1px dashed var(--field-line);
+  border-bottom: 1px solid var(--line);
+}
+.org-edge .plain-link,
+.org-edge small {
+  flex-shrink: 0;
+}
+.org-add legend {
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.org-panel .org-consent {
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 620px) {
+  .org-grid,
+  .org-map {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org-map > span {
+    display: none;
+  }
+  .org-panel {
+    padding: 12px;
+  }
+}
