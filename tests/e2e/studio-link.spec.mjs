@@ -9,7 +9,7 @@ import { createApplication } from '../../apps/server/dist/app.js';
 for (const width of [1280, 1440]) {
   test(
     'a second agent can use a temporary read-only link, then lose access at ' + width,
-    async ({ page }) => {
+    async ({ page }, info) => {
       const dir = mkdtempSync(join(tmpdir(), 'work-link-'));
       const service = await createApplication({
         databasePath: join(dir, 'work.db'),
@@ -21,7 +21,8 @@ for (const width of [1280, 1440]) {
       try {
         await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
         await page.goto(service.origin);
-        await page.locator('#instruction').fill('整理活动的雨天方案');
+        const goal = '整理活动的雨天方案。'.repeat(70);
+        await page.locator('#instruction').fill(goal);
         await btn('开始演示').click();
         await btn('确认演示').waitFor();
         await btn('交接与轨迹').click();
@@ -30,6 +31,12 @@ for (const width of [1280, 1440]) {
         await btn('生成只读关联').click();
         const path = join(dir, 'read.awlink');
         await (await saved).saveAs(path);
+        const dialog = page.getByRole('dialog', { name: '交接与轨迹' });
+        await expect(dialog.getByText(/已生成关联文件/)).toBeInViewport({ ratio: 1 });
+        await expect(dialog.locator('code')).toBeInViewport({ ratio: 1 });
+        await expect(dialog.locator('footer')).toContainText('离线副本，无法撤回');
+        await expect(dialog.locator('footer')).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath('temporary.png') });
         const run = async () => {
           const r = await promisify(execFile)(
             process.execPath,
@@ -38,7 +45,7 @@ for (const width of [1280, 1440]) {
           ).catch((error) => error);
           return JSON.parse(r.stdout);
         };
-        expect((await run()).goal).toBe('整理活动的雨天方案');
+        expect((await run()).goal).toBe(goal);
         await page.reload();
         await btn('交接与轨迹').click();
         await page.getByText('临时授权给本机 Agent', { exact: true }).click();

@@ -14,6 +14,10 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
   const [info, setInfo] = useState<LinkState>();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
+  const instructions = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice) instructions.current?.scrollIntoView({ block: 'nearest' });
+  }, [notice]);
   const [refresh, refreshNow] = useState(0);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -58,7 +62,7 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
       if (action === 'issue') {
         downloadBlob(new Blob([JSON.stringify(response)], { type: 'application/json' }), 'work.awlink');
         setInfo({ active: true, expiresAt: response.expiresAt, includeResult: include });
-        setNotice('已生成关联文件，请只交给可信的本机 Agent。');
+        setNotice('已生成关联文件，请只交给可信的本机 Agent。无需再下载交接包。');
       } else {
         setInfo({ active: false });
         setNotice('已撤回，旧关联不能再读取。');
@@ -115,7 +119,7 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
         )}
       </div>
       {notice && <p role="status">{notice}</p>}
-      <p>
+      <p ref={instructions}>
         让 Agent 在工作台安装目录执行 <code>node tools/aw.mjs current --link 关联文件路径</code>
       </p>
     </details>
@@ -305,9 +309,7 @@ export function HandoffPanel({
                 include={include && canDownload}
                 busy={loading || busy || (include && !canDownload)}
               />
-              <p>
-                包含要求、截至这版的决定与关键轨迹，不含原始附件和会话。请核对文字后再分享，已交出的副本无法撤回。
-              </p>
+              <p>包含要求、截至这版的决定与关键轨迹，不含原始附件和会话。请核对后再分享。</p>
             </>
           )}
           {loading && <p role="status">正在读取交接信息…</p>}
@@ -331,9 +333,10 @@ export function HandoffPanel({
         </div>
         {snapshot && (
           <footer>
+            <span>交接包是离线副本，无法撤回。</span>
             <button
               type="button"
-              className="button button-primary"
+              className="button button-secondary"
               disabled={loading || busy || (include && !canDownload)}
               onClick={() => void fetchPack(true)}
             >
