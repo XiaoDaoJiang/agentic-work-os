@@ -1,3 +1,12 @@
+import {
+  type Session,
+  RequestError,
+  resetSession,
+  hasSession,
+  openSession,
+  json,
+  post,
+} from './studio-request';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
@@ -33,13 +42,6 @@ import {
 import { readRoute, workHref } from './work-location';
 import { pollVisible } from './poll-visible';
 import './studio.css';
-
-interface Session {
-  session_token: string;
-  real_execution: boolean;
-  accept: boolean;
-  accepted_delivery: boolean;
-}
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
 
@@ -164,15 +166,6 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
   ] as const;
 }
 
-class RequestError extends Error {
-  constructor(
-    message: string,
-    readonly code?: string,
-  ) {
-    super(message);
-  }
-}
-
 const knownRejection = new Set([
   'INVALID_INPUT',
   'IDEMPOTENCY_CONFLICT',
@@ -182,45 +175,11 @@ const knownRejection = new Set([
   'WORK_ACTION_UNAVAILABLE',
 ]);
 
-let sessionRequest: Promise<Session> | null = null;
-function openSession() {
-  return (sessionRequest ??= json<Session>('/api/session', { signal: AbortSignal.timeout(10000) }).catch(
-    (error) => {
-      sessionRequest = null;
-      throw error;
-    },
-  ));
-}
-
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { ...init, cache: 'no-store' });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    if (error?.code === 'LOCAL_SESSION_REQUIRED' || response.status === 403) sessionRequest = null;
-    if (error?.code === 'LOCAL_SESSION_REQUIRED') throw new Error('工作台已重启。请重新尝试刚才的操作。');
-    if (error?.code === 'RESOURCE_HELD') throw new Error('上一项工作还没有确认停止，暂时不能开始新工作。');
-    if (error?.code === 'CAPABILITY_DISABLED') throw new Error('本机 Codex 暂时不可用，请核对本机配置。');
-    throw new RequestError(
-      typeof error?.message === 'string' ? error.message : '暂时无法完成请求，请重试。',
-      typeof error?.code === 'string' ? error.code : undefined,
-    );
-  }
-  return response.json();
-}
-
 async function loadHandoff(detail: WorkDetail, include: boolean, signal: AbortSignal) {
   const { work, current, packageHash } = detail;
   const path = '/api/works/' + encodeURIComponent(work.id) + '/handoff';
   const pack = include
-    ? await json<Handoff>(path, {
-        signal,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-WorkOS-Session': (await openSession()).session_token,
-        },
-        body: JSON.stringify({ runId: current.id, packageHash, requestId: crypto.randomUUID() }),
-      })
+    ? await post<Handoff>(path, { runId: current.id, packageHash, requestId: crypto.randomUUID() }, signal)
     : await json<Handoff>(path + '?runId=' + encodeURIComponent(current.id), { signal });
   if (
     pack.snapshot.workId !== work.id ||
@@ -472,7 +431,7 @@ function App() {
     setFeedback('');
     const destination = navigation.current;
     try {
-      if (previous) sessionRequest = null;
+      if (previous) resetSession();
       const value = await openSession();
       setSession(value);
       setSessionError('');
@@ -565,7 +524,7 @@ function App() {
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
       } else if (navigation.current === destination) setActionError(message(error));
-      if (!sessionRequest) {
+      if (!hasSession()) {
         setSession(undefined);
         setSessionRefresh((value) => value + 1);
       }
@@ -768,7 +727,7 @@ function App() {
               available={available}
               executionReady={!!session?.real_execution}
               onRecheck={() => {
-                sessionRequest = null;
+                resetSession();
                 setSession(undefined);
                 setSessionError('');
                 setSessionRefresh((value) => value + 1);

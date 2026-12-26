@@ -1,9 +1,126 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Handoff, WorkDetail } from '../../server/src/work-contract';
 import { downloadBlob } from './studio-content';
+import { json, post } from './studio-request';
 import './studio-handoff.css';
 
 export type HandoffLoader = (detail: WorkDetail, include: boolean, signal: AbortSignal) => Promise<Handoff>;
+
+type LinkState = { active: boolean; expiresAt?: number; includeResult?: boolean };
+
+function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include: boolean; busy: boolean }) {
+  const { work, current, packageHash } = detail;
+  const path = '/api/works/' + encodeURIComponent(work.id) + '/link';
+  const [info, setInfo] = useState<LinkState>();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [refresh, refreshNow] = useState(0);
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    json<LinkState>(path + '?runId=' + encodeURIComponent(current.id), {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+    }).then(
+      (state) => {
+        if (!controller.signal.aborted) setInfo(state);
+      },
+      () => {
+        if (!controller.signal.aborted) setNotice('暂时不能确认授权状态。');
+      },
+    );
+    return () => controller.abort();
+  }, [path, current.id, refresh]);
+  useEffect(() => {
+    if (!info?.expiresAt) return;
+    const timer = window.setTimeout(() => refreshNow((n) => n + 1), Math.max(1, info.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [info?.expiresAt]);
+  async function update(action: 'issue' | 'revoke') {
+    if (pending || !info) return;
+    const controller = request.current!;
+    setNotice('');
+    setPending(true);
+    try {
+      const body = {
+        action,
+        runId: current.id,
+        ...(action === 'issue'
+          ? { requestId: crypto.randomUUID(), packageHash, includeResult: include }
+          : {}),
+      };
+      const response = await post<{ expiresAt?: number }>(
+        path,
+        body,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
+      );
+      if (controller.signal.aborted) return;
+      if (action === 'issue') {
+        downloadBlob(new Blob([JSON.stringify(response)], { type: 'application/json' }), 'work.awlink');
+        setInfo({ active: true, expiresAt: response.expiresAt, includeResult: include });
+        setNotice('已生成关联文件，请只交给可信的本机 Agent。');
+      } else {
+        setInfo({ active: false });
+        setNotice('已撤回，旧关联不能再读取。');
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setNotice('未能确认操作结果，请重新检查授权状态。');
+        setInfo(undefined);
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <details className="temporary-link">
+      <summary>临时授权给本机 Agent</summary>
+      <p>只允许读取本次交接范围，30 分钟后或服务重启即失效。撤回后不能再读取，已取走的内容无法收回。</p>
+      {info?.active && (
+        <p>
+          当前授权{info.includeResult ? '含成果' : '仅含摘要与轨迹'}，到{' '}
+          {new Date(info.expiresAt!).toLocaleTimeString()} 截止。重新生成将替换旧关联。
+        </p>
+      )}
+      <div>
+        <button
+          type="button"
+          className="button button-secondary"
+          disabled={busy || pending || !info}
+          onClick={() => void update('issue')}
+        >
+          生成只读关联
+        </button>
+        {info?.active && (
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={pending}
+            onClick={() => void update('revoke')}
+          >
+            撤回授权
+          </button>
+        )}
+        {!info && notice && (
+          <button
+            type="button"
+            className="plain-link"
+            onClick={() => {
+              setNotice('');
+              refreshNow((n) => n + 1);
+            }}
+          >
+            检查授权状态
+          </button>
+        )}
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      <p>
+        让 Agent 在工作台安装目录执行 <code>node tools/aw.mjs current --link 关联文件路径</code>
+      </p>
+    </details>
+  );
+}
 
 export function HandoffPanel({
   detail,
@@ -183,6 +300,11 @@ export function HandoffPanel({
                 </p>
               )}
               {!canDownload && <p>当前无权下载这版成果，只能交接摘要。</p>}
+              <TemporaryLink
+                detail={detail}
+                include={include && canDownload}
+                busy={loading || busy || (include && !canDownload)}
+              />
               <p>
                 包含要求、截至这版的决定与关键轨迹，不含原始附件和会话。请核对文字后再分享，已交出的副本无法撤回。
               </p>

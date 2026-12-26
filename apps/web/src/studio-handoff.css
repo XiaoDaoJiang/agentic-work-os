@@ -3,6 +3,22 @@
   font-size: 13px;
   padding: 0 3px;
 }
+.temporary-link {
+  border-block: 1px solid var(--line);
+  margin-block: 12px;
+  padding: 9px 0;
+}
+.temporary-link summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.temporary-link > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px;
+}
 .handoff-dialog {
   border: 1px solid var(--line);
   border-radius: 12px;
