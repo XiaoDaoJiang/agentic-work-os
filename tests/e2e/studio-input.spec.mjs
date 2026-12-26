@@ -604,3 +604,33 @@ test('W2 replaying a prior upload does not discard an identical file selected fo
   await expect(page.locator('#revision')).toHaveValue('新稿仍要用这份材料');
   await expect(button('移除 预算.md')).toBeVisible();
 });
+
+for (const suffix of ['', ' 精简一点']) {
+  test('retry of plain text keeps a newly selected sample with identical text' + suffix, async ({ page }) => {
+    const sample = page.locator('.example-grid button').first();
+    const input = page.locator('#instruction');
+    const { examples } = await (await page.request.get(new URL('/api/works', page.url()).href)).json();
+    const instruction = examples[0].instruction + suffix;
+    const posts = [];
+    await page.route('**/api/works', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      posts.push(route.request().postDataJSON());
+      return posts.length === 1 ? route.abort() : route.continue();
+    });
+    await input.fill(instruction);
+    await input.press('Control+Enter');
+    const retry = page.getByRole('button', { name: '重试上次提交' });
+    await expect(retry).toBeVisible();
+    await input.fill('');
+    await sample.click();
+    if (suffix) await input.fill(instruction);
+    await retry.click();
+    await expect(page.getByRole('button', { name: '确认演示' })).toBeVisible({ timeout: 15000 });
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(posts[0]).not.toHaveProperty('exampleId');
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
+    await expect(input).toHaveValue(instruction);
+    await expect(input).toHaveAccessibleDescription(suffix ? /演示将按/ : /预设成果/);
+  });
+}

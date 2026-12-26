@@ -24,6 +24,7 @@ import {
   Icon,
   Sidebar,
   WorkView,
+  sampleFor,
   workTitle,
   type Draft,
   type RevisionOptions,
@@ -493,7 +494,7 @@ function App() {
         matchesDraft &&
         'mode' in data &&
         draft.instruction.trim() === data.instruction &&
-        (data.mode === 'codex' || data.exampleId === draft.exampleId || data.exampleId === draft.editedId)
+        ((data.mode === 'codex' && !retry) || data.exampleId === sampleFor(draft, list).selectedExample)
       ) {
         if (files) materials.select([]);
         setDraft({ instruction: draft.previous ?? '' });

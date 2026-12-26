@@ -535,6 +535,12 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
 
 export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: string; editedId?: string };
 
+export function sampleFor(draft: Draft, list?: WorkList) {
+  const editedSample = list?.examples.find((item) => item.id === draft.editedId);
+  const edit = editedSample && exampleEdit(editedSample, draft.instruction);
+  return { editedSample, edit, selectedExample: edit ? editedSample?.id : draft.exampleId };
+}
+
 export function Composer({
   list,
   available,
@@ -565,9 +571,7 @@ export function Composer({
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
   const { instruction, exampleId, previous } = draft;
-  const editedSample = list?.examples.find((item) => item.id === draft.editedId);
-  const edit = editedSample && exampleEdit(editedSample, instruction);
-  const selectedExample = edit ? editedSample?.id : exampleId;
+  const { editedSample, edit, selectedExample } = sampleFor(draft, list);
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
