@@ -17,6 +17,7 @@ import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
 import { exampleEdit } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
+import { Practices, PracticeFeedback, type PracticeTools } from './studio-practices';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
@@ -650,6 +651,7 @@ export function sampleFor(draft: Draft, list?: WorkList) {
 }
 
 export function Composer({
+  practice,
   list,
   available,
   executionReady,
@@ -666,6 +668,7 @@ export function Composer({
 }: {
   list?: WorkList;
   available: boolean;
+  practice: PracticeTools;
   executionReady: boolean;
   onRecheck: () => void;
   sessionReady: boolean;
@@ -686,7 +689,11 @@ export function Composer({
   const active = list?.works.find((work) => work.id === list.activeWorkId);
   const selection = useMaterials(materials, mode, !!pending);
   const valid =
-    !locked && !selection.blocked && validInstruction(instruction) && (mode === 'demo' || available);
+    !locked &&
+    !selection.blocked &&
+    validInstruction(instruction) &&
+    (mode === 'demo' || available) &&
+    (!practice.selected || practice.selected.mode === mode);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!valid) return;
@@ -754,6 +761,7 @@ export function Composer({
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
+        <Practices tools={practice} mode={mode} disabled={!!pending} />
         {selection.picker}
         <div className="compose-actions">
           <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
@@ -1155,6 +1163,7 @@ function revisionNote(state: WorkState, demo: boolean) {
 }
 
 export function WorkView({
+  practice,
   detail,
   loadHandoff,
   organize,
@@ -1174,6 +1183,7 @@ export function WorkView({
   organize: ReactNode;
   onRespond: Respond;
   navigate: Navigate;
+  practice: PracticeTools;
   pending?: string;
   onAction: RunAction;
   refreshError: boolean;
@@ -1564,6 +1574,7 @@ export function WorkView({
                 }}
               />
               <LimitNotice id="revision-limit" text={revision} />
+              <Practices workId={work.id} tools={practice} mode={work.mode} disabled={busy} />
               {!demo && selection.picker}
               {quoteNotice && (
                 <p className="quote-notice" role="status">
@@ -1637,6 +1648,22 @@ export function WorkView({
           )}
         </div>
         <aside className="work-side" aria-label="进展和历史">
+          <PracticeFeedback
+            workId={work.id}
+            attempt={current}
+            tools={practice}
+            disabled={busy}
+            canRate={latest && !running && !editing}
+          />
+          {current.state === 'accepted' && can('download') && !editing && (
+            <Practices
+              tools={practice}
+              mode={work.mode}
+              disabled={busy}
+              workId={work.id}
+              saveRun={current.id}
+            />
+          )}
           {canAccept && !editing && !refreshError && <ReviewChecklist detail={detail} />}
           {!running && <Progress detail={detail} />}
           <section className="version-history">

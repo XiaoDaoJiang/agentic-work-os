@@ -1,0 +1,57 @@
+.practice-tools {
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 13px;
+}
+.practice-open {
+  background: var(--rail);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 8px;
+}
+.practice-open textarea {
+  display: block;
+  margin: 6px 0;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: inherit;
+  resize: vertical;
+  font: inherit;
+  padding: 8px;
+}
+.practice-open small,
+.practice-open p {
+  color: var(--soft-ink);
+  line-height: 1.55;
+  margin: 5px 0;
+  font-size: 12px;
+}
+.practice-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.practice-entry {
+  padding-top: 8px;
+  margin-top: 7px;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+.practice-open [role='alert'] {
+  color: var(--danger);
+}
+.practice-bar .button {
+  font-size: 12px;
+  padding: 4px 6px;
+  min-height: 28px;
+}
+.practice-bar [aria-pressed='true'] {
+  color: var(--accent);
+  font-weight: 700;
+  border-color: currentColor;
+}

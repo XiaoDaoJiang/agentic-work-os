@@ -43,6 +43,7 @@ import {
 import { readRoute, workHref } from './work-location';
 import { pollVisible } from './poll-visible';
 import { Organize, useOrganization } from './studio-organization';
+import { validPracticeDrafts, type PracticeTools, type PracticeDrafts } from './studio-practices';
 import './studio.css';
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
@@ -76,7 +77,8 @@ function recoveryTarget(data: WriteData, detail?: WorkDetail) {
     current.instruction === data.instruction &&
     (!data.sourceRunId || data.sourceRunId === current.parentRunId) &&
     (data.requirements === undefined || data.requirements.trim() === (current.requirements ?? '')) &&
-    data.once === current.once
+    data.once === current.once &&
+    data.practiceId === current.practice?.id
   ) {
     return { ...target, canRetry: true, message: `第 ${index + 2} 次的要求相同，可重试原提交核对结果。` };
   }
@@ -169,6 +171,7 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
 }
 
 const knownRejection = new Set([
+  'PRACTICE_UNAVAILABLE',
   'INVALID_INPUT',
   'IDEMPOTENCY_CONFLICT',
   'NOT_FOUND',
@@ -204,7 +207,18 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
   download: '文件已交给浏览器下载。',
 };
 
+const practiceRequest: PracticeTools['request'] = async (workId, command) => {
+  const path = '/api/works/' + encodeURIComponent(workId) + '/practices';
+  const signal = AbortSignal.timeout(30000);
+  return command ? post(path,command,signal) : json(path, {signal});
+};
+
 function App() {
+  const [practiceDrafts, setPracticeDrafts, unsavedPractice] = useTabState<PracticeDrafts>(
+    'practices',
+    {},
+    validPracticeDrafts,
+  );
   const [route, setRoute] = useState(readRoute);
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
@@ -475,7 +489,9 @@ function App() {
       if (tracked) clearSubmission(requestId);
       else retryIds.current.delete(key);
       const matchesDraft =
-        (!('runId' in data) || materialKey === data.runId) && sameMaterials(fileDrafts[materialKey]);
+        (!('runId' in data) || materialKey === data.runId) &&
+        sameMaterials(fileDrafts[materialKey]) &&
+        practiceDrafts[materialKey]?.id === data.practiceId;
       if (
         matchesDraft &&
         'mode' in data &&
@@ -483,6 +499,7 @@ function App() {
         ((data.mode === 'codex' && !retry) || data.exampleId === sampleFor(draft, list).selectedExample)
       ) {
         if (files) materials.select([]);
+        if (data.practiceId) practice.choose();
         setDraft({ instruction: draft.previous ?? '' });
       }
       if (
@@ -495,6 +512,7 @@ function App() {
         revisionOptions[data.runId]?.once === data.once
       ) {
         if (files) materials.select([]);
+        if (data.practiceId) practice.choose();
         saveRevision(data.runId, '');
         const next = { ...revisionOptions };
         delete next[data.runId];
@@ -586,6 +604,7 @@ function App() {
       packageHash: current.packageHash,
       ...(instruction === undefined ? {} : { instruction }),
       ...(action === 'revise' ? revisionOptions[current.current.id] : {}),
+      ...(action === 'revise' && practice.selected ? { practiceId: practice.selected.id } : {}),
     };
     return write(`/api/works/${encodeURIComponent(current.work.id)}/${action}`, data, action, choice);
   }
@@ -595,6 +614,22 @@ function App() {
     refreshData();
   }
 
+  const practice: PracticeTools = {
+    selected: practiceDrafts[materialKey],
+    choose(value) {
+      const next = { ...practiceDrafts };
+      if (value) next[materialKey] = { id: value.id, sourceWorkId: value.sourceWorkId, mode: value.mode };
+      else delete next[materialKey];
+      setPracticeDrafts(next);
+    },
+    begin({ id, sourceWorkId, mode }) {
+      setPracticeDrafts({ ...practiceDrafts, create: { id, sourceWorkId, mode } });
+      navigate('/');
+      setFeedback('已带入做法，请核对项目和要求后再开始。');
+    },
+    request: practiceRequest,
+    refresh: refreshData,
+  };
   const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
   const dataError = detailError || readError || sessionError;
   const showRecovery = workId
@@ -706,7 +741,12 @@ function App() {
               )}
             </div>
           )}
-          {(unsavedOptions || unsavedFiles || unsavedSubmissions || unsavedDraft || unsavedRevisions) && (
+          {(unsavedOptions ||
+            unsavedFiles ||
+            unsavedSubmissions ||
+            unsavedDraft ||
+            unsavedRevisions ||
+            unsavedPractice) && (
             <p role="status" className="notice notice-error">
               此标签页无法保存草稿或提交记录。请先保留原稿，刷新后核对工作记录并重新选择材料。
             </p>
@@ -718,6 +758,7 @@ function App() {
           {workId ? (
             current ? (
               <WorkView
+                practice={practice}
                 key={current.current.id}
                 organize={
                   <Organize
@@ -763,6 +804,7 @@ function App() {
             <Archive list={list} navigate={navigate} />
           ) : (
             <Composer
+              practice={practice}
               list={list}
               available={available}
               executionReady={!!session?.real_execution}
@@ -780,7 +822,13 @@ function App() {
               onDraft={setDraft}
               pending={pending}
               navigate={navigate}
-              onStart={(input) => write('/api/works', input, 'create')}
+              onStart={(input) =>
+                write(
+                  '/api/works',
+                  practice.selected ? { ...input, practiceId: practice.selected.id } : input,
+                  'create',
+                )
+              }
             />
           )}
         </div>
