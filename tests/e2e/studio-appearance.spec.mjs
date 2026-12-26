@@ -114,6 +114,10 @@ for (const colorScheme of ['light', 'dark']) {
     expect(submissions).toHaveLength(0);
     await editor.fill('活动方案' + 'A'.repeat(160));
     await editor.press('Tab');
+    const attach = page.getByRole('button', { name: '添加材料', exact: true });
+    await expect(attach).toBeFocused();
+    await expect(attach).toHaveCSS('outline-style', 'solid');
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: '演示', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(start).toBeFocused();
