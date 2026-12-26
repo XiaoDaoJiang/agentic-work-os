@@ -539,3 +539,68 @@ test('W1 a tab that cannot persist material descriptors warns before and after r
   await expect(btn('开始工作')).toBeEnabled();
   expect(posts).toHaveLength(0);
 });
+
+test('W2 replaying a prior upload does not discard an identical file selected for the next draft', async ({
+  page,
+}) => {
+  const posts = await mockLocal(page);
+  const original = {
+    id: 'attempt_old',
+    instruction: '写通知',
+    state: 'ready',
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  const revised = { ...original, id: 'attempt_new', instruction: '写明预算' };
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.route(/\/api\/works(?:[/?].*)?$/, async (route) => {
+    const current = posts.length ? revised : original;
+    const work = {
+      id: 'work_local',
+      mode: 'codex',
+      state: 'ready',
+      title: original.instruction,
+      latestRunId: current.id,
+      updatedAt: original.createdAt,
+      archivedAt: null,
+    };
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON());
+      if (posts.length === 1) return route.abort('connectionreset');
+    }
+    const detail = {
+      work,
+      current,
+      history: current === original ? [current] : [{ ...original, state: 'retained' }, current],
+      result: { summary: '草稿', outputs: [] },
+      actions: ['revise'],
+      packageHash: 'a'.repeat(64),
+      notice: null,
+      progress: [],
+    };
+    return route.fulfill({
+      json: route.request().url().endsWith('/works')
+        ? { works: [work], busy: true, activeWorkId: work.id, examples: [] }
+        : detail,
+    });
+  });
+  await page.goto(new URL('/?work=work_local', page.url()).href);
+  async function edit(text) {
+    await button('继续修改').click();
+    await page.locator('#revision').fill(text);
+    await page.locator('input[type=file]').setInputFiles(note);
+    await expect(button('移除 预算.md')).toBeVisible();
+  }
+  await edit(revised.instruction);
+  await button('开始修改').click();
+  const retry = button('重试上次提交');
+  await expect(retry).toBeVisible();
+  await page.reload();
+  await expect(retry).toBeDisabled();
+  await edit('新稿仍要用这份材料');
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toEqual(posts[0]);
+  await expect(page.locator('#revision')).toHaveValue('新稿仍要用这份材料');
+  await expect(button('移除 预算.md')).toBeVisible();
+});

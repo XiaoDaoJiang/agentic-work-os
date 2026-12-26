@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Store } from '../apps/server/dist/store.js';
 import { RealExecutor } from '../apps/server/dist/real-executor.js';
+import { WorkService } from '../apps/server/dist/work-service.js';
 import { sha256File } from '../apps/server/dist/execution-profile.js';
 import { fixturePipelineBudget, waitForFixture } from './verify-verification.mjs';
 
@@ -68,6 +69,45 @@ function fixture(t, program) {
   };
   return { root, store, executor, execute, decide };
 }
+
+test('input materials stay outside the delivered files and reach the actual work process', async (t) => {
+  const { store, executor } = fixture(t, (run) => {
+    const directory = join(run.input_snapshot.execution.workspace_path, '..');
+    assert.match(readFileSync(join(directory, 'instruction.txt'), 'utf8'), /\.\.\/materials\/预算\.txt/);
+    return [
+      'const fs=require("node:fs");',
+      'const input=fs.readFileSync("../materials/预算.txt","utf8");',
+      'require("node:assert/strict").equal(input,"上限五百元");',
+      'fs.writeFileSync("plan.txt",input+"，含雨天预案");',
+      'console.log(JSON.stringify({type:"answer",text:"完成"}))',
+    ].join('');
+  });
+  const work = new WorkService(store, {}, executor, { canRun: () => true, examples: [] });
+  const input = {
+    mode: 'codex',
+    requestId: randomUUID(),
+    instruction: '按材料拟定预算',
+    materials: [
+      { name: '预算.txt', mimeType: 'text/plain', base64: Buffer.from('上限五百元').toString('base64') },
+    ],
+  };
+  const first = await work.create(input);
+  const run = first.current.id;
+  await waitForFixture(
+    () => store.getRun(run).state !== 'running',
+    fixturePipelineBudget({ review: true }),
+    'material use',
+  );
+  const detail = await work.detail(first.work.id);
+  assert.equal(detail.current.state, 'ready', store.getRun(run).terminal_reason);
+  assert.equal((await work.create(input)).current.id, run);
+  const files = detail.result.outputs;
+  assert.deepEqual(
+    files.map((file) => file.name),
+    ['plan.txt'],
+  );
+  assert.equal(Buffer.from(files[0].base64, 'base64').toString(), '上限五百元，含雨天预案');
+});
 
 test('a pure answer is sealed and readable after cleanup, and corruption stops delivery', async (t) => {
   const { root, store, executor, execute, decide } = fixture(
