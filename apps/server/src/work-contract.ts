@@ -237,3 +237,23 @@ export function validMaterialName(name: string): boolean {
     !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *\./i.test(name)
   );
 }
+
+export interface WorkOrganizationData {
+  workId: string;
+  parentId: string | null;
+  project: string;
+  tags: string[];
+  directories: string[];
+  revision: number;
+}
+
+export interface WorkReference {
+  workId: string;
+  attemptId: string;
+  version: number;
+}
+export type WorkOrganizationDetail = WorkOrganizationData & {
+  references: WorkReference[];
+  backlinks: WorkReference[];
+  unavailable: number;
+};

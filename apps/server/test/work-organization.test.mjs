@@ -74,3 +74,95 @@ test('W1 W8 v8 work gains grouping without changing its goal, revision or decisi
   assert.equal(next.store.db.prepare('SELECT COUNT(*) AS n FROM work_organization').get().n, 0);
   assert.equal(next.store.db.prepare('SELECT COUNT(*) AS n FROM work_references').get().n, 0);
 });
+
+test('W1 organize works independently, prevent cycles and stale moves, retain shared directory ownership', async (t) => {
+  const { start, request, create } = setup(t);
+  const app = await start();
+  assert.deepEqual(await request('/work-organization'), []);
+  const root = (await create('活动')).work.id;
+  const group = (await create('宣传')).work.id;
+  const item = (await create('邀请')).work.id;
+  const path = (id) => '/works/' + id + '/organization';
+  const metadata = (parentId, revision = 0) => ({
+    parentId,
+    revision,
+    project: '周末',
+    tags: ['活动', '活动'],
+    directories: ['D:\\资料\\', 'd:/资料'],
+  });
+  await request(path(root), metadata(null));
+  await request(path(group), metadata(root));
+  const moved = await request(path(item), metadata(group));
+  assert.deepEqual(moved.tags, ['活动']);
+  assert.deepEqual(moved.directories, ['D:\\资料\\']);
+  assert.equal(moved.revision, 1);
+  await request(path(root), metadata(item, 1), 409);
+  await request(path(root), { ...metadata(null, 1), project: '另一项目' }, 409);
+  await request(path(group), metadata(null), 409);
+  await request(path(group), metadata('work_invalid', 1), 404);
+  await request(path(item), metadata(item, 1), 409);
+  assert.equal((await request(path(root))).parentId, null);
+  assert.equal((await request(path(group))).parentId, root);
+  const index = await request('/work-organization');
+  assert.equal(index.length, 3);
+  assert.ok(!JSON.stringify(index).includes('instruction'));
+  const { WorkOrganization } = await import('../dist/work-organization.js');
+  const org = new WorkOrganization(app.store, {});
+  assert.deepEqual(new Set(org.candidates('D:/资料', new Set([root, item]))), new Set([root, item]));
+  assert.equal(org.project(item), '周末');
+  const engineering = app.store.createTask({
+    goal: '工程',
+    definition_of_done: ['完成'],
+    repository_path: '/fixture',
+    verification_draft: { command: 'echo ok', timeout_seconds: 1 },
+  });
+  await request(path(engineering.id), metadata(null), 404);
+  await request(path(item), metadata(engineering.id, 1), 404);
+});
+
+test('W7 W8 references pin a specific readable version, explicitly permit cross project and survive restart', async (t) => {
+  const { start, request, create } = setup(t);
+  const first = await start();
+  const source = (await create('邀请')).work.id;
+  const { work, current } = await create('预算');
+  const path = '/works/' + source + '/organization';
+  const ref = { workId: work.id, attemptId: current.id };
+  const change = { runId: current.id, requestId: randomUUID(), packageHash: null };
+  await request('/works/' + work.id + '/organization', {
+    revision: 0,
+    project: '费用',
+    tags: [],
+    directories: [],
+    parentId: null,
+  });
+  await request(path, { revision: 0, add: ref }, 409);
+  await request(path, { revision: 0, add: { ...ref, workId: source } }, 409);
+  await request(
+    path,
+    { revision: 0, add: { ...ref, attemptId: 'run_invalid' }, allowCrossProject: true },
+    409,
+  );
+  const attached = await request(path, { revision: 0, add: ref, allowCrossProject: true });
+  assert.equal(attached.references[0].attemptId, current.id);
+  await request('/works/' + work.id + '/accept', change);
+  const next = await request('/works/' + work.id + '/revise', {
+    ...change,
+    requestId: randomUUID(),
+    instruction: '加一项',
+  });
+  assert.notEqual(next.current.id, current.id);
+  await first.close();
+  const reopened = await start();
+  const after = await request(path);
+  assert.equal(after.references[0].attemptId, current.id);
+  assert.equal(after.references[0].version, 1);
+  const reverse = await request('/works/' + work.id + '/organization');
+  assert.equal(reverse.backlinks[0].workId, source);
+  const { WorkOrganization } = await import('../dist/work-organization.js');
+  const revoked = new WorkOrganization(reopened.store, {
+    detail: async () => ({ actions: [], result: null }),
+  });
+  assert.deepEqual(await revoked.references(source), []);
+  assert.deepEqual((await revoked.inspect(source)).references, []);
+  assert.deepEqual((await request(path, { revision: 1, remove: ref })).references, []);
+});
