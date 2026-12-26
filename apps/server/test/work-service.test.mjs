@@ -130,6 +130,10 @@ test('only colliding summaries carry a short distinguishing excerpt or a stable 
   assert.ok(hint(east).length <= 16);
   assert.equal(hint(first), '同名第 1 项');
   assert.equal(hint(second), '同名第 2 项');
+  const composed = await create('Café');
+  const decomposed = await create('Cafe\u0301');
+  assert.equal(hint(composed), '同名第 1 项');
+  assert.equal(hint(decomposed), '同名第 2 项');
   await work.change(first.work.id, 'accept', change(first.current));
   await work.change(first.work.id, 'archive', change(first.current));
   ({ work } = reopen());

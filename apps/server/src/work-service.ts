@@ -158,9 +158,10 @@ export class WorkService {
       const latest = latestByTask.get(task.id);
       if (!latest) return [];
       const work = this.summary(task, latest);
-      const group = titles.get(work.title) ?? [];
+      const title = work.title.normalize();
+      const group = titles.get(title) ?? [];
       group.push({ task, work });
-      titles.set(work.title, group);
+      titles.set(title, group);
       return [work];
     });
     for (const group of titles.values()) distinguishTitles(group);
