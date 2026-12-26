@@ -66,8 +66,16 @@ export class Store {
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Run 不存在'); return this.run(row);
   }
   activeRun(): ActiveRun | null {
-    const row = this.db.prepare("SELECT id, task_id, state, phase FROM runs WHERE state IN ('running','waiting_review')").get();
+    const row = this.db.prepare("SELECT id, task_id, state, phase FROM runs WHERE state='running'").get();
     return row ? row as ActiveRun : null;
+  }
+  private assertIdle(taskId?: string) {
+    const active = this.activeRun();
+    if (active) throw new ApiError(409, 'ACTIVE_RUN', '已有工作正在执行，请等待完成或确认停止。', undefined, active.id);
+    if (taskId) {
+      const waiting = this.db.prepare("SELECT id FROM runs WHERE task_id=? AND state='waiting_review'").get(taskId);
+      if (waiting) throw new ApiError(409, 'ACTIVE_RUN', '请先处理这项工作的待验收成果。', undefined, String(waiting.id));
+    }
   }
   activity() {
     const active = this.activeRun();
@@ -85,9 +93,9 @@ export class Store {
         }
         return { run: this.run(existing), replay: true };
       }
-      const task = this.getTask(taskId); const active = this.activeRun();
+      const task = this.getTask(taskId);
       this.assertResourcesAvailable();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', 'An active mock Run already exists；请查看或取消它', undefined, active.id);
+      this.assertIdle(taskId);
       const id = `run_${randomUUID()}`;
       this.db.prepare("UPDATE tasks SET state='ready' WHERE id=?").run(taskId);
       const snapshot: Run['input_snapshot'] = { snapshot_version: 1, execution_mode: 'mock', scenario: input.scenario, task };
@@ -123,7 +131,7 @@ export class Store {
   }
   recoverInterrupted(): number {
     const active = this.activeRun();
-    if (!active || active.state === 'waiting_review') return 0;
+    if (!active) return 0;
     this.finishRun(active.id, 'interrupted', active.phase, 'service_restart_no_resume'); return 1;
   }
   resourceLock(): { run_id: string | null; task_id: string | null; request_id: string | null; facts: unknown } | null {
@@ -142,8 +150,7 @@ export class Store {
   reservePreparation(taskId: string, requestId: string): Task {
     return this.transaction(() => {
       this.assertResourcesAvailable();
-      const active = this.activeRun();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', '全局已有活动 Run', undefined, active.id);
+      this.assertIdle(taskId);
       const task = this.getTask(taskId);
       this.db.prepare('INSERT INTO resource_lock VALUES (1,NULL,?,?,?)').run(taskId, requestId, JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'before_git_preflight'}));
       return task;
@@ -168,8 +175,7 @@ export class Store {
       if (existing) return { run: existing, replay: true };
       const reservation = this.resourceLock();
       if (reservation && !(reservation.run_id === null && reservation.task_id === taskId && reservation.request_id === requestId)) this.assertResourcesAvailable();
-      const active = this.activeRun();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', '全局已有活动 Run', undefined, active.id);
+      this.assertIdle(taskId);
       const task = this.getTask(taskId); const id = `run_${randomUUID()}`;
       if (taskRevision !== undefined && task.revision !== taskRevision) throw new ApiError(409, 'TASK_CHANGED', '准备期间 Task 已修改，请重新启动以冻结一致的输入');
       this.db.prepare("UPDATE tasks SET state='ready' WHERE id=?").run(taskId);
@@ -223,7 +229,7 @@ export class Store {
       this.getRun(id);
       const facts={operation_id:operationId,package_sha256:packageSha,resource_state:'unknown',resource_lock:'held',checked_at:now()};
       if(reuse){if(this.resourceLock()?.run_id!==id)throw new ApiError(409,'CHECK_OWNER_CHANGED','资源所有者已变化');this.recordResourceFacts(id,facts);}
-      else {this.assertResourcesAvailable();this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id,JSON.stringify(facts));}
+      else {this.assertResourcesAvailable();this.assertIdle();this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id,JSON.stringify(facts));}
       this.event(id,'resource.reconciliation.started',facts);
     });
   }
@@ -250,7 +256,10 @@ export class Store {
       if(previous)return {run:this.getRun(id),decision:previous,replay:true};
       const run=this.getRun(id);
       if(run.state!=='waiting_review')throw new ApiError(409,'REVIEW_UNAVAILABLE','仅待审核 Run 可提交决定');
-      if(request.decision!=='reject')this.assertResourcesAvailable();
+      if(request.decision!=='reject') {
+        this.assertResourcesAvailable();
+        this.assertIdle();
+      }
       this.db.prepare('INSERT INTO review_decisions VALUES (?,?,?,?,?,?,?)').run(id,request.decision,request.package_id,request.package_sha256,request.request_id,request.note,now());
       this.event(id,'review.decided',request);
       this.db.prepare("UPDATE runs SET state='completed',phase='complete',finished_at=?,terminal_reason=? WHERE id=?").run(now(),`review_${request.decision}`,id);

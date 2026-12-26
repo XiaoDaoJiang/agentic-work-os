@@ -64,11 +64,11 @@ test('W1 W8 v8 work gains grouping without changing its goal, revision or decisi
   await first.close();
   const db = new DatabaseSync(databasePath);
   db.exec(
-    'DROP TABLE IF EXISTS work_references; DROP TABLE IF EXISTS work_organization; DELETE FROM schema_migrations WHERE version=9; PRAGMA user_version=8',
+    "DROP INDEX one_running_run; DROP INDEX one_open_run_per_task; CREATE UNIQUE INDEX one_active_run ON runs((1)) WHERE state IN ('running','waiting_review'); DROP TABLE IF EXISTS work_references; DROP TABLE IF EXISTS work_organization; DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8",
   );
   db.close();
   const next = await start();
-  assert.equal(next.store.schemaVersion(), 9);
+  assert.equal(next.store.schemaVersion(), 10);
   assert.deepEqual(next.store.getTask(work.id), task);
   assert.deepEqual(await request(path), accepted);
   assert.equal(next.store.db.prepare('SELECT COUNT(*) AS n FROM work_organization').get().n, 0);

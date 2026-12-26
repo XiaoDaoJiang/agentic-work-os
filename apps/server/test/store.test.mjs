@@ -44,7 +44,7 @@ test('database singleton + persistent idempotency, conflicting replay and new at
   const req = { execution_mode: 'mock', scenario: 'failure', request_id: 'request-two' };
   const first = a.startRun(task.id, req);
   assert.equal(b.startRun(task.id, req).run.id, first.run.id);
-  assert.throws(() => b.startRun(task.id, { ...req, request_id: 'competitor' }), /active/i);
+  assert.throws(() => b.startRun(task.id, { ...req, request_id: 'competitor' }), { code: 'ACTIVE_RUN' });
   assert.throws(() => b.startRun(task.id, { ...req, scenario: 'success' }), /idempotency/i);
   a.finishRun(first.run.id, 'failed', 'agent', 'mock_failure');
   assert.equal(b.startRun(task.id, req).run.id, first.run.id);
@@ -70,11 +70,11 @@ test('recovery is explicit interrupted, idempotent and does not manufacture succ
 
 test('migration is versioned/idempotent; newer schema fails closed; logs append-only', t => {
   const { open } = fixture(t); const s = open();
-  assert.equal(s.schemaVersion(), 9);
+  assert.equal(s.schemaVersion(), 10);
   const task = s.createTask(input);
   const { run } = s.startRun(task.id, { execution_mode: 'mock', scenario: 'cancel', request_id: 'migration-test' });
   assert.throws(() => s.db.prepare('DELETE FROM run_logs WHERE run_id = ?').run(run.id), /append-only/);
-  s.close(); const r = open(); assert.equal(r.schemaVersion(), 9);
+  s.close(); const r = open(); assert.equal(r.schemaVersion(), 10);
   r.db.exec('PRAGMA user_version = 999'); r.close();
   assert.throws(open, /newer schema/i);
 });

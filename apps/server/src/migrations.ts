@@ -225,6 +225,10 @@ CREATE TABLE work_references(
   PRIMARY KEY(from_work_id,to_run_id)
 ) STRICT;
 CREATE INDEX work_backlinks ON work_references(to_work_id);
+` }, {version:10,name:'single_execution_multiple_reviews',sql:`
+DROP INDEX one_active_run;
+CREATE UNIQUE INDEX one_running_run ON runs((1)) WHERE state='running';
+CREATE UNIQUE INDEX one_open_run_per_task ON runs(task_id) WHERE state IN ('running','waiting_review');
 ` }];
 
 export function migrate(db: DatabaseSync): void {
