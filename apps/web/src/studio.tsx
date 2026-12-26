@@ -85,6 +85,7 @@ function draftShape(value: unknown): value is Draft {
   return (
     object(value) &&
     typeof value.instruction === 'string' &&
+    (value.editedId === undefined || typeof value.editedId === 'string') &&
     (value.exampleId === undefined || typeof value.exampleId === 'string') &&
     (value.previous === undefined || typeof value.previous === 'string')
   );

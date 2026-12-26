@@ -339,7 +339,7 @@ test('edited sample stays editable and unavailable Codex explains how to recheck
       const data = await response.json();
       await route.fulfill({
         response,
-        json: { ...data, real_execution: true, accept: checks > 1, accepted_delivery: checks > 1 },
+        json: { ...data, real_execution: true, accept: checks > 2, accepted_delivery: checks > 2 },
       });
     });
     await page.goto(server.origin);
@@ -347,6 +347,8 @@ test('edited sample stays editable and unavailable Codex explains how to recheck
     const input = page.locator('#instruction');
     const sample = await input.inputValue();
     await input.fill(sample + '加一句玩笑。');
+    await expect(page.getByRole('button', { name: '恢复示例' })).toBeVisible();
+    await page.reload();
     await expect(page.getByRole('button', { name: '恢复示例' })).toBeVisible();
     await page.getByText('为什么用不了本机 Codex？', { exact: true }).click();
     await expect(page.getByText(/执行可用，交付检查未通过/)).toBeVisible();

@@ -5,7 +5,6 @@ import type {
   WorkAttempt,
   WorkChange,
   WorkDetail,
-  WorkExample,
   WorkInput,
   WorkList,
   WorkMode,
@@ -533,7 +532,7 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   );
 }
 
-export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: string };
+export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: string; editedId?: string };
 
 export function Composer({
   list,
@@ -565,7 +564,7 @@ export function Composer({
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
   const { instruction, exampleId, previous } = draft;
-  const [editedSample, setEditedSample] = useState<WorkExample>();
+  const editedSample = list?.examples.find((item) => item.id === draft.editedId);
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
@@ -635,8 +634,7 @@ export function Composer({
           value={instruction}
           readOnly={!!pending}
           onChange={(event) => {
-            if (exampleId) setEditedSample(list?.examples.find((item) => item.id === exampleId));
-            onDraft({ instruction: event.target.value, previous });
+            onDraft({ instruction: event.target.value, previous, editedId: exampleId ?? draft.editedId });
           }}
           onKeyDown={submitShortcut}
         />
@@ -715,7 +713,6 @@ export function Composer({
                 exampleId: editedSample.id,
                 previous: previous ?? instruction,
               });
-              setEditedSample(undefined);
               input.current?.focus();
             }}
           >
@@ -750,7 +747,6 @@ export function Composer({
               aria-current={exampleId === item.id ? 'true' : undefined}
               disabled={!!pending}
               onClick={() => {
-                setEditedSample(undefined);
                 onDraft({
                   instruction: item.instruction,
                   exampleId: item.id,
