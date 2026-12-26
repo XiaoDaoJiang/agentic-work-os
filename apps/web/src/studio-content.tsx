@@ -149,14 +149,17 @@ function RichText({ text }: { text: string }) {
   return <div className="rich-text">{blocks}</div>;
 }
 
-export type DownloadChoice = { kind: 'summary' | 'all' | 'copy' } | { kind: 'file'; name: string };
+export type DownloadChoice =
+  | { kind: 'summary' | 'all' | 'copy' }
+  | { kind: 'file'; name: string }
+  | { kind: 'reuse'; name?: string };
 type Output = WorkResult['outputs'][number];
 
 function bytes(base64: string) {
   return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
 }
 
-export async function saveResult(result: WorkResult, choice: DownloadChoice) {
+export async function saveResult(result: WorkResult, choice: Exclude<DownloadChoice, { kind: 'reuse' }>) {
   if (choice.kind === 'copy') {
     try {
       await navigator.clipboard.writeText(result.summary);
@@ -345,11 +348,13 @@ export function ResultContent({
   result,
   preferSummary,
   onQuote,
+  onReuse,
   busy,
 }: {
   result: WorkResult;
   preferSummary: boolean;
   onQuote?: Quote;
+  onReuse?: (name?: string) => void;
   busy: boolean;
 }) {
   const [index, setIndex] = useState(() =>
@@ -383,6 +388,19 @@ export function ResultContent({
         onQuote={onQuote}
         busy={busy}
       />
+      {onReuse && (file || result.summary.trim()) && (
+        <div className="quote-actions">
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={busy}
+            onClick={() => onReuse(file?.name)}
+          >
+            引用到新工作
+          </button>
+          <span>{file ? '将此文件添加到新草稿' : '把这份文字追加到新草稿'}，不会自动发送</span>
+        </div>
+      )}
     </>
   );
 }

@@ -5,6 +5,7 @@ import {
   maxMaterialCount,
   validMaterialName,
   type WorkMode,
+  type WorkResult,
 } from '../../server/src/work-contract';
 
 export type Material = { name: string; mimeType: string; size: number; key: string };
@@ -71,6 +72,19 @@ async function readMaterial(file: File) {
     material: { name: file.name, mimeType: file.type || 'application/octet-stream', size: bytes.length, key },
     base64: parts.join(''),
   };
+}
+
+export async function reuseFile(files: Material[], output: WorkResult['outputs'][number]) {
+  const leaf = output.name.split(/[\\/]/).pop() || '成果';
+  const name = !validMaterialName(leaf) && output.mimeType.startsWith('text/') ? leaf + '.txt' : leaf;
+  const file = new File([Uint8Array.from(atob(output.base64), (c) => c.charCodeAt(0))], name, {
+    type: output.mimeType,
+  });
+  const problem = fileProblem(files, [file]);
+  if (problem) throw new Error('未添加到新工作。' + problem);
+  const { material, base64 } = await readMaterial(file);
+  contents.set(material.key, base64);
+  return material;
 }
 
 export function useMaterials({ files, select }: MaterialDraft, mode: WorkMode, disabled: boolean) {

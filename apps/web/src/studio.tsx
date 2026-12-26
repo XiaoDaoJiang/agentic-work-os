@@ -13,6 +13,7 @@ import {
   forgetUnused,
   materialPayload,
   missingMaterials,
+  reuseFile,
   validMaterials,
   type Material,
 } from './studio-materials';
@@ -455,9 +456,34 @@ function App() {
         headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': value.session_token },
         body: JSON.stringify({ ...data, requestId, materials: materialPayload(files) }),
       };
-      const next = choice
-        ? await json<WorkResult>(path, options).then((result) => saveResult(result, choice))
-        : await json<WorkDetail>(path, options);
+      let next: WorkDetail | undefined;
+      if (choice) {
+        const result = await json<WorkResult>(path, options);
+        if (choice.kind === 'reuse') {
+          if (navigation.current !== destination || !current) return;
+          const file = result.outputs.find((item) => item.name === choice.name);
+          if (choice.name && !file) throw new Error('无法读取选中的文件，请刷新后重试。');
+          const existing = fileDrafts.create ?? [];
+          const added = file && (await reuseFile(existing, file));
+          if (navigation.current !== destination) return;
+          const version = current.history.findIndex((item) => item.id === current.current.id) + 1;
+          const source =
+            '【引用「' +
+            current.work.title +
+            '」第 ' +
+            version +
+            ' 次' +
+            (added ? ' · ' + added.name : '') +
+            '】';
+          const instruction = [draft.instruction, source, added ? '' : result.summary]
+            .filter(Boolean)
+            .join('\n\n');
+          if (added) setFileDrafts({ ...fileDrafts, create: [...existing, added] });
+          setDraft({ instruction, previous: draft.previous });
+          navigate('/');
+          setFeedback('已加入新工作草稿，请核对内容后再开始。');
+        } else await saveResult(result, choice);
+      } else next = await json<WorkDetail>(path, options);
       if (tracked) clearSubmission(requestId);
       else retryIds.current.delete(key);
       const matchesDraft =
@@ -496,7 +522,7 @@ function App() {
         }
         if (choice?.kind === 'copy')
           setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
-        else if (action !== 'create') setFeedback(actionMessages[action] ?? '');
+        else if (action !== 'create' && choice?.kind !== 'reuse') setFeedback(actionMessages[action] ?? '');
       }
       refreshData();
     } catch (error) {

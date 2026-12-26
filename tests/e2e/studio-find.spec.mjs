@@ -267,3 +267,75 @@ test('a pending revision is only retried on the latest result, never from an old
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
 });
+
+for (const width of [1280, 1440]) {
+  test('archived middle-word search and reuse a result in a separate draft at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const input = page.locator('#instruction');
+    const long = '活动方案'.repeat(30) + '目标中段的Cafe\u0301' + '雨天安排'.repeat(16);
+    await input.fill(long);
+    await button('开始演示').click();
+    await button('归档').click();
+    await expect(button('移出归档')).toBeVisible();
+    const origin = page.url();
+    const summary = await page.locator('.result-body').innerText();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
+    const previous = '这是一份未发送的草稿';
+    await input.fill(previous);
+    const posts = [];
+    const detailReads = [];
+    page.on('request', (req) => {
+      const { pathname } = new URL(req.url());
+      if (req.method() === 'POST') posts.push(pathname);
+      if (req.method() === 'GET' && pathname.startsWith('/api/works/')) detailReads.push(pathname);
+    });
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: '查找工作' });
+    const search = dialog.getByRole('searchbox');
+    await search.fill('已归档 CAFÉ 目标中段');
+    await expect(dialog.getByRole('link')).toHaveCount(1);
+    expect(detailReads).toEqual([]);
+    await search.press('Enter');
+    await expect(page).toHaveURL(origin);
+    await button('引用到新工作').click();
+    await expect(input).toHaveValue(new RegExp(previous));
+    const combined = await input.inputValue();
+    expect(combined).toContain('第 1 次');
+    expect(combined).toContain(summary.split('\n')[0]);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatch(/\/download$/);
+    await page.reload();
+    await expect(input).toHaveValue(combined);
+    await button('开始演示').click();
+    await expect(button('确认演示')).toBeVisible();
+    expect(page.url()).not.toBe(origin);
+    await page.goto(origin);
+    await expect(button('移出归档')).toBeVisible();
+    expect(await page.locator('.result-body').innerText()).toBe(summary);
+  });
+}
+
+test('reuse the selected file only after a fresh authorized download, keep unsent work if refused', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('button', { name: /海边换书会海报/ }).click();
+  await button('开始演示').click();
+  await expect(button('确认演示')).toBeVisible();
+  const source = page.url();
+  let denied = true;
+  await page.route('**/download', (route) =>
+    denied
+      ? route.fulfill({ status: 409, json: { code: 'WORK_ACTION_UNAVAILABLE', message: '本版成果不可用' } })
+      : route.continue(),
+  );
+  await button('引用到新工作').click({ timeout: 5000 });
+  await expect(page.getByText('本版成果不可用')).toBeVisible();
+  await expect(page).toHaveURL(source);
+  denied = false;
+  await button('引用到新工作').click();
+  await expect(page.locator('#instruction')).toHaveValue(/第 1 次.*\.svg/);
+  await expect(page.getByRole('button', { name: /移除.*\.svg/ })).toBeVisible();
+  await expect(button('开始演示')).toBeDisabled();
+});

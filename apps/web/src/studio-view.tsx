@@ -241,7 +241,31 @@ function FindWork({
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
-  const words = query?.normalize().trim().toLowerCase().split(/\s+/);
+  const term = query?.normalize().trim().toLowerCase();
+  const [lookup, setLookup] = useState<{ term: string; hits?: Record<string, string[]> }>();
+  useEffect(() => {
+    if (!term) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch('/api/work-goals?' + new URLSearchParams({ q: term }), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+          cache: 'no-store',
+        });
+        if (!response.ok) throw new Error();
+        const hits = await response.json();
+        if (!controller.signal.aborted) setLookup({ term, hits });
+      } catch {
+        if (!controller.signal.aborted) setLookup({ term });
+      }
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term]);
+  const hits = lookup?.term === term ? lookup?.hits : undefined;
+  const words = term?.split(/\s+/);
   const matches = words
     ? works?.filter((work) => {
         if (filter !== '全部' && workGroup(work) !== filter) return false;
@@ -256,7 +280,7 @@ function FindWork({
         ]
           .join(' ')
           .toLowerCase();
-        return words.every((word) => text.includes(word));
+        return words.every((word) => text.includes(word) || hits?.[work.id]?.includes(word));
       })
     : undefined;
   const active = choice ? matches?.find((work) => work.id === choice) : matches?.[0];
@@ -271,6 +295,8 @@ function FindWork({
   function resultLabel() {
     if (!matches) return '正在读取…';
     if (!works?.length) return '还没有工作记录';
+    if (term && lookup?.term === term && !hits) return '暂时只能查找标题或状态';
+    if (term && !hits && !matches.length) return '正在查找完整要求…';
     return matches.length ? `找到 ${matches.length} 项工作` : '没有匹配的工作';
   }
   function keyboard(e: KeyboardEvent<HTMLDialogElement>) {
@@ -325,7 +351,7 @@ function FindWork({
             aria-label="按标题或状态查找"
             aria-controls="work-matches"
             aria-activedescendant={activeId}
-            placeholder="查找标题或状态"
+            placeholder="查找标题、要求或状态"
             value={query ?? ''}
             onChange={(e) => search(e.target.value, filter)}
           />
@@ -1321,6 +1347,7 @@ export function WorkView({
               <ResultContent
                 result={result}
                 preferSummary={demo && version > 1}
+                onReuse={can('download') ? (name) => download({ kind: 'reuse', name }) : undefined}
                 onQuote={canRevise ? quote : undefined}
                 busy={busy}
               />
