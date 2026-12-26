@@ -335,7 +335,14 @@ ul {
   margin: 36px 0 20px;
 }
 .home-heading {
-  margin-top: clamp(36px, 9vh, 112px);
+  margin-block: clamp(26px, 6vh, 72px) 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.home-heading button {
+  min-height: 36px;
+  font-size: 13px;
 }
 .page-heading h1 {
   font-size: clamp(26px, 2.6vw, 34px);
@@ -352,7 +359,7 @@ ul {
 .compose-form {
   background: var(--paper);
   border: 1px solid var(--field-line);
-  border-radius: 13px;
+  border-radius: 16px;
   box-shadow:
     0 4px 18px rgb(14 29 38 / 6%),
     var(--shadow);
@@ -373,10 +380,11 @@ ul {
   border: 0;
   outline: none;
   background: transparent;
-  resize: vertical;
-  padding: 21px 22px 10px;
-  min-height: 115px;
-  max-height: 45vh;
+  field-sizing: content;
+  resize: none;
+  padding: 17px 18px 6px;
+  min-height: 86px;
+  max-height: clamp(96px, 34dvh, 330px);
   font-size: 16px;
   line-height: 1.65;
 }
@@ -389,7 +397,7 @@ ul {
 .compose-actions {
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px 12px;
+  padding: 8px 12px 12px;
 }
 .compose-submit {
   gap: 10px;
@@ -455,6 +463,59 @@ kbd {
   width: 15px;
   height: 15px;
   margin-top: 3px;
+}
+.recovery {
+  margin-block: 14px;
+  padding: 12px 14px 4px;
+  color: var(--soft-ink);
+  background: color-mix(in srgb, var(--warning-tint) 55%, var(--paper));
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.recovery h2,
+.recovery strong {
+  color: var(--warning);
+  font-size: inherit;
+}
+.recovery ul {
+  max-height: max(205px, 28dvh);
+  overflow: auto;
+  margin-top: 6px;
+  list-style: none;
+}
+.recovery li {
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.recovery li > :first-child {
+  min-width: 0;
+  flex: 1 1 250px;
+}
+.recovery li p {
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: auto;
+}
+.recovery-actions {
+  display: flex;
+  gap: 12px;
+  padding-inline: 5px;
+}
+.recovery-actions button {
+  min-height: 36px;
+  font-size: 13px;
+}
+.recovery-actions button:last-child,
+.recovery-actions button:disabled {
+  color: var(--soft-ink);
 }
 
 .button {
@@ -562,7 +623,7 @@ kbd {
 }
 
 .examples {
-  margin-top: 29px;
+  margin-top: 24px;
 }
 .section-heading {
   display: flex;
@@ -583,23 +644,28 @@ kbd {
 .example-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 20px;
+  gap: 4px 16px;
 }
 .example {
-  border: none;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: transparent;
   color: var(--ink);
   text-align: left;
   min-width: 0;
-  min-height: 58px;
+  min-height: 46px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 6px 8px 0;
+  gap: 8px;
+  padding: 6px 8px 6px 0;
 }
 .example:hover {
   background: var(--rail);
+}
+.example[aria-current] {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .example-icon,
 .row-icon {
@@ -612,14 +678,14 @@ kbd {
   background: var(--rail);
   color: var(--soft-ink);
 }
-.example:hover .example-icon,
-.example:focus-visible .example-icon {
+.example-icon {
   color: var(--accent);
   background: var(--accent-tint);
 }
 .example-text {
-  display: grid;
-  gap: 3px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
 }
 .example-text strong {
@@ -629,13 +695,18 @@ kbd {
   overflow-wrap: anywhere;
 }
 .example-text small {
+  flex: none;
   color: var(--muted);
   font-size: 12px;
 }
 .example > .symbol {
-  width: 13px;
-  color: var(--muted);
+  width: 15px;
+  color: var(--accent);
   margin-left: auto;
+  opacity: 0;
+}
+.example:is(:hover, :focus-visible, [aria-current]) > .symbol {
+  opacity: 1;
 }
 
 .work-page {
@@ -1302,15 +1373,23 @@ kbd {
     grid-template-columns: minmax(0, 1fr);
   }
   .example {
-    min-height: 51px;
+    min-height: 44px;
+    padding: 4px 2px;
+    gap: 6px;
+  }
+  .example-text {
+    gap: 6px;
+  }
+  .example-text strong {
+    font-size: 13px;
   }
   .compose-actions {
     padding: 7px 8px 8px;
     gap: 5px;
   }
   .compose-form textarea {
-    padding: 13px;
-    height: 116px;
+    padding: 13px 13px 5px;
+    min-height: 78px;
   }
   .compose-submit {
     gap: 5px;

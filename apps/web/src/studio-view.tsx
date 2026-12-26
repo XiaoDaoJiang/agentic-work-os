@@ -400,6 +400,7 @@ export function Composer({
   onStart,
   draft,
   onDraft,
+  recovery,
 }: {
   list?: WorkList;
   available: boolean;
@@ -408,6 +409,7 @@ export function Composer({
   pending?: string;
   draft: Draft;
   onDraft: (draft: Draft) => void;
+  recovery: ReactNode;
   navigate: Navigate;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
@@ -428,8 +430,22 @@ export function Composer({
   return (
     <section className="composer-page">
       <div className="page-heading home-heading">
-        <h1>你想完成什么？</h1>
-        <p>写下目标，稍后从「工作记录」查看进展。</p>
+        <h1>
+          <label htmlFor="instruction">你想完成什么？</label>
+        </h1>
+        {previous && (
+          <button
+            className="plain-link"
+            disabled={!!pending}
+            type="button"
+            onClick={() => {
+              onDraft({ instruction: previous });
+              input.current?.focus();
+            }}
+          >
+            恢复原文
+          </button>
+        )}
       </div>
       {list?.busy && (
         <div className="notice busy-note" role="status">
@@ -447,17 +463,14 @@ export function Composer({
         </div>
       )}
       <form onSubmit={submit} className="compose-form">
-        <label htmlFor="instruction" className="sr-only">
-          你想完成什么？
-        </label>
         <textarea
           id="instruction"
           ref={input}
-          rows={4}
+          rows={3}
           maxLength={4000}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           aria-describedby="mode-note"
-          placeholder="比如，帮我安排一个轻松的周末，列出路线、预算和雨天备选。"
+          placeholder="比如，写一封周末换书会邀请，附上雨天安排。"
           value={instruction}
           readOnly={!!pending}
           onChange={(event) => onDraft({ instruction: event.target.value, previous })}
@@ -501,36 +514,29 @@ export function Composer({
       <p className="mode-note" id="mode-note" role="status">
         <Icon name="info" />
         {mode === 'codex' ? (
-          'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。'
+          available ? (
+            'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。'
+          ) : (
+            '本机 Codex 暂不可用。请检查连接或选择演示。'
+          )
         ) : !sessionReady ? (
           '正在检查本机能否使用 Codex…'
         ) : (
           <span>
-            {instruction.trim() && !exampleId
-              ? '演示会把你的要求整理成一张待填写的行动卡。'
-              : '演示只展示预设内容。'}
-            {available ? '要实际完成工作，请选择「本机 Codex」。' : '本机暂未启用 Codex。'}
+            {exampleId
+              ? '演示将展示预设成果。编辑示例后会改用行动卡。'
+              : instruction.trim()
+                ? '演示只会摘录目标，生成待填写的行动卡。'
+                : '演示只生成行动卡或展示预设成果。'}
+            {available ? '实际执行请选择「本机 Codex」。' : '本机 Codex 未启用。'}
           </span>
         )}
       </p>
+      {recovery}
       <section className="examples" aria-label="示例">
         <div className="section-heading">
-          <h2>从示例开始</h2>
-          {previous ? (
-            <button
-              className="plain-link"
-              disabled={!!pending}
-              type="button"
-              onClick={() => {
-                onDraft({ instruction: previous });
-                input.current?.focus();
-              }}
-            >
-              恢复原文
-            </button>
-          ) : (
-            <span>点击填入，可编辑</span>
-          )}
+          <h2>试试这些示例</h2>
+          <span>点击填入，可编辑</span>
         </div>
         <div className="example-grid">
           {list?.examples.map((item) => (
@@ -538,24 +544,25 @@ export function Composer({
               type="button"
               key={item.id}
               className="example"
+              aria-current={exampleId === item.id ? 'true' : undefined}
               disabled={!!pending}
               onClick={() => {
                 onDraft({
                   instruction: item.instruction,
                   exampleId: item.id,
-                  previous: previous || (!exampleId && instruction.trim() ? instruction : undefined),
+                  previous: previous ?? (!exampleId && instruction ? instruction : undefined),
                 });
                 input.current?.focus();
               }}
             >
-              <span className={`example-icon category-${categoryIcons[item.category] ?? 'file'}`}>
+              <span className="example-icon">
                 <Icon name={categoryIcons[item.category] ?? 'file'} />
               </span>
               <span className="example-text">
                 <small>{item.category}</small>
                 <strong>{item.title}</strong>
               </span>
-              <Icon name="corner" />
+              <Icon name={exampleId === item.id ? 'check' : 'corner'} />
             </button>
           ))}
         </div>

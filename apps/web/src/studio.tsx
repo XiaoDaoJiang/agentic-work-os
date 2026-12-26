@@ -27,6 +27,27 @@ interface Submission {
   scope: string;
   requestId: string;
   data: WriteData;
+  dismissed?: boolean;
+}
+
+function recoveryTarget(data: WriteData, detail?: WorkDetail) {
+  if ('mode' in data) {
+    const label = data.exampleId ? '新工作（示例）' : '新工作';
+    return { label, mode: data.mode, message: '', canRetry: true };
+  }
+  if (!detail) return;
+  const { history, current, work } = detail;
+  const index = history.findIndex((attempt) => attempt.id === data.runId);
+  const label = index < 0 ? '修改' : `基于第 ${index + 1} 次修改`;
+  const target = { label, mode: work.mode };
+  if (data.runId === current.id) {
+    const canRetry = detail.actions.includes('revise') && data.packageHash === detail.packageHash;
+    return { ...target, canRetry, message: canRetry ? '' : '当前无法重试，请核对工作状态。' };
+  }
+  if (index >= 0 && history[index + 1]?.id === current.id && current.instruction === data.instruction) {
+    return { ...target, canRetry: true, message: `第 ${index + 2} 次的要求相同，可重试原提交核对结果。` };
+  }
+  return { ...target, canRetry: false, message: '已有新版，旧要求无法重试。' };
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -52,7 +73,8 @@ function submissionShape(value: unknown): value is Record<string, Submission> {
     Object.entries(value).every(([id, submission]) => {
       if (!object(submission) || submission.requestId !== id || typeof submission.scope !== 'string')
         return false;
-      const { data, scope } = submission;
+      const { data, scope, dismissed } = submission;
+      if (dismissed !== undefined && typeof dismissed !== 'boolean') return false;
       if (!object(data) || typeof data.instruction !== 'string') return false;
       if (scope === 'create') return (data.mode === 'demo' || data.mode === 'codex') && draftShape(data);
       return (
@@ -177,10 +199,7 @@ function App() {
   const listed = list?.works.find((work) => work.id === workId);
   const staleDetail = current && listed && listed.latestRunId !== current.work.latestRunId;
   const refreshError = Boolean(detailError || readError || staleDetail);
-  const showRetry = workId
-    ? current && current.current.id === current.work.latestRunId && !refreshError
-    : !archive;
-  const unconfirmed = showRetry ? scopedSubmissions.at(-1) : undefined;
+  const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
 
   function refreshData() {
     reading.current++;
@@ -325,9 +344,9 @@ function App() {
     if (
       action === 'create' &&
       !previous &&
-      scopedSubmissions.some((entry) => entry.data.instruction === data.instruction)
+      unconfirmed.some((entry) => entry.data.instruction === data.instruction)
     ) {
-      setActionError('这份要求的上次提交尚未确认。请重试原请求，或输入另一份要求。');
+      setActionError('这份要求已按其他方式提交。请重试原提交，或忽略对应提示后再开始。');
       return;
     }
     const key = JSON.stringify([path, data]);
@@ -356,7 +375,13 @@ function App() {
         : await json<WorkDetail>(path, options);
       if (tracked) clearSubmission(requestId);
       else retryIds.current.delete(key);
-      if (action === 'create' && draft.instruction.trim() === data.instruction) setDraft({ instruction: '' });
+      if (
+        'mode' in data &&
+        draft.instruction.trim() === data.instruction &&
+        (data.mode === 'codex' || data.exampleId === draft.exampleId)
+      ) {
+        setDraft({ instruction: draft.previous ?? '' });
+      }
       if (action === 'revise' && 'runId' in data && revisions[data.runId]?.trim() === data.instruction) {
         saveRevision(data.runId, '');
       }
@@ -399,10 +424,16 @@ function App() {
     setRevisions(next);
   }
 
-  function retrySubmission() {
-    if (!unconfirmed) return;
+  function retrySubmission(entry: Submission) {
     const path = workId ? `/api/works/${encodeURIComponent(workId)}/revise` : '/api/works';
-    return write(path, unconfirmed.data, workId ? 'revise' : 'create');
+    return write(path, entry.data, workId ? 'revise' : 'create');
+  }
+
+  function dismissSubmission(entry: Submission) {
+    setSubmissions({ ...submissions, [entry.requestId]: { ...entry, dismissed: true } });
+    setActionError('');
+    setFeedback('已忽略提示，工作记录和草稿保留。');
+    main.current?.focus({ preventScroll: true });
   }
 
   function onAction(action: WorkAction, instruction?: string, choice?: DownloadChoice) {
@@ -422,7 +453,56 @@ function App() {
 
   const available = !!session?.real_execution && !!session.accept && !!session.accepted_delivery;
   const dataError = detailError || readError || sessionError;
-  const retryMode = unconfirmed && ('mode' in unconfirmed.data ? unconfirmed.data.mode : listed?.mode);
+  const showRecovery = workId
+    ? current && current.current.id === current.work.latestRunId && !refreshError
+    : !archive;
+  const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
+    <section className="recovery" aria-label="未确认的提交">
+      <h2 aria-live="polite">{unconfirmed.length} 份提交尚未确认</h2>
+      <p>重试会沿用原要求。忽略提示不会取消工作。</p>
+      <ul>
+        {unconfirmed.map((entry) => {
+          const target = recoveryTarget(entry.data, current);
+          if (!target) return null;
+          const disabled = target.mode === 'codex' && !available;
+          const description = `submission-${entry.requestId}`;
+          return (
+            <li key={entry.requestId}>
+              <div id={description}>
+                <strong>
+                  {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
+                </strong>
+                <p>{entry.data.instruction}</p>
+                {target.message && <span>{target.message}</span>}
+                {disabled && <span>本机 Codex 暂不可用。</span>}
+              </div>
+              <div className="recovery-actions">
+                {target.canRetry && (
+                  <button
+                    type="button"
+                    className="plain-link"
+                    disabled={disabled}
+                    aria-describedby={description}
+                    onClick={() => retrySubmission(entry)}
+                  >
+                    {unconfirmed.length === 1 ? '重试上次提交' : '重试这份提交'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="plain-link"
+                  aria-describedby={description}
+                  onClick={() => dismissSubmission(entry)}
+                >
+                  忽略提示
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
   const announcement =
     feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
   return (
@@ -466,7 +546,7 @@ function App() {
           {(actionError || dataError) && (
             <div className="notice notice-error" role="alert">
               <Icon name="info" />
-              <p>{[actionError, dataError].filter(Boolean).join(' ')}</p>
+              <p>{[...new Set([actionError, dataError])].filter(Boolean).join(' ')}</p>
               {dataError && (
                 <button type="button" className="plain-link" onClick={retryRead}>
                   重新读取
@@ -474,23 +554,7 @@ function App() {
               )}
             </div>
           )}
-          {unconfirmed && !pending && (
-            <div className="notice" role="status">
-              <Icon name="info" />
-              <p>
-                上次提交尚未确认。
-                {retryMode && `重试会沿用原要求（${retryMode === 'demo' ? '演示' : '本机 Codex'}）。`}
-              </p>
-              <button
-                type="button"
-                className="plain-link"
-                disabled={!retryMode || (retryMode === 'codex' && !available)}
-                onClick={retrySubmission}
-              >
-                重试上次提交
-              </button>
-            </div>
-          )}
+          {workId && recovery}
           <div className="action-feedback" role="status">
             {!dataError && announcement}
           </div>
@@ -518,6 +582,7 @@ function App() {
               sessionReady={!!session || !!sessionError}
               unavailable={!!readError}
               draft={draft}
+              recovery={recovery}
               onDraft={setDraft}
               pending={pending}
               navigate={navigate}
