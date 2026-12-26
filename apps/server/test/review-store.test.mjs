@@ -26,11 +26,11 @@ test('W6 the internal revise decision is unavailable to code reviews',t=>{
  assert.equal(store.getReviewDecision(run.id),null);
  assert.equal(store.getRun(run.id).state,'waiting_review');
 });
-test('waiting review preserves business singleton and immutable evidence across restart',t=>{
+test('waiting review blocks another attempt on the same task and retains immutable evidence across restart',t=>{
  const {store}=setup(t);const {task,run}=pending(store);
  assert.equal(store.getRun(run.id).state,'waiting_review');assert.equal(store.getTask(task.id).state,'review');assert.equal(store.resourceLock(),null);
  assert.equal(store.recoverInterrupted(),0);assert.equal(store.getRun(run.id).state,'waiting_review');
- assert.throws(()=>store.startRun(task.id,{execution_mode:'mock',scenario:'success',request_id:'another-request'}),/active|活动/i);
+ assert.throws(()=>store.startRun(task.id,{execution_mode:'mock',scenario:'success',request_id:'another-request'}),{status:409,code:'ACTIVE_RUN',active_run_id:run.id});
  assert.throws(()=>store.appendOutput(run.id,'agent','stdout','late'),/sealed|immutable/);
  assert.throws(()=>store.recordStage(run.id,'verification',{}),/sealed|immutable/);
  assert.throws(()=>store.db.prepare("UPDATE runs SET state='running' WHERE id=?").run(run.id),/review|immutable/);
