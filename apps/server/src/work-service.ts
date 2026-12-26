@@ -45,6 +45,7 @@ const workActions: readonly WorkAction[] = [
 ];
 const requestPattern = /^[A-Za-z0-9_-]{8,100}$/;
 const packagePattern = /^[a-f0-9]{64}$/;
+const graphemes = new Intl.Segmenter();
 const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message);
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
 const unavailable = () =>
@@ -70,6 +71,17 @@ function instruction(raw: unknown) {
   const value = raw.trim();
   if (!value || value.length > 4000) throw invalid('要求需要 1–4000 个字符');
   return value;
+}
+
+function summaryTitle(goal: string) {
+  const title = goal.replace(/\s+/g, ' ');
+  const limit = 80;
+  if (title.length <= limit) return title;
+  const suffixLength = 27;
+  const segments = graphemes.segment(title);
+  const head = segments.containing(limit - suffixLength - 1);
+  const tail = segments.containing(title.length - suffixLength - 1);
+  return title.slice(0, head.index) + '…' + title.slice(tail.index + tail.segment.length);
 }
 
 function requestId(raw: unknown) {
@@ -325,7 +337,7 @@ export class WorkService {
       id: task.id,
       title:
         this.options.examples.find((item) => item.id === task.work.exampleId)?.title ??
-        task.goal.replace(/\s+/g, ' ').slice(0, 80),
+        summaryTitle(task.goal),
       state: this.state(latest),
       mode: task.work.mode,
       archivedAt: task.archivedAt,

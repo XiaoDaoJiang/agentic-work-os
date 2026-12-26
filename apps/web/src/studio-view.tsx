@@ -9,6 +9,7 @@ import type {
   WorkMode,
   WorkResult,
   WorkState,
+  WorkSummary,
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
 import { ResultComparison, ResultContent } from './studio-content';
@@ -100,11 +101,38 @@ function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
   }
 }
 
+const graphemes = new Intl.Segmenter();
+
 export function workTitle(title: string) {
-  const characters = Array.from(title);
-  if (characters.length <= 32) return title;
+  if (title.length <= 32) return title;
   const first = title.split(/[。！？!?]/, 1)[0]?.trim();
-  return first && first.length >= 5 && first.length <= 32 ? first : characters.slice(0, 32).join('') + '…';
+  if (first && first.length >= 5 && first.length <= 32) return first;
+  const characters = Array.from(graphemes.segment(title), (part) => part.segment);
+  if (characters.length <= 32) return title;
+  return characters.slice(0, 21).join('') + '…' + characters.slice(-10).join('');
+}
+
+function namedRecords(works: WorkSummary[]) {
+  const counts = new Map<string, number>();
+  const rows = works.map((work) => {
+    const name = workTitle(work.title);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    return { work, name };
+  });
+  for (const row of rows) {
+    if (counts.get(row.name) !== 1) row.name = row.work.title;
+  }
+  return rows;
+}
+
+function RecordName({ title, name }: { title: string; name: string }) {
+  const tail = name.length > 11 ? graphemes.segment(name).containing(name.length - 9).index : name.length;
+  return (
+    <span className="record-name" title={title}>
+      <span>{name.slice(0, tail)}</span>
+      {name.slice(tail)}
+    </span>
+  );
 }
 
 function dateLabel(date: string) {
@@ -156,28 +184,58 @@ function Link({
   );
 }
 
-function FindWork({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
+const filters = ['全部', '进行中', '需处理', '已归档'] as const;
+type WorkFilter = (typeof filters)[number];
+
+function workGroup(work: WorkSummary) {
+  if (work.archivedAt) return '已归档';
+  if (work.state === 'running') return '进行中';
+  if (['ready', 'failed', 'interrupted', 'rejected'].includes(work.state)) return '需处理';
+  return '其他';
+}
+
+function FindWork({
+  works,
+  current,
+  navigate,
+}: {
+  works?: WorkSummary[];
+  current: string | null;
+  navigate: Navigate;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState<string | null>(null);
+  const [filter, setFilter] = useState<WorkFilter>('全部');
+  const [choice, setChoice] = useState<string>();
+  function search(value: string, scope: WorkFilter) {
+    setQuery(value);
+    setFilter(scope);
+    setChoice(undefined);
+    input.current?.focus();
+  }
   function open() {
-    setQuery('');
     dialog.current?.showModal();
+    search('', '全部');
   }
   useEffect(() => {
     function shortcut(event: globalThis.KeyboardEvent) {
       if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return;
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
       event.preventDefault();
-      if (!dialog.current?.open) open();
+      if (dialog.current?.open) input.current?.focus();
+      else open();
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
-  const words = query?.trim().toLowerCase().split(/\s+/);
+  const words = query?.normalize().trim().toLowerCase().split(/\s+/);
   const matches = words
-    ? list?.works.filter((work) => {
+    ? works?.filter((work) => {
+        if (filter !== '全部' && workGroup(work) !== filter) return false;
+        if (!words[0]) return true;
         const text = [
-          work.title,
+          work.title.normalize(),
           stateLabel(work.state, work.mode),
           work.mode === 'demo' ? '演示' : '本机 Codex',
           work.archivedAt ? '已归档' : '',
@@ -187,27 +245,37 @@ function FindWork({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
         return words.every((word) => text.includes(word));
       })
     : undefined;
+  const active = choice ? matches?.find((work) => work.id === choice) : matches?.[0];
+  const activeId = active && 'result-' + active.id;
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId, query, filter]);
   function select(href: string) {
     dialog.current?.close();
     navigate(href);
   }
   function resultLabel() {
     if (!matches) return '正在读取…';
-    if (!matches.length) return query?.trim() ? '没有匹配的工作' : '还没有工作记录';
-    return query?.trim() ? `找到 ${matches.length} 项工作` : '最近的工作 · 包括已归档';
+    if (!works?.length) return '还没有工作记录';
+    return matches.length ? `找到 ${matches.length} 项工作` : '没有匹配的工作';
   }
   function keyboard(e: KeyboardEvent<HTMLDialogElement>) {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.currentTarget.close();
     }
+    if (e.target !== input.current || !matches?.length) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (active) select(workHref(active.id));
+      return;
+    }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input, a'));
-    const at = items.indexOf(e.target as HTMLElement);
-    if (at < 0) return;
     e.preventDefault();
-    items[at + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    const at = matches.findIndex((work) => work.id === choice);
+    const next = e.key === 'ArrowDown' ? (at + 1) % matches.length : (at <= 0 ? matches.length : at) - 1;
+    setChoice(matches[next]?.id);
   }
   return (
     <>
@@ -235,19 +303,17 @@ function FindWork({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
           if (!e.currentTarget.open) setQuery(null);
         }}
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (matches?.[0]) select(workHref(matches[0].id));
-          }}
-        >
+        <div className="find-field">
           <Icon name="search" />
           <input
+            ref={input}
             type="search"
             aria-label="按标题或状态查找"
+            aria-controls="work-matches"
+            aria-activedescendant={activeId}
             placeholder="查找标题或状态"
             value={query ?? ''}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => search(e.target.value, filter)}
           />
           <button
             type="button"
@@ -257,21 +323,43 @@ function FindWork({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
           >
             关闭
           </button>
-        </form>
-        <p role="status">{resultLabel()}</p>
-        <div className="find-results">
+        </div>
+        <div className="find-filters" role="group" aria-label="按状态筛选">
+          {filters.map((scope) => (
+            <button key={scope} aria-pressed={filter === scope} onClick={() => search(query ?? '', scope)}>
+              {scope}
+            </button>
+          ))}
+          <button
+            aria-label="清除筛选"
+            disabled={!query && filter === '全部'}
+            onClick={() => search('', '全部')}
+          >
+            清除
+          </button>
+        </div>
+        <p>
+          <span role="status">{resultLabel()}</span>
+          <span aria-hidden="true">↑ ↓ 选择　Enter 打开　Esc 关闭</span>
+        </p>
+        <div className="find-results" role="grid" aria-label="匹配的工作" id="work-matches">
           {matches?.map((work) => (
-            <Link key={work.id} href={workHref(work.id)} navigate={select}>
-              <Icon name={work.archivedAt ? 'archive' : 'work'} />
-              <span>
-                <strong>{work.title}</strong>
-                <small>
-                  {work.archivedAt ? '已归档 · ' : ''}
-                  {work.mode === 'demo' ? '演示' : '本机 Codex'} · {dateLabel(work.updatedAt)}
-                </small>
-              </span>
-              {status(work.state, work.mode)}
-            </Link>
+            <div key={work.id} role="row" id={'result-' + work.id} aria-selected={active === work}>
+              <div role="gridcell">
+                <Link href={workHref(work.id)} navigate={select} selected={work.id === current}>
+                  <Icon name={work.archivedAt ? 'archive' : 'work'} />
+                  <span className="find-name">
+                    <strong>{work.title}</strong>
+                    <small>
+                      {work.id === current && <b>当前 · </b>}
+                      {work.archivedAt ? '已归档 · ' : ''}
+                      {work.mode === 'demo' ? '演示' : '本机 Codex'} · {dateLabel(work.updatedAt)}
+                    </small>
+                  </span>
+                  {status(work.state, work.mode)}
+                </Link>
+              </div>
+            </div>
           ))}
         </div>
       </dialog>
@@ -288,7 +376,17 @@ export function Sidebar({
   route: ReturnType<typeof readRoute>;
   navigate: Navigate;
 }) {
-  const works = list?.works.filter((work) => !work.archivedAt) ?? [];
+  const records = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (records.current) records.current.scrollTop = 0;
+  }, [route.workId]);
+  function rank(work: WorkSummary) {
+    if (work.id === route.workId) return 0;
+    const group = workGroup(work);
+    return group === '进行中' ? 1 : group === '需处理' ? 2 : 3;
+  }
+  const ordered = list?.works.slice().sort((a, b) => rank(a) - rank(b));
+  const works = ordered?.filter((work) => !work.archivedAt) ?? [];
   const newWork = !route.workId && !route.archive;
   const source = returnToWork(route);
   return (
@@ -311,13 +409,13 @@ export function Sidebar({
             <Icon name="archive" />
             已归档
           </Link>
-          <FindWork list={list} navigate={navigate} />
+          <FindWork works={ordered} current={route.workId} navigate={navigate} />
         </nav>
       </div>
-      <nav className="rail-records" aria-label="工作记录">
+      <nav ref={records} className="rail-records" aria-label="工作记录">
         <h2>工作记录</h2>
         {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
-        {works.map((work) => (
+        {namedRecords(works).map(({ work, name }) => (
           <Link
             key={work.id}
             href={workHref(work.id)}
@@ -325,7 +423,7 @@ export function Sidebar({
             selected={route.workId === work.id}
             className="record-item"
           >
-            <span title={work.title}>{workTitle(work.title)}</span>
+            <RecordName title={work.title} name={name} />
             <span className="record-meta">
               {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
               {status(work.state, work.mode)}
@@ -354,14 +452,14 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
       </div>
       {works.length ? (
         <ul className="archive-list">
-          {works.map((work) => (
+          {namedRecords(works).map(({ work, name }) => (
             <li key={work.id}>
               <Link href={workHref(work.id)} navigate={navigate}>
                 <span className="row-icon">
                   <Icon name="archive" />
                 </span>
                 <span className="archive-name">
-                  <strong title={work.title}>{workTitle(work.title)}</strong>
+                  <strong title={work.title}>{name}</strong>
                   <small>
                     {work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                     {work.archivedAt && dateLabel(work.archivedAt)} 归档

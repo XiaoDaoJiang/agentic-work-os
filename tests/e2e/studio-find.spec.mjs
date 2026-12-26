@@ -90,7 +90,8 @@ test('quick find opens archived work by title and status without reading every r
   await expect(dialog.getByRole('link')).toContainText('Moonbeam');
   await page.screenshot({ path: info.outputPath('desktop-search.png') });
   await query.press('ArrowDown');
-  await expect(dialog.getByRole('link')).toBeFocused();
+  await expect(query).toBeFocused();
+  await expect(query).toHaveAttribute('aria-activedescendant', /.+/);
   expect(details).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(archived);
@@ -111,6 +112,93 @@ test('quick find opens archived work by title and status without reading every r
   await query.fill('等你确认');
   await query.press('Enter');
   await expect(page.getByRole('heading', { name: '准备社区春季郊游' })).toBeVisible();
+});
+
+test('active and actionable work stay in view and arrow navigation keeps the query editable', async ({
+  page,
+}, info) => {
+  const works = Array.from({ length: 20 }, (_, i) => ({
+    id: 'work-' + i,
+    latestRunId: 'run-' + i,
+    title: '导览手册 ' + (i + 1),
+    state: i === 13 ? 'running' : i === 15 ? 'ready' : i === 17 ? 'failed' : 'accepted',
+    updatedAt: '2026-01-01T01:00:00Z',
+    mode: 'demo',
+    archivedAt: i === 19 ? '2026-01-01T02:00:00Z' : null,
+  }));
+  const common = '推荐展览路线。' + '沿湖观景台'.repeat(8);
+  works[1].title = common + 'Cafe\u0301 东馆 👩‍💻';
+  works[2].title = common + 'Cafe\u0301 西馆 👩‍💻';
+  await page.route('**/api/works', (route) =>
+    route.fulfill({ json: { works, examples: [], busy: true, activeWorkId: works[13].id } }),
+  );
+  await page.reload();
+  const records = page.getByRole('navigation', { name: '工作记录' });
+  for (const state of ['进行中', '等你确认', '执行失败']) {
+    await expect(records.getByText(state)).toBeInViewport();
+  }
+  await expect(records.getByRole('link', { name: /东馆 👩‍💻/ })).toBeInViewport();
+  await expect(records.getByRole('link', { name: /西馆 👩‍💻/ })).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('priority.png') });
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog');
+  const query = dialog.getByRole('searchbox');
+  const results = dialog.getByRole('link');
+  await expect(results.first()).toContainText('进行中');
+  await query.fill('Café 东馆');
+  await expect(results).toHaveCount(1);
+  await query.fill('导览手册');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('xyz');
+  await page.keyboard.press('Enter');
+  await expect(query).toHaveValue('导览手册xyz');
+  await expect(results).toHaveCount(0);
+  await expect(query).not.toHaveAttribute('aria-activedescendant');
+  await dialog.getByRole('button', { name: '清除筛选' }).click();
+  await expect(results).toHaveCount(20);
+  await page.setViewportSize({ width: 320, height: 684 });
+  await dialog.getByRole('button', { name: '需处理' }).click();
+  await expect(results).toHaveCount(2);
+  await query.press('ArrowDown');
+  await dialog.getByRole('button', { name: '已归档' }).click();
+  await expect(results).toHaveCount(1);
+  await expect(results).toContainText('导览手册 20');
+  await expect(query).toBeFocused();
+  await page.screenshot({ path: info.outputPath('phone-filter.png') });
+  await query.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('similar titles can be opened by their ending and stay marked after switching', async ({ page }) => {
+  const home = page.getByRole('link', { name: '新工作', exact: true });
+  const prefix = '设计导览手册'.repeat(15);
+  const saved = [];
+  for (const area of ['北区', '南区']) {
+    await page.getByRole('textbox', { name: '你想完成什么？' }).fill(prefix + area);
+    await page.getByRole('button', { name: '开始演示', exact: true }).click();
+    await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+    saved.push(page.url());
+    await home.click();
+  }
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog');
+  const query = dialog.getByRole('searchbox');
+  await query.fill('北区');
+  await expect(dialog.getByRole('link')).toHaveCount(1);
+  await query.fill('设计');
+  await query.press('ArrowDown');
+  await query.press('ArrowDown');
+  await query.press('ArrowUp');
+  await query.press('Enter');
+  await expect(page).toHaveURL(saved[1]);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('南区');
+  await page.getByRole('link', { name: /北区/ }).click();
+  await expect(page).toHaveURL(saved[0]);
+  await expect(page.locator('.record-item[aria-current]')).toContainText('北区');
+  await page.setViewportSize({ width: 320, height: 684 });
+  await page.getByRole('button', { name: '工作记录' }).click();
+  await expect(dialog.locator('a[aria-current]')).toContainText('北区');
 });
 
 test('trying a sample never forces the user to retype a custom draft', async ({ page }) => {

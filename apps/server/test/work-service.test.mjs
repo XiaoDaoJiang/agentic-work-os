@@ -95,6 +95,22 @@ test('demo versions and decisions survive reopening and requests replay without 
   assert.deepEqual(await work.change(id, 'download', change(current.current)), updated.result);
 });
 
+test('long work titles keep distinct endings and never split a grapheme', async (t) => {
+  const { work } = fixture(t).reopen();
+  const prefix = '导'.repeat(51) + '👩‍💻' + '览'.repeat(23) + '🍎';
+  for (const area of ['北区', '南区']) {
+    const instruction = prefix + '👨‍👩‍👦' + '图'.repeat(24) + area;
+    const { id, title } = (await work.create({ mode: 'demo', instruction, requestId: randomUUID() })).work;
+    assert.ok(title.length <= 80);
+    assert.ok(title.startsWith('导') && title.endsWith(area));
+    const [head, tail] = title.split('…');
+    const parts = Array.from(new Intl.Segmenter().segment(instruction), (part) => part.index);
+    assert.ok(parts.includes(head.length) && parts.includes(instruction.length - tail.length));
+    assert.equal((await settled(work, id)).current.instruction, instruction);
+    assert.equal(work.list().works.find((item) => item.id === id).title, title);
+  }
+});
+
 test('work summaries stay on the latest attempt even when timestamps tie and an older result is open', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
   const { work, store } = fixture(t).reopen();
