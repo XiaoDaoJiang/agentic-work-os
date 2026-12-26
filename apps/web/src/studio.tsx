@@ -42,7 +42,7 @@ import {
 } from './studio-view';
 import { readRoute, workHref } from './work-location';
 import { pollVisible } from './poll-visible';
-import { Organize, useOrganization } from './studio-organization';
+import { Organize, useOrganization, useOrganizationDrafts } from './studio-organization';
 import { validPracticeDrafts, type PracticeTools, type PracticeDrafts } from './studio-practices';
 import './studio.css';
 
@@ -237,6 +237,7 @@ function App() {
   );
   const [list, setList] = useState<WorkList>();
   const organization = useOrganization(list?.works.length ?? 0, json);
+  const organizationDraft = useOrganizationDrafts();
   const [detail, setDetail] = useState<WorkDetail>();
   const [awaitingRead, setAwaitingRead] = useState(false);
   const [session, setSession] = useState<Session>();
@@ -762,6 +763,7 @@ function App() {
                 key={current.current.id}
                 organize={
                   <Organize
+                    {...organizationDraft(current.work.id)}
                     work={current.work}
                     works={list?.works ?? []}
                     index={organization.index}

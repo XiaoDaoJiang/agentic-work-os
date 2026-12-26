@@ -85,6 +85,13 @@ for (const width of [1280, 1440]) {
         });
         await page.reload();
         await button('归属与关联').click();
+        await dialog.getByLabel('所属项目').fill('秋季');
+        await expect(dialog.getByText(/切换项目会解除/)).toBeVisible();
+        await dialog.getByLabel('所属项目').fill('社区');
+        await dialog.getByLabel('标签').fill('未保存的文案');
+        await page.keyboard.press('Escape');
+        await button('归属与关联').click();
+        await expect(dialog.getByLabel('标签')).toHaveValue('未保存的文案');
         await button('关联图').click();
         await shot('map');
         await dialog.getByRole('button', { name: /^预算表.*第 1 次/ }).click();
@@ -92,6 +99,9 @@ for (const width of [1280, 1440]) {
         await expect(button('继续修改')).toHaveCount(0);
         await page.goBack();
         await expect(page).toHaveURL(new RegExp('work=' + child.work.id));
+        await button('归属与关联').click();
+        await expect(dialog.getByLabel('标签')).toHaveValue('未保存的文案');
+        await page.keyboard.press('Escape');
         const records = page.getByRole('navigation', { name: '工作记录' });
         const filter = records.getByRole('combobox', { name: '查看方式' });
         await expect(records.getByRole('link', { name: /邀请函/ })).toBeVisible();
@@ -127,6 +137,10 @@ for (const width of [1280, 1440]) {
           directories: ['设计稿'],
         });
         await button('保存归属').click();
+        await expect(dialog.getByRole('alert')).toContainText('已有变化');
+        await expect(dialog.getByLabel('标签')).toHaveValue('新标签');
+        await page.keyboard.press('Escape');
+        await button('归属与关联').click();
         await expect(dialog.getByRole('alert')).toContainText('已有变化');
         await expect(dialog.getByLabel('标签')).toHaveValue('新标签');
         await button('重新读取').click();

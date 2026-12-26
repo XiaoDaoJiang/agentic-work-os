@@ -13,6 +13,23 @@ import './studio-organization.css';
 type Read = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Write = (path: string, change: unknown) => Promise<WorkOrganizationDetail>;
 
+type Draft = { project: string; parentId: string; tags: string; directories: string; revision: number };
+
+export function useOrganizationDrafts() {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  return (id: string) => ({
+    draft: drafts[id],
+    remember: (value?: Draft) =>
+      setDrafts((previous) => {
+        if (previous[id] !== drafts[id]) return previous;
+        const next = { ...previous };
+        if (value) next[id] = value;
+        else delete next[id];
+        return next;
+      }),
+  });
+}
+
 export function useOrganization(size: number, read: Read) {
   const [index, setIndex] = useState<Organizing>(new Map());
   const [error, setError] = useState(false);
@@ -37,6 +54,8 @@ export function useOrganization(size: number, read: Read) {
 }
 
 type Controls = {
+  draft?: Draft;
+  remember: (value?: Draft) => void;
   work: WorkSummary;
   works: WorkSummary[];
   index: Organizing;
@@ -254,7 +273,7 @@ function Relationship({
   );
 }
 
-function Panel({ work, works, index, read, write, refresh, frozen, navigate }: Controls) {
+function Panel({ work, works, index, read, write, refresh, frozen, navigate, draft, remember }: Controls) {
   const endpoint = '/api/works/' + encodeURIComponent(work.id) + '/organization';
   const [row, setRow] = useState<WorkOrganizationDetail>();
   const [showLinks, setLinks] = useState(frozen);
@@ -264,6 +283,8 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
   const [reload, setReload] = useState(0);
   const titles = new Map(works.map((w) => [w.id, w.title]));
   const parentPath = pathOf(work.id, index, titles);
+  const edited = frozen ? undefined : draft;
+  const stale = !!(edited && row && edited.revision !== row.revision);
   useEffect(() => {
     const abort = new AbortController();
     void read<WorkOrganizationDetail>(endpoint, {
@@ -278,12 +299,13 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
     return () => abort.abort();
   }, [endpoint, read, reload]);
   async function save(values: object) {
-    if (!row || busy || frozen) return;
+    if (!row || busy || frozen || stale) return;
     setNotice('');
     setError('');
     setBusy(true);
     try {
       const next = await write(endpoint, { ...values, revision: row.revision });
+      if (edited) remember(showLinks ? { ...edited, revision: next.revision } : undefined);
       setRow(next);
       setNotice(showLinks ? '已更新引用' : '已保存工作归属');
       refresh();
@@ -328,15 +350,16 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
           关联图
         </button>
       </nav>
-      {error && (
+      {(error || stale) && (
         <div className="org-error" role="alert">
-          {error}
+          {error || '工作归属已有变化，重新读取会放弃未保存修改。'}
           <button
             type="button"
             className="plain-link"
             onClick={() => {
               setError('');
               setNotice('');
+              remember();
               setRow(undefined);
               setReload((n) => n + 1);
               refresh();
@@ -358,6 +381,17 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
           <form
             hidden={showLinks}
             key={row.workId + reload}
+            onChange={(e) => {
+              const data = new FormData(e.currentTarget);
+              remember({
+                project: String(data.get('project')),
+                parentId: String(data.get('parentId')),
+                tags: String(data.get('tags')),
+                directories: String(data.get('directories')),
+                revision: edited?.revision ?? row.revision,
+              });
+              setNotice('');
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
@@ -369,11 +403,16 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
               });
             }}
           >
-            <fieldset disabled={busy || frozen}>
+            <fieldset disabled={busy || frozen || stale}>
               <div className="org-grid">
                 <label>
                   所属项目
-                  <input name="project" list="org-projects" defaultValue={row.project} placeholder="可留空" />
+                  <input
+                    name="project"
+                    list="org-projects"
+                    defaultValue={edited?.project ?? row.project}
+                    placeholder="可留空"
+                  />
                 </label>
                 <datalist id="org-projects">
                   {[...new Set([...index.values()].map((item) => item.project).filter(Boolean))].map((p) => (
@@ -382,7 +421,7 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
                 </datalist>
                 <label>
                   上级工作
-                  <select name="parentId" defaultValue={row.parentId ?? ''}>
+                  <select name="parentId" defaultValue={edited?.parentId ?? row.parentId ?? ''}>
                     <option value="">无上级</option>
                     {works
                       .filter((item) => item.id !== work.id && !ancestors(item.id, index).includes(work.id))
@@ -399,7 +438,7 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
                 <textarea
                   rows={3}
                   name="directories"
-                  defaultValue={row.directories.join('\n')}
+                  defaultValue={edited?.directories ?? row.directories.join('\n')}
                   placeholder="每行一个目录，可以多项工作共用"
                 />
               </label>
@@ -408,10 +447,15 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
                 标签
                 <input
                   name="tags"
-                  defaultValue={row.tags.join('，')}
+                  defaultValue={edited?.tags ?? row.tags.join('，')}
                   placeholder="用逗号分隔，例如 文案，待核对"
                 />
               </label>
+              {edited && edited.project.trim() !== row.project && (
+                <p className="org-move-note">
+                  切换项目会解除这项工作的所有引用与被引用关系。返回原项目后需要重新关联，已保存的成果和决定不变。
+                </p>
+              )}
               <footer>
                 <small>上级和下级需要属于同一项目。</small>
                 <button type="submit" className="button button-primary">
@@ -427,10 +471,10 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate }: C
                 works={works}
                 index={index}
                 navigate={navigate}
-                frozen={frozen || busy}
+                frozen={frozen || busy || stale}
                 remove={(ref) => void save({ remove: ref })}
               />
-              {!frozen && (
+              {!frozen && !stale && (
                 <Attachment work={work} works={works} index={index} read={read} save={save} busy={busy} />
               )}
             </>

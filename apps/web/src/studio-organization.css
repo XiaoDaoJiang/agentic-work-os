@@ -69,6 +69,13 @@
   flex-wrap: wrap;
   color: var(--soft-ink);
   margin-top: 8px;
+  margin-bottom: 8px;
+}
+.org-entry .org-panel .org-move-note {
+  color: var(--warning);
+  background: var(--warning-tint);
+  padding: 8px 10px;
+  border-radius: 6px;
 }
 .org-entry span {
   overflow-wrap: anywhere;
