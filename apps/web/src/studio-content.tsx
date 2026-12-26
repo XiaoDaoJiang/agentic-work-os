@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { WorkAttempt, WorkResult } from '../../server/src/work-contract';
 
@@ -189,10 +189,9 @@ export async function saveResult(result: WorkResult, choice: DownloadChoice) {
   window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
-function FilePreview({ file }: { file: Output }) {
+function ImagePreview({ file, mime }: { file: Output; mime: string }) {
   const [failed, setFailed] = useState(false);
-  const mime = (file.mimeType.split(';')[0] ?? '').trim().toLowerCase();
-  if (!failed && imageTypes.has(mime)) {
+  if (!failed) {
     return (
       <img
         className="image-preview"
@@ -202,26 +201,146 @@ function FilePreview({ file }: { file: Output }) {
       />
     );
   }
+  return <p className="preview-message">无法预览图片，下载后可以在本地打开。</p>;
+}
+
+function preview(result: WorkResult, file: Output | undefined) {
+  if (!file)
+    return result.summary.trim()
+      ? { text: <RichText text={result.summary} /> }
+      : { message: '请打开上方文件查看成果。' };
+  const mime = (file.mimeType.split(';')[0] ?? '').trim().toLowerCase();
+  if (imageTypes.has(mime)) return { image: <ImagePreview file={file} mime={mime} /> };
   if (mime.startsWith('text/') || textExtension.test(file.name)) {
-    if (file.base64.length > 400_000) return <p className="preview-message">文件较大，下载后查看全文。</p>;
+    if (file.base64.length > 400_000) return { message: '文件较大，下载后查看全文。' };
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes(file.base64));
     } catch {
-      return <p className="preview-message">无法读取文本，下载后可以在本地打开。</p>;
+      return { message: '无法读取文本，下载后可以在本地打开。' };
     }
-    return /\.(md|markdown)$/i.test(file.name) || mime === 'text/markdown' ? (
-      <RichText text={text} />
-    ) : (
-      <pre className="code-preview">
-        <code>{text}</code>
-      </pre>
-    );
+    return {
+      text:
+        /\.(md|markdown)$/i.test(file.name) || mime === 'text/markdown' ? (
+          <RichText text={text} />
+        ) : (
+          <pre className="code-preview">
+            <code>{text}</code>
+          </pre>
+        ),
+    };
   }
-  return <p className="preview-message">此文件可以下载后在本地打开。</p>;
+  return { message: '此文件可以下载后在本地打开。' };
 }
 
-export function ResultContent({ result, preferSummary }: { result: WorkResult; preferSummary: boolean }) {
+export type ResultReference = { name: string; excerpt?: never } | { name?: string; excerpt: string };
+type Quote = (source: ResultReference) => void;
+
+function Preview({
+  result,
+  file,
+  onQuote,
+  busy,
+}: {
+  result: WorkResult;
+  file?: Output;
+  onQuote?: Quote;
+  busy: boolean;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const [excerpt, setExcerpt] = useState('');
+  const content = useMemo(() => preview(result, file), [result, file]);
+  const selectable = !!content.text && !!onQuote;
+  useEffect(() => {
+    if (!selectable) return;
+    function readSelection() {
+      const selection = document.getSelection();
+      const inside =
+        selection &&
+        !selection.isCollapsed &&
+        body.current?.contains(selection.anchorNode) &&
+        body.current.contains(selection.focusNode);
+      const text = inside ? selection.toString() : '';
+      setExcerpt(text.trim() ? text : '');
+    }
+    document.addEventListener('selectionchange', readSelection);
+    return () => document.removeEventListener('selectionchange', readSelection);
+  }, [selectable]);
+
+  return (
+    <>
+      <div
+        ref={body}
+        className="result-body"
+        tabIndex={selectable ? 0 : undefined}
+        aria-keyshortcuts={selectable ? 'Control+A Meta+A' : undefined}
+        onKeyDown={(event) => {
+          if (
+            selectable &&
+            event.target === event.currentTarget &&
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === 'a'
+          ) {
+            event.preventDefault();
+            document.getSelection()?.selectAllChildren(event.currentTarget);
+          }
+        }}
+      >
+        {content.text ?? content.image ?? <p className="preview-message">{content.message}</p>}
+      </div>
+      {onQuote && (selectable || file) && (
+        <div
+          className={excerpt ? 'quote-actions selected' : 'quote-actions'}
+          role="group"
+          aria-label="引用到修改要求"
+        >
+          {selectable && (
+            <button
+              type="button"
+              className="button button-quiet"
+              disabled={busy || !excerpt}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onQuote({ name: file?.name, excerpt })}
+            >
+              引用选段
+            </button>
+          )}
+          {file && (
+            <button
+              type="button"
+              className="button button-quiet"
+              disabled={busy}
+              title={'将文件名添加到修改要求 · ' + file.name}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onQuote({ name: file.name })}
+            >
+              引用文件
+            </button>
+          )}
+          <span>
+            {excerpt
+              ? '「' + excerpt + '」'
+              : selectable
+                ? '选中文字后，可引用到修改要求'
+                : '将文件名添加到修改要求'}
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ResultContent({
+  result,
+  preferSummary,
+  onQuote,
+  busy,
+}: {
+  result: WorkResult;
+  preferSummary: boolean;
+  onQuote?: Quote;
+  busy: boolean;
+}) {
   const [index, setIndex] = useState(() =>
     preferSummary ? -1 : result.outputs.findIndex((output) => imageTypes.has(output.mimeType)),
   );
@@ -246,15 +365,13 @@ export function ResultContent({ result, preferSummary }: { result: WorkResult; p
           ))}
         </div>
       )}
-      <div className="result-body">
-        {file ? (
-          <FilePreview key={file.name} file={file} />
-        ) : result.summary.trim() ? (
-          <RichText text={result.summary} />
-        ) : (
-          <p className="preview-message">请打开上方文件查看成果。</p>
-        )}
-      </div>
+      <Preview
+        key={`${onQuote ? 'edit' : 'read'}-${file?.name ?? ''}`}
+        file={file}
+        result={result}
+        onQuote={onQuote}
+        busy={busy}
+      />
     </>
   );
 }

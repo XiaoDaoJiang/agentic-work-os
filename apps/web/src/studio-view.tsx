@@ -13,7 +13,7 @@ import type {
 } from '../../server/src/work-contract';
 import { Appearance, Brand } from './appearance';
 import { ResultComparison, ResultContent } from './studio-content';
-import type { DownloadChoice } from './studio-content';
+import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
 
 const paths = {
@@ -817,6 +817,8 @@ function Progress({
   );
 }
 
+const revisionLimit = 4000;
+
 export function WorkView({
   detail,
   navigate,
@@ -838,6 +840,9 @@ export function WorkView({
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
   const [compareOpen, setCompareOpen] = useState(false);
   const [openDownload, setOpenDownload] = useState(false);
+  const [lastQuote, setLastQuote] = useState('');
+  const [quoteNotice, setQuoteNotice] = useState('');
+  const revisionInput = useRef<HTMLTextAreaElement>(null);
   const reviseButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
   const latest = current.id === work.latestRunId;
@@ -866,7 +871,38 @@ export function WorkView({
 
   function closeRevision() {
     setEditor(undefined);
+    setQuoteNotice('');
     reviseButton.current?.focus();
+  }
+
+  function focusDraft() {
+    requestAnimationFrame(() => {
+      const field = revisionInput.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.form?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function quote({ name, excerpt }: ResultReference) {
+    if (!canRevise || busy) return;
+    const source = name ? (excerpt ? '文件选段' : '整份文件') + ' · ' + name : '正文选段';
+    const reference = `【第 ${version} 次 · ${source}】` + (excerpt ? `\n「${excerpt}」` : '');
+    const addition = (revision ? '\n' : '') + reference;
+    const remaining = revisionLimit - revision.length - addition.length;
+    setEditor('revise');
+    if (revision.includes(reference)) {
+      setQuoteNotice('已引用这项内容，无需重复添加。');
+    } else if (remaining < 0) {
+      setQuoteNotice(`加上引用会超过 ${revisionLimit} 个字符。草稿已保留，请至少精简 ${-remaining} 个字符。`);
+    } else {
+      const added = remaining ? addition + '\n' : addition;
+      setQuoteNotice('');
+      setLastQuote(added);
+      onRevision(revision + added);
+    }
+    focusDraft();
   }
 
   function download(choice: DownloadChoice) {
@@ -1022,7 +1058,12 @@ export function WorkView({
               </details>
             )}
             {result ? (
-              <ResultContent result={result} preferSummary={demo && version > 1} />
+              <ResultContent
+                result={result}
+                preferSummary={demo && version > 1}
+                onQuote={canRevise ? quote : undefined}
+                busy={busy}
+              />
             ) : (
               <div className="empty-state result-empty">
                 <Icon name="file" />
@@ -1051,7 +1092,7 @@ export function WorkView({
                     type="button"
                     className="button button-secondary"
                     disabled={busy}
-                    onClick={() => setEditor(editing ? undefined : 'revise')}
+                    onClick={() => (editing ? closeRevision() : setEditor('revise'))}
                     aria-expanded={editing}
                   >
                     <Icon name="pen" />
@@ -1089,22 +1130,50 @@ export function WorkView({
                     : 'Codex 会开始新的一次处理，之前的成果仍可查看。'}
               </p>
               <textarea
+                ref={revisionInput}
                 id="revision"
-                rows={3}
-                maxLength={4000}
+                rows={Math.min(8, Math.max(3, revision.split('\n').length + 1))}
+                maxLength={revisionLimit}
                 autoFocus
                 readOnly={!!pending}
                 aria-describedby="revision-note"
                 aria-keyshortcuts="Control+Enter Meta+Enter Escape"
                 placeholder="写下要调整或补充的地方…"
                 value={revision}
-                onChange={(event) => onRevision(event.target.value)}
+                onChange={(event) => {
+                  setQuoteNotice('');
+                  onRevision(event.target.value);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape' && !pending && !event.nativeEvent.isComposing) closeRevision();
                   else submitShortcut(event);
                 }}
               />
-              <div>
+              {quoteNotice && (
+                <p className="quote-notice" role="status">
+                  {quoteNotice}
+                </p>
+              )}
+              <div className="revision-actions">
+                <span>
+                  {revision.length} / {revisionLimit}
+                </span>
+                {lastQuote && revision.includes(lastQuote) && (
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    disabled={busy}
+                    onClick={() => {
+                      const keepLineBreak = lastQuote.startsWith('\n') && !revision.endsWith(lastQuote);
+                      onRevision(revision.replace(lastQuote, keepLineBreak ? '\n' : ''));
+                      setLastQuote('');
+                      setQuoteNotice('');
+                      focusDraft();
+                    }}
+                  >
+                    撤回引用
+                  </button>
+                )}
                 <button type="button" className="button button-quiet" disabled={busy} onClick={closeRevision}>
                   收起
                 </button>

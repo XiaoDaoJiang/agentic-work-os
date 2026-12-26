@@ -976,6 +976,46 @@ kbd {
   min-width: 0;
   padding: 18px 20px;
 }
+.result-body:focus-visible {
+  outline-offset: -3px;
+}
+.quote-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12px;
+}
+.quote-actions .button {
+  padding-inline: 7px;
+  min-height: 32px;
+}
+.quote-actions .button:enabled {
+  color: var(--accent);
+}
+.quote-actions span {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote-actions.selected {
+  position: sticky;
+  bottom: 0;
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  color: var(--soft-ink);
+}
+.work-center:has(.work-actions.docked) .quote-actions.selected {
+  bottom: 58px;
+}
 .rich-text {
   display: grid;
   gap: 11px;
@@ -1150,6 +1190,19 @@ kbd {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.action-panel .quote-notice {
+  color: var(--warning);
+}
+.revision-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.revision-actions span {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .pending-label {
   margin-top: 8px;
