@@ -1,5 +1,12 @@
 import type { RunState } from './contracts.js';
-import type { WorkAction, WorkChange, WorkOutput, WorkResult, WorkState } from './work-contract.js';
+import type {
+  WorkAction,
+  WorkChange,
+  WorkContext,
+  WorkOutput,
+  WorkResult,
+  WorkState,
+} from './work-contract.js';
 
 type Decision = 'accept' | 'reject' | 'revise' | null;
 type ActiveAttempt = { id: string; state: RunState } | null;
@@ -47,6 +54,17 @@ export function readableResult({ state, demo, result, pkg, decided }: Version): 
 export function revisionSource(recent: Iterable<{ id: string; readable: boolean }>) {
   for (const { id, readable } of recent) if (readable) return id;
   return undefined;
+}
+
+export function nextRequirements(goal: string, { requirements = '', instruction, once }: WorkContext) {
+  if (
+    once ||
+    instruction === goal ||
+    requirements.split('\n').includes(instruction) ||
+    requirements === instruction
+  )
+    return requirements;
+  return requirements ? requirements + '\n' + instruction : instruction;
 }
 
 export function blocksStart(active: ActiveAttempt, reviewingId?: string) {

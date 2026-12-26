@@ -51,6 +51,9 @@ export interface WorkList {
 export interface WorkAttempt {
   id: string;
   instruction: string;
+  parentRunId?: string;
+  requirements?: string;
+  once?: true;
   state: WorkState;
   createdAt: string;
   finishedAt: string | null;
@@ -71,6 +74,7 @@ export interface WorkOutput {
 
 export interface WorkDetail {
   work: WorkSummary;
+  nextRequirements?: string;
   history: WorkAttempt[];
   current: WorkAttempt;
   progress: WorkStep[];
@@ -90,6 +94,9 @@ export interface WorkInput {
 
 export interface WorkChange {
   runId: string;
+  sourceRunId?: string;
+  requirements?: string;
+  once?: true;
   requestId: string;
   packageHash: string | null;
   instruction?: string;
@@ -98,6 +105,8 @@ export interface WorkChange {
 
 export interface WorkContext {
   mode: WorkMode;
+  requirements?: string;
+  once?: true;
   instruction: string;
   exampleId?: string;
   parentRunId?: string;

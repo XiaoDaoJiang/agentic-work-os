@@ -22,7 +22,10 @@ export function workPrompt(task: Task, previous = '', materials: string[] = []) 
             JSON.stringify(materials.map((name) => '../materials/' + name)),
         ]
       : []),
-    ...(previous ? ['上一次的成果（供修改参考，之前的文件也在当前目录）：\n' + previous] : []),
+    ...(previous ? ['沿用的成果（供修改参考，之前的文件也在当前目录）：\n' + previous] : []),
+    ...(work.requirements
+      ? ['继续遵守以下要求。如果本次说明与之冲突，以本次为准：\n' + work.requirements]
+      : []),
     ...(work.instruction !== task.goal ? ['这一次的要求：\n' + work.instruction] : []),
   ].join('\n\n');
 }

@@ -21,6 +21,7 @@ import {
   attemptState,
   blocksStart,
   inspectAttempt,
+  nextRequirements,
   readableResult,
   revisionSource,
   targetConflict,
@@ -148,12 +149,32 @@ function requestId(raw: unknown) {
   return raw;
 }
 
+function requirementsText(text: unknown) {
+  if (typeof text !== 'string' || text.includes('\0') || text.length > 4000)
+    throw invalid('沿用的要求最多 4000 字，请精简后再提交。');
+  return text.trim();
+}
+
+function parseRevision(value: Record<string, unknown>) {
+  const { sourceRunId, requirements, once } = value;
+  if (sourceRunId !== undefined && (typeof sourceRunId !== 'string' || !requestPattern.test(sourceRunId)))
+    throw invalid('请选择有效的起始版本。');
+  if (once !== undefined && once !== true) throw invalid('仅本次使用的选项无效。');
+  return {
+    instruction: instruction(value.instruction),
+    ...readMaterials(value.materials),
+    ...(sourceRunId ? { sourceRunId } : {}),
+    ...(requirements !== undefined ? { requirements: requirementsText(requirements) } : {}),
+    ...(once ? { once: true as const } : {}),
+  };
+}
+
 function parseChange(action: WorkAction, raw: unknown): WorkChange {
   const value = fields(raw, [
     'runId',
     'requestId',
     'packageHash',
-    ...(action === 'revise' ? ['instruction', 'materials'] : []),
+    ...(action === 'revise' ? ['instruction', 'materials', 'sourceRunId', 'requirements', 'once'] : []),
   ]);
   if (typeof value.runId !== 'string' || !requestPattern.test(value.runId)) throw invalid('请选择工作尝试');
   if (
@@ -166,9 +187,7 @@ function parseChange(action: WorkAction, raw: unknown): WorkChange {
     runId: value.runId,
     requestId: requestId(value.requestId),
     packageHash: value.packageHash,
-    ...(action === 'revise'
-      ? { instruction: instruction(value.instruction), ...readMaterials(value.materials) }
-      : {}),
+    ...(action === 'revise' ? parseRevision(value) : {}),
   };
 }
 
@@ -238,6 +257,9 @@ export class WorkService {
     }
     return {
       work: this.summary(work.task, latest),
+      ...(view.actions.includes('revise')
+        ? { nextRequirements: nextRequirements(work.task.goal, run.input_snapshot.task.work!) }
+        : {}),
       history: work.runs.map((item) => (item === run ? attempt : this.attempt(item))),
       current: attempt,
       progress: view.progress,
@@ -311,9 +333,13 @@ export class WorkService {
       if (action === 'revise')
         this.assertStart(work.task.work.mode, run.state === 'waiting_review' ? run.id : undefined);
       if (!view.actions.includes(action)) throw unavailable();
-      request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
       if (action === 'revise') {
-        const parentRunId = revisionSource(this.recent(work.runs, view.result));
+        const parentRunId = revisionSource(this.recent(work.runs, view.result, input.sourceRunId));
+        if (input.sourceRunId && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
+        const requirements =
+          input.requirements ??
+          requirementsText(nextRequirements(work.task.goal, run.input_snapshot.task.work!));
+        request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
           await this.review(view, request, 'revise', input.instruction!);
@@ -322,12 +348,15 @@ export class WorkService {
         const task = this.records.revise(work.task, {
           mode,
           instruction: input.instruction!,
+          ...(requirements ? { requirements } : {}),
+          ...(input.once ? { once: input.once } : {}),
           ...(exampleId ? { exampleId } : {}),
           ...(parentRunId ? { parentRunId } : {}),
         });
         const started = await this.start(task, request, work.runs);
         return this.detail(id, started.id);
       }
+      request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
       if (action === 'cancel') {
         if (run.execution_mode === 'real') this.real.cancel(run.id);
         else this.mock.cancel(run.id);
@@ -411,9 +440,13 @@ export class WorkService {
   }
 
   private attempt(run: WorkRun): WorkAttempt {
+    const { instruction, parentRunId, requirements, once } = run.input_snapshot.task.work!;
     return {
       id: run.id,
-      instruction: run.input_snapshot.task.work!.instruction,
+      instruction,
+      ...(parentRunId ? { parentRunId } : {}),
+      ...(requirements ? { requirements } : {}),
+      ...(once ? { once } : {}),
       state: attemptState(run.state, run.execution_mode === 'mock', run.decision),
       createdAt: run.created_at,
       finishedAt: run.finished_at,
@@ -467,9 +500,16 @@ export class WorkService {
     return { ...output, demo, decided };
   }
 
-  private *recent(runs: WorkRun[], latest: WorkResult | null) {
+  private *recent(runs: WorkRun[], latest: WorkResult | null, sourceRunId?: string) {
     for (let index = runs.length - 1; index >= 0; index--) {
       const run = runs[index]!;
+      if (sourceRunId && sourceRunId !== run.id) continue;
+      if (
+        index !== runs.length - 1 &&
+        run.execution_mode === 'real' &&
+        this.options.canReview?.(run) === false
+      )
+        continue;
       const result =
         index === runs.length - 1
           ? latest

@@ -10,6 +10,7 @@ import { MockExecutor } from '../dist/mock-executor.js';
 import { Store } from '../dist/store.js';
 import { WorkService } from '../dist/work-service.js';
 import { WorkStore } from '../dist/work-store.js';
+import { workPrompt } from '../dist/work-output.js';
 
 function fixture(t, options = {}, executor = () => ({})) {
   const directory = mkdtempSync(join(tmpdir(), 'work-service-'));
@@ -275,6 +276,104 @@ test('W1 W5 ordinary creation and revision persist the user intent without engin
     for (const key of ['repository_path', 'verification_draft', 'definition_of_done'])
       assert.equal(key in task, false);
   }
+});
+
+test('W5 a third request keeps a budget omitted in the last answer and can replace or clear it', async (t) => {
+  const { reopen } = fixture(t, { demoResult: () => ({ summary: '周末读书会', outputs: [] }) });
+  let { work, store } = reopen();
+  const goal = '安排读书会';
+  const first = await work.create({ mode: 'demo', instruction: goal, requestId: randomUUID() });
+  const id = first.work.id;
+  const revise = async (input) => {
+    const latest = await settled(work, id);
+    const next = await work.change(id, 'revise', change(latest.current, input));
+    const snapshot = store.getRun(next.current.id).input_snapshot.task;
+    return workPrompt(snapshot, latest.result.summary);
+  };
+  const budget = '后续预算不得超过五百元';
+  await revise({ instruction: budget });
+  const second = await settled(work, id);
+  assert.equal(second.nextRequirements, budget);
+  ({ work, store } = reopen());
+  const third = await revise({ instruction: '增加雨天安排', once: true });
+  for (const fragment of [goal, budget, '周末读书会', '增加雨天安排'])
+    assert.ok(third.includes(fragment), fragment);
+  assert.equal((await settled(work, id)).nextRequirements, budget);
+  const fourth = await revise({ instruction: '安排茶歇', requirements: '预算改为三百元' });
+  assert.match(fourth, /三百元/);
+  assert.doesNotMatch(fourth, /五百元/);
+  const last = await revise({ instruction: '替换地点', requirements: '', once: true });
+  assert.doesNotMatch(last, /预算|茶歇/);
+  const final = await settled(work, id);
+  assert.equal(final.nextRequirements ?? '', '');
+  assert.equal(final.history[2].requirements, budget);
+  assert.equal(final.history[3].requirements, '预算改为三百元');
+  assert.equal(store.getTask(id).goal, goal);
+});
+
+test('W5 W7 choose a readable earlier result from the newest attempt without changing that result', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  const other = await work.create({ mode: 'demo', instruction: '其他工作', requestId: randomUUID() });
+  await settled(work, other.work.id);
+  const first = await work.create({ mode: 'demo', instruction: '换书会', requestId: randomUUID() });
+  const id = first.work.id;
+  const original = await settled(work, id);
+  await work.change(id, 'accept', change(first.current));
+  await work.change(id, 'revise', change(first.current, { instruction: '仅上午开场' }));
+  const second = await settled(work, id);
+  const request = change(second.current, {
+    instruction: '增加书签',
+    sourceRunId: first.current.id,
+    requirements: '',
+  });
+  await assert.rejects(work.change(id, 'revise', { ...request, runId: first.current.id }), {
+    code: 'STALE_WORK_ATTEMPT',
+  });
+  await assert.rejects(work.change(id, 'revise', { ...request, sourceRunId: other.current.id }), {
+    code: 'INVALID_INPUT',
+  });
+  const read = WorkStore.prototype.demoResult;
+  const damage = t.mock.method(WorkStore.prototype, 'demoResult', function (runId) {
+    return runId === first.current.id ? null : read.call(this, runId);
+  });
+  await assert.rejects(work.change(id, 'revise', request), { code: 'INVALID_INPUT' });
+  damage.mock.restore();
+  assert.equal((await work.detail(id)).current.id, second.current.id);
+  const third = await work.change(id, 'revise', request);
+  const detail = await settled(work, id);
+  assert.equal(detail.current.parentRunId, first.current.id);
+  assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, first.current.id);
+  assert.equal(detail.result.summary, '换书会 / 增加书签');
+  assert.equal((await work.change(id, 'revise', request)).current.id, third.current.id);
+  await assert.rejects(work.change(id, 'revise', { ...request, requirements: '改要求' }), {
+    code: 'IDEMPOTENCY_CONFLICT',
+  });
+  await assert.rejects(work.change(id, 'revise', { ...request, sourceRunId: second.current.id }), {
+    code: 'IDEMPOTENCY_CONFLICT',
+  });
+  const old = await work.detail(id, first.current.id);
+  assert.equal(old.current.state, 'accepted');
+  assert.deepEqual(old.result, original.result);
+  assert.ok(!old.actions.includes('revise'));
+});
+
+test('W5 inherited text cannot be silently truncated or cause a partial revision', async (t) => {
+  const { work } = fixture(t).reopen();
+  const initial = await work.create({ mode: 'demo', instruction: '日程', requestId: randomUUID() });
+  const id = initial.work.id;
+  await settled(work, id);
+  await work.change(
+    id,
+    'revise',
+    change(initial.current, { instruction: '注意预算', requirements: '甲'.repeat(4000) }),
+  );
+  const latest = await settled(work, id);
+  assert.ok(latest.nextRequirements.endsWith('注意预算'));
+  const request = change(latest.current, { instruction: '更换地点' });
+  await assert.rejects(work.change(id, 'revise', request), { code: 'INVALID_INPUT' });
+  assert.equal((await work.detail(id)).history.length, 2);
+  await work.change(id, 'revise', { ...request, requirements: '注意预算' });
+  assert.equal((await work.detail(id)).current.requirements, '注意预算');
 });
 
 test('changing the demo templates cannot rewrite a saved result', async (t) => {
