@@ -101,3 +101,39 @@ export interface WorkContext {
   exampleId?: string;
   parentRunId?: string;
 }
+
+export const maxMaterialCount = 8;
+export const maxMaterialBytes = 8 * 1024 * 1024;
+export const materialExtensions: readonly string[] = [
+  'txt',
+  'md',
+  'markdown',
+  'csv',
+  'tsv',
+  'json',
+  'pdf',
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+];
+
+export function validMaterialName(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  return (
+    dot > 0 &&
+    name.length <= 160 &&
+    materialExtensions.includes(name.slice(dot + 1).toLowerCase()) &&
+    !/[<>:"/\\|?*]/.test(name) &&
+    !Array.from(name).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
+    !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *\./i.test(name)
+  );
+}
