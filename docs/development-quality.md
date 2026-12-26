@@ -6,7 +6,8 @@
 
 | 要改的行为 | 首先检查 | 保持的约定 |
 | --- | --- | --- |
-| 输入、工作历史与修订 | [工作契约](../apps/server/src/work-contract.ts)、[工作服务](../apps/server/src/work-service.ts) | 每次处理都保留当时的要求。修订不能更改旧决定 |
+| 状态、成果、修改和决定 | [行为规格](mvp/work-spec.md)、[纯内核](../apps/server/src/work-domain.ts) | 规则只用输入事实做判断，保留旧决定。不读数据库，不调用 Agent，不推测按钮文案 |
+| 普通工作请求与接续 | [工作契约](../apps/server/src/work-contract.ts)、[工作服务](../apps/server/src/work-service.ts) | 传入当时的要求和执行条件。查询与提交使用相同的规则。重试同一次提交不能重复开工 |
 | 查询和写入 | [工作存储](../apps/server/src/work-store.ts)、[通用存储](../apps/server/src/store.ts) | 复用事务和行解码。读取列表不要再逐行查询详情。跨重启的事实需有持久化依据 |
 | 文件、执行或验收 | [本地执行器](../apps/server/src/real-executor.ts)、[Codex 驱动](../apps/server/src/codex-app-server-driver.ts) | 执行器准备目录和检查，驱动处理协议。结果、进度和检查对应同一次尝试。跨越实际执行、验收或下载边界时重新核对 |
 | 页面和交互 | [普通工作](../apps/web/src/studio.tsx)、[代码工作台](../apps/web/src/main.tsx)、[公共主题](../apps/web/src/theme.css) | 页面消费服务端允许的操作，处理本页读写状态。关键动作和错误在当前视口可见，失败不丢草稿 |
@@ -19,6 +20,7 @@
 
 | 场景 | 命令与范围 |
 | --- | --- |
+| 验证核心规则 | `node --test apps/server/test/work-domain.test.mjs` 直接用纯数据核对领域判断。`npm run spec` 同时覆盖服务和本机请求，不启动真实 Codex |
 | 快速定位问题 | `npm run lint` 扫描应用源码、服务端测试、浏览器用例、开发工具和 Playwright 配置。警告也会使检查失败 |
 | 整理格式 | `npm run fmt:check` 检查普通工作、公共主题与质量工具的固定范围。`npm run fmt` 会写回这些文件。单独整理其他文件用 `npx oxfmt --write <文件>`，检查差异后再提交 |
 | 当前工作区 | `npm run check:changed` 比较 HEAD 和工作区，包含暂存、未暂存、新增和删除。已提交的分支用 `npm run check:changed -- --base <基线提交或分支>` |
