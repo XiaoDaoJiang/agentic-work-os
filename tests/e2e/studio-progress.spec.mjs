@@ -332,3 +332,27 @@ test('hidden work waits until visible to fetch the latest progress', async ({ pa
   await expect(studio.cancel()).toBeEnabled();
   expect(studio.posts).toEqual([]);
 });
+
+for (const end of ['ready', 'cancelled']) {
+  test('notes during execution are drafts until explicitly sent after ' + end, async ({ page, studio }) => {
+    await page.setViewportSize(end === 'ready' ? { width: 1280, height: 720 } : { width: 1440, height: 900 });
+    await studio.open();
+    const note = page.getByRole('textbox', { name: '补充要求' });
+    await page.getByText('先记下补充要求', { exact: true }).click({ timeout: 5000 });
+    await note.fill('雨天改到室内');
+    await page.reload();
+    await expect(note).toHaveValue('雨天改到室内');
+    await expect(studio.cancel()).toBeEnabled();
+    studio.selected = detail(end);
+    studio.busy = false;
+    await page.getByRole('button', { name: '继续修改' }).click();
+    const editor = page.getByRole('textbox', { name: '这次想改什么？' });
+    await expect(editor).toHaveValue('雨天改到室内');
+    expect(studio.posts).toEqual([]);
+    studio.response = { json: detail('running', 2) };
+    studio.hold.resolve();
+    await page.getByRole('button', { name: '开始修改（演示）' }).click();
+    await expect.poll(() => studio.posts.length).toBe(1);
+    expect(studio.posts[0]).toMatchObject({ instruction: '雨天改到室内', runId: 'run_1' });
+  });
+}

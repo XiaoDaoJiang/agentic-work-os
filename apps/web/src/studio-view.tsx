@@ -1021,6 +1021,7 @@ export function WorkView({
   const selection = useMaterials(materials, work.mode, busy);
 
   const running = current.state === 'running';
+  const [initialNote] = useState(!!revision);
   const statusMessage =
     pending === 'cancel'
       ? refreshError
@@ -1142,6 +1143,29 @@ export function WorkView({
                 )
               }
             />
+          )}
+          {running && latest && (
+            <details className="request-panel running-note" open={initialNote}>
+              <summary>先记下补充要求</summary>
+              <label htmlFor="next-note">补充要求</label>
+              <textarea
+                id="next-note"
+                rows={3}
+                aria-describedby="next-note-help"
+                value={revision}
+                onChange={(event) => onRevision(event.target.value)}
+              />
+              <p id="next-note-help">
+                草稿不会改变当前工作。结束后，点「继续修改」核对并发送。
+                {revision.length > instructionLimit &&
+                  `已超出 ${revision.length - instructionLimit} 个字符，请精简。`}
+              </p>
+            </details>
+          )}
+          {!running && canRevise && !editing && revision && (
+            <p className="revision-caption" role="status">
+              有未发送的补充要求，可在「继续修改」中接着编辑。
+            </p>
           )}
           <details className="request-panel">
             <summary>

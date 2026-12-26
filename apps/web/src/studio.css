@@ -685,6 +685,21 @@ kbd {
 .codex-help p {
   margin: 6px 0;
 }
+.running-note[open] {
+  padding-bottom: 12px;
+}
+.running-note label {
+  display: block;
+  margin: 6px 12px;
+  font-size: 13px;
+}
+.running-note textarea {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  padding: 8px;
+  resize: vertical;
+}
 
 .examples {
   margin-top: 24px;
