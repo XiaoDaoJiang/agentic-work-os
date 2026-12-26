@@ -202,3 +202,106 @@ test('comparison distinguishes a file-only update from identical results', async
     await service.stop();
   }
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [1440, 900],
+]) {
+  test('select older results on current and historical pages at ' + width, async ({ page }) => {
+    const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-pair-')));
+    const second = attempt(2, 'retained', '第二版要求');
+    const fourth = attempt(4, 'ready', '第四版要求');
+    const history = [first, second, latest, fourth];
+    const item = { ...work, latestRunId: fourth.id };
+    const posts = [];
+    await page.route(/\/api\/works(?:[/?].*)?$/, (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        posts.push(url.pathname);
+        return route.abort();
+      }
+      if (url.pathname === '/api/works')
+        return route.fulfill({ json: { works: [item], examples: [], busy: false, activeWorkId: null } });
+      const current = history.find((x) => x.id === url.searchParams.get('runId')) ?? fourth;
+      return route.fulfill({
+        json: {
+          ...detail(
+            current,
+            { summary: '稿件' + current.id, outputs: [] },
+            current === fourth ? ['accept', 'revise'] : [],
+          ),
+          history,
+          work: item,
+        },
+      });
+    });
+    try {
+      await page.setViewportSize({ width, height });
+      await page.goto(service.origin + '/?work=' + work.id);
+      const compare = page.locator('.result-comparison summary');
+      const select = page.getByRole('combobox', { name: '对照版本' });
+      const panel = page.getByRole('region', { name: '成果对照' });
+      await compare.press('Enter');
+      await expect(panel).toContainText(latest.instruction);
+      await expect(select).toBeVisible();
+      await select.selectOption(first.id);
+      await expect(panel).toContainText(first.instruction);
+      await expect(panel).toContainText('第 4 次 · 最新版');
+      await expect(panel).not.toContainText(latest.instruction);
+      await expect(page.getByRole('button', { name: '确认演示' })).toBeEnabled();
+      await page.getByRole('link', { name: /第 3 次/ }).press('Enter');
+      await expect(page.getByRole('link', { name: '查看最新版本' })).toBeVisible();
+      await compare.press('Enter');
+      await expect(panel).toContainText(second.instruction);
+      await select.focus();
+      await select.press('End');
+      await expect(select).toHaveValue(first.id);
+      await expect(panel).toContainText(first.instruction);
+      await expect(panel).toContainText('第 3 次 · 当前查看');
+      await expect(panel).not.toContainText('最新版');
+      await expect(page.getByRole('button', { name: /确认演示|继续修改|引用选段/ })).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(posts).toEqual([]);
+    } finally {
+      await page.close();
+      await service.stop();
+    }
+  });
+}
+test('repeated visible text has distinct positions in body and file quotes', async ({ page }) => {
+  const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-quote-location-')));
+  const repeated = '下午两点，下午两点';
+  const result = { summary: repeated, outputs: [file('计划.txt', repeated)] };
+  await page.route(/\/api\/works(?:[/?].*)?$/, (route) =>
+    route.fulfill({
+      json:
+        new URL(route.request().url()).pathname === '/api/works'
+          ? { works: [work], examples: [], busy: false, activeWorkId: null }
+          : detail(latest, result, ['revise']),
+    }),
+  );
+  try {
+    await page.goto(service.origin + '/?work=' + work.id);
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    for (const target of ['正文选段', '文件选段']) {
+      if (target === '文件选段') await button('计划.txt').click();
+      for (const offset of [0, 5]) {
+        await page.locator('.result-body').evaluate((body, start) => {
+          const node = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode();
+          document.getSelection().setBaseAndExtent(node, start + 4, node, start);
+        }, offset);
+        await button('引用选段').click();
+        const draft = page.getByRole('textbox', { name: '这次想改什么？' });
+        await expect(draft).toHaveValue(
+          new RegExp(target + '.*显示文本第 ' + (offset + 1) + ' 至 ' + (offset + 4) + ' 字'),
+        );
+        expect((await draft.inputValue()).split('「下午两点」').length - 1).toBe(
+          (target === '文件选段' ? 2 : 0) + (offset ? 2 : 1),
+        );
+      }
+    }
+  } finally {
+    await page.close();
+    await service.stop();
+  }
+});

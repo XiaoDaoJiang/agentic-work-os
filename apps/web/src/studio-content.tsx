@@ -233,8 +233,26 @@ function preview(result: WorkResult, file: Output | undefined) {
   return { message: '此文件可以下载后在本地打开。' };
 }
 
-export type ResultReference = { name: string; excerpt?: never } | { name?: string; excerpt: string };
+type Passage = { excerpt: string; position: string };
+export type ResultReference =
+  | { name: string; excerpt?: never; position?: never }
+  | (Passage & { name?: string });
 type Quote = (source: ResultReference) => void;
+
+function selectedPassage(body: HTMLElement | null): Passage | undefined {
+  const selection = document.getSelection();
+  if (!body || !selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!body.contains(range.commonAncestorContainer)) return;
+  const excerpt = selection.toString();
+  if (!excerpt.trim()) return;
+  const before = document.createRange();
+  before.selectNodeContents(body);
+  before.setEnd(range.startContainer, range.startOffset);
+  const offset = Array.from(before.toString()).length;
+  const end = offset + Array.from(range.toString()).length;
+  return { excerpt, position: `显示文本第 ${offset + 1} 至 ${end} 字` };
+}
 
 function Preview({
   result,
@@ -248,20 +266,13 @@ function Preview({
   busy: boolean;
 }) {
   const body = useRef<HTMLDivElement>(null);
-  const [excerpt, setExcerpt] = useState('');
+  const [passage, setPassage] = useState<Passage>();
   const content = useMemo(() => preview(result, file), [result, file]);
   const selectable = !!content.text && !!onQuote;
   useEffect(() => {
     if (!selectable) return;
     function readSelection() {
-      const selection = document.getSelection();
-      const inside =
-        selection &&
-        !selection.isCollapsed &&
-        body.current?.contains(selection.anchorNode) &&
-        body.current.contains(selection.focusNode);
-      const text = inside ? selection.toString() : '';
-      setExcerpt(text.trim() ? text : '');
+      setPassage(selectedPassage(body.current));
     }
     document.addEventListener('selectionchange', readSelection);
     return () => document.removeEventListener('selectionchange', readSelection);
@@ -290,7 +301,7 @@ function Preview({
       </div>
       {onQuote && (selectable || file) && (
         <div
-          className={excerpt ? 'quote-actions selected' : 'quote-actions'}
+          className={passage ? 'quote-actions selected' : 'quote-actions'}
           role="group"
           aria-label="引用到修改要求"
         >
@@ -298,9 +309,9 @@ function Preview({
             <button
               type="button"
               className="button button-quiet"
-              disabled={busy || !excerpt}
+              disabled={busy || !passage}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onQuote({ name: file?.name, excerpt })}
+              onClick={() => passage && onQuote({ name: file?.name, ...passage })}
             >
               引用选段
             </button>
@@ -318,8 +329,8 @@ function Preview({
             </button>
           )}
           <span>
-            {excerpt
-              ? '「' + excerpt + '」'
+            {passage
+              ? passage.position + '「' + passage.excerpt + '」'
               : selectable
                 ? '选中文字后，可引用到修改要求'
                 : '将文件名添加到修改要求'}
@@ -411,8 +422,8 @@ export function ResultComparison({
   previous,
   current,
 }: {
-  previous: { attempt: WorkAttempt; version: number; result: WorkResult | null };
-  current: { attempt: WorkAttempt; version: number; result: WorkResult };
+  previous: { attempt: WorkAttempt; version: number; label: string; result: WorkResult | null };
+  current: { attempt: WorkAttempt; version: number; label: string; result: WorkResult };
 }) {
   const snippets = previous.result
     ? changedLines(previous.result.summary, current.result.summary)
@@ -438,10 +449,10 @@ export function ResultComparison({
         </div>
       )}
       <div className="comparison-columns">
-        {[previous, current].map(({ attempt, version }, index) => (
+        {[previous, current].map(({ attempt, version, label }, index) => (
           <div className="comparison-version" key={attempt.id}>
             <h3>
-              第 {version} 次 · {index === 0 ? '上一版' : '最新版'}
+              第 {version} 次 · {label}
             </h3>
             <p className="comparison-label">本次要求</p>
             <p className="comparison-text">{attempt.instruction}</p>
@@ -456,7 +467,7 @@ export function ResultComparison({
       </div>
       {!previous.result && (
         <p className="comparison-message" role="status">
-          上一版没有可读成果，可以查看它的要求。
+          {previous.label}没有可读成果，可以查看它的要求。
         </p>
       )}
     </>

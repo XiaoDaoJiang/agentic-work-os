@@ -765,8 +765,8 @@ function PreviousResult({
   navigate,
 }: {
   workId: string;
-  previous: { attempt: WorkAttempt; version: number };
-  current: { attempt: WorkAttempt; version: number; result: WorkResult };
+  previous: { attempt: WorkAttempt; version: number; label: string };
+  current: { attempt: WorkAttempt; version: number; label: string; result: WorkResult };
   navigate: Navigate;
 }) {
   const [response, setResponse] = useState<{ result: WorkResult | null } | { error: true }>();
@@ -798,11 +798,11 @@ function PreviousResult({
     <div ref={panel} className="comparison-panel" role="region" aria-label="成果对照" tabIndex={-1}>
       {!response ? (
         <p className="comparison-message" role="status">
-          正在读取上一版成果…
+          正在读取{previous.label}成果…
         </p>
       ) : 'error' in response ? (
         <div className="comparison-message">
-          <p role="status">暂时无法读取上一版成果。</p>
+          <p role="status">暂时无法读取{previous.label}成果。</p>
           <button
             type="button"
             className="plain-link"
@@ -812,14 +812,14 @@ function PreviousResult({
               setRetry((count) => count + 1);
             }}
           >
-            重新读取上一版
+            重新读取{previous.label}
           </button>
         </div>
       ) : (
         <ResultComparison previous={{ ...previous, result: response.result }} current={current} />
       )}
       <Link href={workHref(workId, previousId)} navigate={navigate} className="plain-link comparison-open">
-        打开上一版成果 <Icon name="arrow" />
+        打开{previous.label}成果 <Icon name="arrow" />
       </Link>
     </div>
   );
@@ -1070,13 +1070,16 @@ export function WorkView({
   const canSubmitRevision =
     !busy && !selection.blocked && validInstruction(revision) && requirements.length <= instructionLimit;
   const parent = history.findIndex((item) => item.id === current.parentRunId);
-  const previous =
-    latest && result && version > 1
-      ? history
-          .slice(0, version - 1)
-          .reverse()
-          .find(({ state }) => ['ready', 'accepted', 'rejected', 'retained'].includes(state))
-      : undefined;
+  const [comparisonId, setComparisonId] = useState<string>();
+  const earlier = history
+    .slice(0, Math.max(0, version - 1))
+    .flatMap((attempt, index) =>
+      ['ready', 'accepted', 'rejected', 'retained'].includes(attempt.state)
+        ? [{ attempt, version: index + 1 }]
+        : [],
+    )
+    .reverse();
+  const previous = earlier.find((item) => item.attempt.id === comparisonId) ?? earlier[0];
 
   function closeRevision() {
     setEditor(undefined);
@@ -1094,10 +1097,12 @@ export function WorkView({
     });
   }
 
-  function quote({ name, excerpt }: ResultReference) {
+  function quote({ name, excerpt, position }: ResultReference) {
     if (!canRevise || busy) return;
     const source = name ? (excerpt ? '文件选段' : '整份文件') + ' · ' + name : '正文选段';
-    const reference = `【第 ${version} 次 · ${source}】` + (excerpt ? `\n「${excerpt}」` : '');
+    const reference =
+      `【第 ${version} 次 · ${source}${position ? ' · ' + position : ''}】` +
+      (excerpt ? `\n「${excerpt}」` : '');
     const addition = (revision ? '\n' : '') + reference;
     const remaining = instructionLimit - revision.length - addition.length;
     setEditor('revise');
@@ -1287,14 +1292,26 @@ export function WorkView({
                 onToggle={(event) => setCompareOpen(event.currentTarget.open)}
               >
                 <summary>
-                  与上一版成果对照 <Icon name="down" />
+                  {earlier.length > 1 ? '与其他版本对照' : '与上一版成果对照'} <Icon name="down" />
                 </summary>
+                {earlier.length > 1 && (
+                  <label className="comparison-picker">
+                    对照版本
+                    <select value={previous.attempt.id} onChange={(e) => setComparisonId(e.target.value)}>
+                      {earlier.map((item) => (
+                        <option key={item.attempt.id} value={item.attempt.id}>
+                          第 {item.version} 次
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {compareOpen && (
                   <PreviousResult
-                    key={previous.id}
+                    key={previous.attempt.id}
                     workId={work.id}
-                    previous={{ attempt: previous, version: history.indexOf(previous) + 1 }}
-                    current={{ attempt: current, version, result }}
+                    previous={{ ...previous, label: previous === earlier[0] ? '上一版' : '对照版' }}
+                    current={{ attempt: current, version, result, label: latest ? '最新版' : '当前查看' }}
                     navigate={navigate}
                   />
                 )}

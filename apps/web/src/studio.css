@@ -1734,6 +1734,20 @@ kbd {
 .result-comparison[open] > summary .symbol {
   transform: rotate(180deg);
 }
+.comparison-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 12px 8px;
+  font-size: 13px;
+}
+.comparison-picker select {
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 8px;
+}
 .comparison-panel {
   background: var(--page);
   border-top: 1px solid var(--line);
