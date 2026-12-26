@@ -9,7 +9,7 @@
 | 状态、成果、修改和决定 | [行为规格](mvp/work-spec.md)、[纯内核](../apps/server/src/work-domain.ts) | 规则只用输入事实做判断，保留旧决定。不读数据库，不调用 Agent，不推测按钮文案 |
 | 普通工作请求与接续 | [工作契约](../apps/server/src/work-contract.ts)、[工作服务](../apps/server/src/work-service.ts) | 传入当时的要求和执行条件。查询与提交使用相同的规则。重试同一次提交不能重复开工 |
 | 查询和写入 | [工作存储](../apps/server/src/work-store.ts)、[通用存储](../apps/server/src/store.ts) | 复用事务和行解码。读取列表不要再逐行查询详情。跨重启的事实需有持久化依据 |
-| 文件、执行或验收 | [本地执行器](../apps/server/src/real-executor.ts)、[Codex 驱动](../apps/server/src/codex-app-server-driver.ts) | 执行器准备目录和检查，驱动处理协议。结果、进度和检查对应同一次尝试。跨越实际执行、验收或下载边界时重新核对 |
+| 文件、执行或验收 | [普通执行边界](../apps/server/src/work-execution.ts)、[本地执行器](../apps/server/src/real-executor.ts)、[Codex 驱动](../apps/server/src/codex-app-server-driver.ts) | 演示与本机执行的不同做法放在执行边界。材料按提交编号单独读取，不能进入输出目录。验收或下载前重新核对版本和授权 |
 | 页面和交互 | [普通工作](../apps/web/src/studio.tsx)、[代码工作台](../apps/web/src/main.tsx)、[公共主题](../apps/web/src/theme.css) | 页面消费服务端允许的操作，处理本页读写状态。关键动作和错误在当前视口可见，失败不丢草稿 |
 
 一个具体例子是修改「暂时不能验收」的文案。先证明换句话不会改变按钮状态。若需要改变谁能验收，改服务端判断和对应测试。不要让前端识别某个句子，也不要另存一份可验收标记。

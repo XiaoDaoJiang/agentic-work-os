@@ -2,7 +2,7 @@
 
 普通工作以一句要求开始。先看[核心词表](../../GLOSSARY.md)和[行为规格 W1～W8](work-spec.md)，再按[首页说明](../../README.md)使用 PC 工作台。修改已有代码时才需要单独的代码工作台。主动事件和外部工作流继续延期。
 
-执行 `npm run spec` 验证普通工作。最新取舍见[内核与 PC 工作流程结对复审](../plans/2026-12-26-paired-mvp/README.md)，首次实现见[本地工作设计](../plans/2026-12-26-local-work-design.md)。提交前按[开发与质量标准](../development-quality.md)选择检查。
+执行 `npm run spec` 验证普通工作。最新取舍见[连续工作与版本验收](../plans/2026-12-26-work-continuity.md)，前一轮见[内核与 PC 工作流程结对复审](../plans/2026-12-26-paired-mvp/README.md)。提交前按[开发与质量标准](../development-quality.md)选择检查。
 
 以下为六个原始切片的范围和历史记录。
 
