@@ -83,6 +83,85 @@ export interface WorkOutput {
   cleaned?: boolean;
 }
 
+export type HandoffEvent =
+  | { kind: 'attempt.started'; source: 'workbench'; ref: string }
+  | { kind: 'result.sealed'; source: 'executor'; ref: string }
+  | { kind: 'milestone'; source: 'agent' }
+  | { kind: 'question.opened' | 'permission.opened'; source: 'adapter'; ref: string; blocking: boolean }
+  | {
+      kind: 'question.closed';
+      source: 'adapter';
+      ref: string;
+      replyTo: string;
+      outcome: 'answered' | 'expired' | 'withdrawn';
+    }
+  | {
+      kind: 'permission.closed';
+      source: 'adapter';
+      ref: string;
+      replyTo: string;
+      outcome: 'allowed' | 'denied' | 'expired' | 'withdrawn';
+    }
+  | {
+      kind: 'execution.ended';
+      source: 'executor';
+      outcome: 'success' | 'cancelled' | 'interrupted' | 'failed';
+      resources: 'released' | 'held' | 'unknown';
+    }
+  | {
+      kind: 'review.decided';
+      source: 'workbench';
+      ref: string;
+      resultRef: string;
+      outcome: 'accepted' | 'rejected' | 'retained';
+    };
+
+export type HandoffFact = HandoffEvent & {
+  v: 1;
+  id: string;
+  workId: string;
+  attemptId: string;
+  seq: number;
+  at: string;
+  summary: string;
+};
+
+export interface HandoffSnapshot {
+  v: 1;
+  workId: string;
+  attemptId: string;
+  revision: number;
+  mode: WorkMode;
+  state: WorkState;
+  goal: string;
+  instruction: string;
+  requirements?: string;
+  nextRequirements?: string;
+  once?: true;
+  parentRunId?: string;
+  decisions: { attemptId: string; state: 'accepted' | 'rejected' | 'retained' }[];
+  references: { id: string; workId: string; attemptId: string; title: string }[];
+}
+
+export interface Handoff {
+  snapshot: HandoffSnapshot;
+  trace: HandoffFact[];
+  results: Record<string, WorkResult>;
+}
+
+export type HandoffQuery =
+  | { op: 'current' }
+  | { op: 'show'; workId: string }
+  | { op: 'read'; ref: string }
+  | { op: 'trace'; workId: string; attemptId?: string; after?: number };
+
+export type HandoffReply =
+  | ({ status: 'ok' } & HandoffSnapshot)
+  | { status: 'ok'; result: WorkResult }
+  | { status: 'ok'; workId: string; attemptId: string; events: HandoffFact[] }
+  | { status: 'ambiguous'; choices: { workId: string; attemptId: string; title: string }[] }
+  | { status: 'invalid_query' | 'invalid_pack' | 'unbound' | 'unavailable' };
+
 export interface WorkDetail {
   work: WorkSummary;
   nextRequirements?: string;

@@ -132,6 +132,15 @@ export async function createApplication(options: ApplicationOptions) {
     if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
+    const handoff = /^\/api\/works\/([^/]+)\/handoff$/.exec(path);
+    if (handoff && (method === 'GET' || method === 'POST')) {
+      const change = method === 'POST' ? await readJson(req) : undefined;
+      const runId = method === 'GET' ? url.searchParams.get('runId') :
+        change && typeof change === 'object' && 'runId' in change ? change.runId : null;
+      if (typeof runId !== 'string') throw new ApiError(400,'INVALID_INPUT','请选择要交接的版本。');
+      send(res, 200, await works.handoff(handoff[1]!, runId, change));
+      return;
+    }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
     if (workMatch && !workMatch[2] && method === 'GET') {
       send(res, 200, await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined)); return;

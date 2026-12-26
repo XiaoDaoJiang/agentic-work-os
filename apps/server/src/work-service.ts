@@ -1,6 +1,7 @@
 import { validMaterialName, maxMaterialCount, maxMaterialBytes, exampleEdit } from './work-contract.js';
 import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
+import { projectHandoff } from './work-handoff.js';
 import type { Store } from './store.js';
 import type {
   WorkAction,
@@ -261,6 +262,21 @@ export class WorkService {
       notice,
       packageHash,
     };
+  }
+
+  async handoff(id: string, runId: string, include?: unknown) {
+    if (!runId) throw invalid('请选择要交接的版本。');
+    const { run, runs } = this.load(id, runId);
+    if (!this.execution.canRead(run)) throw unavailable();
+    if (
+      include !== undefined &&
+      (!include || typeof include !== 'object' || !('runId' in include) || include.runId !== run.id)
+    )
+      throw invalid('交接版本不一致。');
+    const result = include ? await this.change(id, 'download', include) : undefined;
+    if (result && !('outputs' in result)) throw unavailable();
+    const history = runs.slice(0, runs.indexOf(run) + 1).map((item) => this.attempt(item));
+    return projectHandoff(run, history, this.records.handoffTimes(run), result);
   }
 
   async create(raw: unknown): Promise<WorkDetail> {

@@ -56,6 +56,34 @@ export class WorkStore {
       .iterate();
   }
 
+  handoffTimes(run: WorkRun) {
+    if (run.execution_mode === 'mock') {
+      const row = this.store.db
+        .prepare(`SELECT completed_at AS at FROM work_requests
+        WHERE target_run_id=? AND action IN ('accept','reject','revise') AND completed_at IS NOT NULL
+        ORDER BY rowid LIMIT 1`)
+        .get(run.id);
+      return { decidedAt: row?.at as string | undefined };
+    }
+    const events = this.store.db
+      .prepare(`SELECT e.type,e.sequence,a.sealed_at,d.decided_at
+      FROM events e LEFT JOIN artifacts a ON e.type='review.ready' AND a.run_id=e.run_id
+        AND a.id=json_extract(e.payload_json,'$.package_id') AND a.sha256=json_extract(e.payload_json,'$.package_sha256')
+      LEFT JOIN review_decisions d ON d.run_id=e.run_id AND e.type='review.decided'
+      WHERE e.run_id=? AND e.type IN ('review.ready','review.decided') ORDER BY sequence`)
+      .all(run.id);
+    const sealed = events.find((e) => e.type === 'review.ready');
+    const decision = events.find((e) => e.type === 'review.decided');
+    const facts = this.store.getExecutionFacts(run.id) as { resource_state?: string } | null;
+    return {
+      sealedAt: sealed?.sealed_at as string | undefined,
+      decidedAt: decision?.decided_at as string | undefined,
+      sealedOrder: Number(sealed?.sequence),
+      decisionOrder: Number(decision?.sequence),
+      released: facts?.resource_state === 'safe',
+    };
+  }
+
   materials(taskId: string, operationId: string): WorkResult['outputs'] {
     const row = this.store.db
       .prepare('SELECT input_json FROM work_requests WHERE task_id=? AND operation_id=?')

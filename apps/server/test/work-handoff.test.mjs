@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createApplication } from '../dist/app.js';
+
+test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only the authorized result', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'workos-handoff-'));
+  const start = () => createApplication({ databasePath: join(dir, 'test.sqlite'), intervalMs: 5, port: 0 });
+  let service = await start();
+  t.after(async () => {
+    await service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function api(path, input, status = 200) {
+    const res = await fetch(
+      service.origin + '/api/' + path,
+      input
+        ? {
+            method: 'POST',
+            headers: {
+              Origin: service.origin,
+              'Content-Type': 'application/json',
+              'X-WorkOS-Session': (await api('session')).session_token,
+            },
+            body: JSON.stringify(input),
+          }
+        : {},
+    );
+    assert.equal(res.status, status, path);
+    return res.json();
+  }
+  const create = await api(
+    'works',
+    { mode: 'demo', instruction: '准备社区放映邀请', requestId: randomUUID() },
+    201,
+  );
+  const id = create.work.id;
+  const url = 'works/' + id;
+  const handoff = url + '/handoff';
+  const change = (runId, extra = {}) => ({ runId, requestId: randomUUID(), packageHash: null, ...extra });
+  async function ready() {
+    for (let i = 0; i < 100; i++) {
+      const current = await api(url);
+      if (current.current.state === 'ready') return current;
+      await delay(12);
+    }
+    assert.fail('work did not finish');
+  }
+  const first = await ready();
+  await api(url + '/revise', change(first.current.id, { instruction: '后续预算不超过500元' }));
+  const second = await ready();
+  await api(
+    url + '/revise',
+    change(second.current.id, { instruction: '改成表格', sourceRunId: first.current.id }),
+  );
+  const third = await ready();
+  const runId = third.current.id;
+  await api(url + '/accept', change(runId));
+  const body = change(runId);
+  const preview = await api(handoff + '?runId=' + runId);
+  assert.equal(preview.snapshot.goal, '准备社区放映邀请');
+  assert.equal(preview.snapshot.requirements, '后续预算不超过500元');
+  assert.equal(preview.snapshot.instruction, '改成表格');
+  assert.equal(preview.snapshot.nextRequirements, '后续预算不超过500元\n改成表格');
+  assert.equal(preview.snapshot.parentRunId, first.current.id);
+  assert.equal(preview.snapshot.revision, 3);
+  assert.deepEqual(
+    preview.snapshot.decisions.map((d) => d.state),
+    ['retained', 'retained', 'accepted'],
+  );
+  assert.deepEqual(preview.snapshot.references, []);
+  assert.deepEqual(preview.results, {});
+  assert.deepEqual(
+    preview.trace.map((f) => f.kind),
+    ['attempt.started', 'execution.ended', 'review.decided'],
+  );
+  for (const blocked of [
+    'input_snapshot',
+    'source_path',
+    'workspace_path',
+    'session_token',
+    '模拟开始',
+    'base64',
+  ])
+    assert.ok(!JSON.stringify(preview).includes(blocked));
+  await api(handoff, undefined, 400);
+  await api(handoff + '?runId=wrong_run', undefined, 404);
+  await api(handoff, { ...body, packageHash: '0'.repeat(64) }, 409);
+  const pack = await api(handoff, body);
+  assert.deepEqual(pack.results[runId], third.result);
+  assert.deepEqual(await api(handoff, body), pack);
+  assert.equal((await api(url)).history.length, 3);
+  const firstPack = await api(handoff, change(first.current.id));
+  assert.equal(firstPack.snapshot.revision, 1);
+  assert.deepEqual(firstPack.snapshot.decisions, [{ attemptId: first.current.id, state: 'retained' }]);
+  assert.deepEqual(Object.keys(firstPack.results), [first.current.id]);
+  await service.close();
+  service = await start();
+  assert.deepEqual(await api(handoff + '?runId=' + runId), preview);
+  assert.deepEqual(await api(handoff, body), pack);
+  const save = (arg, name = 'third') => {
+    const path = join(dir, name + '.aw.json');
+    writeFileSync(path, JSON.stringify(arg));
+    return path;
+  };
+  const file = save(pack),
+    other = save(firstPack, 'first');
+  const { queryHandoff, resolveHandoff } = await import('../dist/work-handoff.js');
+  function cli(args, status = 'ok') {
+    const run = spawnSync(process.execPath, [resolve('tools/aw.mjs'), ...args, '--json'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(run.status, status === 'ok' ? 0 : 2, run.stderr);
+    const parsed = JSON.parse(run.stdout);
+    assert.equal(parsed.status, status);
+    return parsed;
+  }
+  for (const [args, query] of [
+    [['current'], { op: 'current' }],
+    [['show', id], { op: 'show', workId: id }],
+    [['read', runId], { op: 'read', ref: runId }],
+    [['trace', id, '--after', '1'], { op: 'trace', workId: id, after: 1 }],
+  ]) {
+    const result = cli(['--pack', file, ...args]);
+    assert.deepEqual(result, queryHandoff(pack, query));
+    assert.deepEqual(result, resolveHandoff([pack], query));
+  }
+  assert.deepEqual(cli(['read', runId, '--pack', file]).result, third.result);
+  assert.equal(cli(['current', '--pack', file]).results, undefined);
+  assert.equal(cli(['trace', id, '--pack', file, '--after', '1']).events.length, 2);
+  cli(['read', first.current.id, '--pack', file], 'unavailable');
+  cli(['trace', id, '--attempt', first.current.id, '--pack', file], 'unavailable');
+  cli(['show', 'work_other', '--pack', file], 'unavailable');
+  cli(['accept', id, '--pack', file], 'invalid_query');
+  cli(['trace', id, '--after', '1.5', '--pack', file], 'invalid_query');
+  cli(['current'], 'unbound');
+  assert.equal(cli(['current', '--pack', file, '--pack', other], 'ambiguous').choices.length, 2);
+  cli(['current', '--pack', join(dir, 'test.sqlite')], 'invalid_pack');
+  cli(['current', '--pack', save({ ...pack, results: firstPack.results })], 'invalid_pack');
+  cli(
+    [
+      'current',
+      '--pack',
+      save({ ...pack, trace: [...pack.trace, { ...pack.trace[0], at: '2025-01-01T00:00:00Z' }] }),
+    ],
+    'invalid_pack',
+  );
+  cli(
+    ['current', '--pack', save({ ...pack, results: { [runId]: { summary: '', outputs: [] } } })],
+    'invalid_pack',
+  );
+});
