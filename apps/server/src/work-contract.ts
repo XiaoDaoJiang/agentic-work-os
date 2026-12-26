@@ -163,6 +163,7 @@ export type HandoffReply =
   | { status: 'invalid_query' | 'invalid_pack' | 'unbound' | 'unavailable' };
 
 export interface WorkDetail {
+  interactions?: WorkInteractionsView;
   work: WorkSummary;
   nextRequirements?: string;
   history: WorkAttempt[];
@@ -172,6 +173,30 @@ export interface WorkDetail {
   actions: WorkAction[];
   notice: string | null;
   packageHash: string | null;
+}
+
+export type WorkPrompt =
+  | { kind: 'question'; questions: { text: string; options: string[]; allowText: boolean }[] }
+  | { kind: 'permission'; operation: 'file' | 'command' };
+
+export type WorkInteraction = WorkPrompt & {
+  id: string;
+  blocking: boolean;
+  state: 'pending' | 'submitted' | 'confirmed' | 'expired';
+};
+
+export type WorkReply = { runId: string; id: string } & ({ answers: string[] } | { decision: 'decline' });
+
+export interface WorkInteractionsView {
+  capabilities: {
+    access: 'workspace-write';
+    network: false;
+    approval: 'never';
+    reviewer: 'none';
+    ask: boolean;
+    steer: false;
+  };
+  requests: WorkInteraction[];
 }
 
 export interface WorkInput {

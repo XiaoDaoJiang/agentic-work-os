@@ -27,7 +27,7 @@ export function promptHash(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-export function codexInvocation(cwd: string, prompt: string, model: string, executable: string, via: 'inline' | 'file' = 'inline') {
+export function codexInvocation(cwd: string, prompt: string, model: string, executable: string, via: 'inline' | 'file' = 'inline', interactionId?: string) {
   if (!path.isAbsolute(cwd) || cwd.includes('\0')) throw new Error('cwd must be an absolute path');
   if (!prompt.trim() || prompt.includes('\0')) throw new Error('prompt is required and must be NUL-free');
   if (typeof model !== 'string' || !model.trim() || model.includes('\0')) throw new Error('model is required and must be NUL-free');
@@ -35,7 +35,7 @@ export function codexInvocation(cwd: string, prompt: string, model: string, exec
   return {
     program: process.execPath,
     argv: [fileURLToPath(new URL('./codex-app-server-driver.js', import.meta.url)),
-      JSON.stringify({cwd, ...(via === 'file' ? {promptHash: promptHash(prompt)} : {prompt}), model, executable})],
+      JSON.stringify({cwd, ...(via === 'file' ? {promptHash: promptHash(prompt)} : {prompt}), model, executable, interactionId})],
     cwd,
     environmentPolicy: 'allowlist' as const,
     inheritNames: ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'CODEX_HOME'],

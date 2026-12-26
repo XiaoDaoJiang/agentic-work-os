@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { streamText } from 'ai';
 import { createCodexAppServer } from 'ai-sdk-provider-codex-cli';
 import { codexInvocation, promptHash } from './codex-adapter.js';
+import { codexQuestions } from './codex-questions.js';
 
 async function emit(value: unknown) {
   if (!process.stdout.write(JSON.stringify(value) + '\n')) await once(process.stdout, 'drain');
@@ -11,7 +12,7 @@ async function emit(value: unknown) {
 
 async function main() {
   const input = JSON.parse(process.argv[2] ?? 'null');
-  const keys = Object.keys(input ?? {}).sort().join(',');
+  const keys = Object.keys(input ?? {}).filter(key=>key!=='interactionId').sort().join(',');
   const fromFile = keys === 'cwd,executable,model,promptHash';
   if (!fromFile && keys !== 'cwd,executable,model,prompt') throw new Error('Invalid driver input');
   const prompt = fromFile ? readFileSync(resolve('..','instruction.txt'),'utf8') : input.prompt;
@@ -19,9 +20,12 @@ async function main() {
   codexInvocation(input.cwd, prompt, input.model, input.executable);
   let protocolWarning = false;
   const rejectProtocol = () => { protocolWarning = true; process.exitCode = 1; };
+  const abort=new AbortController();
+  const questions=await codexQuestions(input.interactionId,abort);
   const provider = createCodexAppServer({ defaultSettings: {
     codexPath: input.executable, cwd: input.cwd, threadMode: 'stateless',
     approvalPolicy: 'never', sandboxPolicy: 'workspace-write', autoApprove: false,
+    serverRequests:questions.handlers,
     configOverrides: { model_provider: 'openai', notify: [], 'windows.sandbox': 'elevated', 'features.unified_exec': false, 'features.apps': false, 'features.hooks': false, 'features.plugins': false },
     connectionTimeoutMs: 15000, requestTimeoutMs: 30000,
     logger: { debug() {}, info() {}, warn: rejectProtocol, error: rejectProtocol },
@@ -30,7 +34,7 @@ async function main() {
   const answers: string[] = [];
   let lastMessage = '';
   try {
-    const result = streamText({ model: provider(input.model), prompt, maxRetries: 0, include: { rawChunks: true } });
+    const result = streamText({ model: provider(input.model), prompt, maxRetries: 0, abortSignal: abort.signal, include: { rawChunks: true } });
     for await (const part of result.fullStream) {
       if (part.type === 'error') throw part.error;
       if (part.type === 'raw') {
@@ -39,6 +43,7 @@ async function main() {
           item?: { type?: string; text?: string; phase?: string | null };
         } };
         const item = event.params?.item;
+        if(event.method==='serverRequest/resolved')questions.resolved(event.params);
         if (event.method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string') {
           if (item.phase === 'final_answer' || item.phase === 'partial_answer') answers.push(item.text);
           else if (item.phase === 'commentary') await emit({type:'activity', text:item.text});
@@ -51,8 +56,9 @@ async function main() {
         }
       } else if (['text-delta', 'reasoning-delta', 'tool-call', 'tool-result', 'tool-error'].includes(part.type)) await emit(part);
     }
-    if (!completed) throw new Error('Codex turn did not complete successfully');
+    if (abort.signal.aborted||!completed) throw new Error('Codex turn did not complete successfully');
   } finally {
+    questions.close();
     // The outer Runner still proves process exit, descendant cleanup and output drain.
     await provider.close();
   }

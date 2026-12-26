@@ -12,6 +12,7 @@ import { computeDeliveryIntegrity } from '../../../experiments/milestone-0/src/d
 import { ensureRepositoryMarker } from '../../../experiments/milestone-0/src/repository-marker.mjs';
 import { ApiError, agentTimeoutMs, type Run, type RealSnapshot, type ExecutionStage, type VerificationSelection, type VerificationResult, type CapturedVersion, type Artifact, type ReviewRequest, type ResourceCheck, type ReviewContext } from './contracts.js';
 import { Store } from './store.js';
+import { WorkInteractions } from './work-interactions.js';
 import { WorkStore } from './work-store.js';
 import { codexInvocation, codexProfile } from './codex-adapter.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
@@ -87,6 +88,7 @@ export class RealExecutor {
         cancelRequested: boolean;
     };
     private preparing = false;
+    readonly interactions = new WorkInteractions((runId,type,fact)=>this.store.recordInteraction(runId,type,fact));
     private closing = false;
     private operation?:Promise<unknown>;
     private checkChild?:ChildProcessWithoutNullStreams;
@@ -165,7 +167,7 @@ export class RealExecutor {
             }
             const prompt = task.work ? workPrompt(task, previous?.summary, materials.map(file => file.name)) : this.prompt(task);
             if (task.work) writeFileSync(join(directory,'instruction.txt'),prompt,{flag:'wx'});
-            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable,task.work?'file':'inline');
+            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable,task.work?'file':'inline',task.work?execution.runtime_id:undefined);
             if (Buffer.byteLength(JSON.stringify(invocation.argv)) > 50000)
                 throw new ApiError(400, 'INPUT_TOO_LARGE', '当前执行输入超出原生请求大小限制');
             execution.driver_program = invocation.program;
@@ -220,7 +222,13 @@ export class RealExecutor {
         const agent=x.driver_program && x.argv && x.environment_names
             ? {program:x.driver_program, argv:x.argv, inheritNames:x.environment_names}
             : codexInvocation(x.workspace_path,this.prompt(run.input_snapshot.task),x.model,x.executable ?? this.profile!.executable);
-        let last=await this.executeBoundary(run,{stage:'agent',program:agent.program,argv:agent.argv,timeout:x.timeout_ms,names:agent.inheritNames});
+        let last:BoundaryResult;
+        try {
+            if(run.input_snapshot.task.work)await this.interactions.open(run.task_id,run.id,x.runtime_id);
+            last=await this.executeBoundary(run,{stage:'agent',program:agent.program,argv:agent.argv,timeout:x.timeout_ms,names:agent.inheritNames});
+        } finally {
+            this.interactions.close(run.id);
+        }
         if(!run.input_snapshot.verification) {
             let safe=last.safe, drift=false;
             try {assertBaseline(x.source_path,x.base_revision); drift=git(x.workspace_path,['rev-parse','HEAD'])!==x.base_revision;}
@@ -640,6 +648,7 @@ export class RealExecutor {
         if (!active.cancelRequested) {
             active.cancelRequested = true;
             active.child?.stdin.write('cancel\n');
+            this.interactions.close(run.id);
         }
         return this.store.getRun(id);
     }

@@ -189,6 +189,9 @@ export class Store {
   private event(id:string,type:string,payload:unknown) {
     this.db.prepare('INSERT INTO events(run_id,sequence,type,payload_json) SELECT ?,COALESCE(MAX(sequence),0)+1,?,? FROM events WHERE run_id=?').run(id,type,JSON.stringify(payload),id);
   }
+  recordInteraction(id:string,type:'interaction.opened'|'interaction.closed',payload:unknown) {
+    this.event(id,type,payload);
+  }
   getReviewDecision(id:string):ReviewDecision|null {
     return (this.db.prepare('SELECT * FROM review_decisions WHERE run_id=?').get(id) as unknown as ReviewDecision) ?? null;
   }

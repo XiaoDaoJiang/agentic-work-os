@@ -167,7 +167,12 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     if (workMatch && !workMatch[2] && method === 'GET') {
-      send(res, 200, await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined)); return;
+      const detail=await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined);
+      const interactions=realExecutor.interactions.view(detail.current.id);
+      send(res, 200, interactions?{...detail,interactions}:detail); return;
+    }
+    if (workMatch?.[2]==='respond' && method==='POST') {
+      send(res,200,realExecutor.interactions.respond(workMatch[1]!,await readJson(req)));return;
     }
     if (workMatch?.[2] && method === 'POST') {
       send(res, 200, await works.change(workMatch[1]!, workMatch[2], await readJson(req, workMatch[2] === 'revise' ? workBodyLimit : maxBodyBytes))); return;
@@ -259,7 +264,7 @@ export async function createApplication(options: ApplicationOptions) {
   const bound = server.address();
   if (!bound || typeof bound === 'string') throw new Error('Unexpected listen address');
   return {
-    server, store, origin: `http://127.0.0.1:${bound.port}`,
+    server, store, interactions:realExecutor.interactions, origin: `http://127.0.0.1:${bound.port}`,
     close(): Promise<void> {
       if (!closePromise) {
         closing = true; executor.close();
