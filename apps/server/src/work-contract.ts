@@ -82,6 +82,7 @@ export interface WorkDetail {
 export interface WorkInput {
   mode: WorkMode;
   instruction: string;
+  materials?: WorkResult['outputs'];
   requestId: string;
   exampleId?: string;
 }
@@ -91,6 +92,7 @@ export interface WorkChange {
   requestId: string;
   packageHash: string | null;
   instruction?: string;
+  materials?: WorkResult['outputs'];
 }
 
 export interface WorkContext {
