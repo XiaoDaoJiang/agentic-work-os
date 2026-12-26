@@ -5,6 +5,7 @@ import { ApiError, agentTimeoutMs, type CodeTask as Task, type TaskInput, type C
 import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
 import { readRoute, returnToWork } from './work-location';
 import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
+import { Appearance, Brand } from './appearance';
 import './style.css';
 
 const previousWork = returnToWork(readRoute());
@@ -436,11 +437,12 @@ function App() {
   }
   return <>
     <header>
-      <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>本地工作台<small>Agentic Work OS</small></span></div>
+      <div className="brand"><Brand /></div>
       <nav aria-label="返回工作台" className="workspace-links">
         {previousWork && <a className="back-home" href={previousWork.href}>{previousWork.label}</a>}
         <a className="back-home" href="/">工作首页</a>
       </nav>
+      <Appearance />
     </header>
     <main>
       <h1>代码工作台</h1>

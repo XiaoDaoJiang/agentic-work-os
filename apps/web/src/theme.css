@@ -1,71 +1,178 @@
 :root {
   color-scheme: light;
-  font-family: 'Microsoft YaHei UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif;
+  --page: light-dark(#fcfdfd, #121517);
+  --rail: light-dark(#f3f5f6, #181c1e);
+  --paper: light-dark(#fff, #1e2225);
+  --line: light-dark(#dfe4e7, #363d42);
+  --field-line: light-dark(#bac5c9, #535e65);
+  --ink: light-dark(#182126, #eff3f5);
+  --soft-ink: light-dark(#455158, #c3cdd1);
+  --muted: light-dark(#5b6870, #a5b1b8);
+  --accent: light-dark(#006f70, #6fddd4);
+  --accent-hover: light-dark(#005659, #96eee5);
+  --accent-tint: light-dark(#dff2f1, #193b3a);
+  --on-accent: light-dark(#fff, #072d2c);
+  --green: light-dark(#216442, #87daad);
+  --green-tint: light-dark(#e4f4eb, #19392b);
+  --warning: light-dark(#815204, #ffcc7d);
+  --warning-tint: light-dark(#fff3da, #392e1a);
+  --danger: light-dark(#a83836, #ffaba5);
+  --danger-tint: light-dark(#fceaea, #422526);
+  --shadow: 0 2px 6px rgb(14 29 38 / 7%);
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
   font-size: 14px;
-  color: #24231f;
-  background: #f9f8f5;
-  --page: #f9f8f5;
-  --rail: #f0eee8;
-  --paper: #fffefc;
-  --line: #e2ddd3;
-  --ink: #24231f;
-  --soft-ink: #635f55;
-  --muted: #716b5f;
-  --accent: #9c422e;
-  --accent-hover: #842f20;
-  --accent-tint: #f4e5dd;
-  --green: #395b43;
+  color: var(--ink);
+  background: var(--page);
+  accent-color: var(--accent);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+button.primary,
+.button.button-primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 38px;
+  border-radius: 8px;
+}
+.primary:hover:enabled,
+.button-primary:hover:enabled {
+  background: var(--accent-hover);
+}
+button.primary:disabled,
+.button.button-primary:disabled {
+  background: var(--line);
+  color: var(--soft-ink);
+  border-color: transparent;
+}
+dialog::backdrop {
+  background: rgb(8 18 23 / 42%);
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
+  flex: none;
+  width: fit-content;
+  gap: 9px;
   padding: 2px 6px;
-  font-size: 17px;
+  color: var(--ink);
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.025em;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 .brand small {
   display: block;
-  margin-top: 3px;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.075em;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  margin-top: 1px;
 }
 .brand-mark {
-  position: relative;
   flex: none;
-  display: inline-block;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   background: var(--accent);
-  color: #fff8f1;
+  color: var(--on-accent);
 }
-.brand-mark i {
+.appearance {
+  position: relative;
+  flex: none;
+  color: var(--soft-ink);
+}
+.appearance svg {
   position: absolute;
+  left: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.appearance select {
   display: block;
-  background: currentColor;
+  width: auto;
+  margin: 0;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 0 4px 25px;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
 }
-.brand-mark i:nth-child(1) {
-  width: 16px;
-  height: 2px;
-  top: 11px;
-  left: 9px;
+.appearance select:hover {
+  background: var(--paper);
+  border-color: var(--line);
 }
-.brand-mark i:nth-child(2) {
-  width: 12px;
-  height: 2px;
-  top: 16px;
-  left: 9px;
+@media (max-width: 990px) {
+  .appearance select {
+    padding-inline-start: 4px;
+    min-height: 40px;
+  }
+  .appearance svg {
+    display: none;
+  }
 }
-.brand-mark i:nth-child(3) {
-  width: 7px;
-  height: 2px;
-  top: 21px;
-  left: 9px;
+@media (max-width: 790px) {
+  .brand {
+    font-size: 15px;
+    padding: 0;
+    gap: 6px;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .brand small {
+    display: none;
+  }
+  button.primary,
+  .button.button-primary {
+    min-height: 44px;
+  }
 }

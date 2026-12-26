@@ -10,6 +10,7 @@ import type {
   WorkResult,
   WorkState,
 } from '../../server/src/work-contract';
+import { Appearance, Brand } from './appearance';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
@@ -294,14 +295,7 @@ export function Sidebar({
     <aside className="studio-rail" aria-label="工作导航">
       <div className="rail-head">
         <Link href="/" navigate={navigate} className="brand" label="Agentic Work OS 首页">
-          <span className="brand-mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span>
-            本地工作台<small>Agentic Work OS</small>
-          </span>
+          <Brand />
         </Link>
         <nav className="rail-nav" aria-label="工作分类">
           <Link href="/" navigate={navigate} className="nav-item new-work" selected={newWork}>
@@ -339,11 +333,13 @@ export function Sidebar({
           </Link>
         ))}
       </nav>
-      <a href={source ? '/?view=code&' + source.href.slice(2) : '/?view=code'} className="rail-foot">
-        <Icon name="terminal" />
-        <span>代码工作台</span>
-        <Icon name="corner" />
-      </a>
+      <div className="rail-tools">
+        <a href={source ? '/?view=code&' + source.href.slice(2) : '/?view=code'} className="rail-foot">
+          <Icon name="terminal" />
+          <span>代码工作台</span>
+        </a>
+        <Appearance />
+      </div>
     </aside>
   );
 }
