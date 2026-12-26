@@ -139,3 +139,13 @@ test('a revocable local handoff binds only the chosen version and never carries 
   assert.notEqual((await cli({ ...after, port: Number(new URL(app.origin).port) }, 'current')).status, 'ok');
   assert.equal((await get(route)).history.length, 1);
 });
+
+test('a new operator can discover the read-only protocols before providing any authorization', async () => {
+  const run = promisify(execFile);
+  const help = await run(process.execPath, [resolve('tools/aw.mjs'), '--help'], { windowsHide: true });
+  assert.match(help.stdout, /--link/);
+  assert.match(help.stdout, /--directory/);
+  assert.match(help.stdout, /--pack/);
+  assert.match(help.stdout, /trace/);
+  assert.match(help.stdout, /不可撤回/);
+});

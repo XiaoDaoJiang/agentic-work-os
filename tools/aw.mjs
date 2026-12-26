@@ -68,6 +68,21 @@ async function main(args) {
   }
 }
 
-const reply = await main(process.argv.slice(2));
-console.log(JSON.stringify(reply, null, 2));
-if (reply.status !== 'ok') process.exitCode = 2;
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '--help') {
+  console.log(`只读工作交接 · 不会创建、修改或验收工作
+  node tools/aw.mjs current --link 工作.awlink
+  node tools/aw.mjs current --directory 设计稿 --link A.awlink --link B.awlink
+  node tools/aw.mjs show 工作编号 --pack 工作.aw.json
+  node tools/aw.mjs read 成果编号 --link 工作.awlink
+  node tools/aw.mjs trace 工作编号 --attempt 尝试编号 --after 0 --pack 工作.aw.json
+
+先在工作页打开“交接与轨迹”。--link 是本机限时授权，可撤回。
+--pack 是不可撤回的离线副本。请勿混用两种来源。
+目录只在已授权的工作里筛选。匹配多个版本时，先选择工作或使用单个来源。
+没有传入文件时，可从 AW_LINK 指定的本机关联文件读取。默认输出 JSON。`);
+} else {
+  const reply = await main(args);
+  console.log(JSON.stringify(reply, null, 2));
+  if (reply.status !== 'ok') process.exitCode = 2;
+}

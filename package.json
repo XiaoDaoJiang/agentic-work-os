@@ -16,7 +16,7 @@
     "fmt": "oxfmt \"apps/server/src/work-*.ts\" \"apps/web/src/studio*.{tsx,css}\" \"apps/web/src/{theme.css,appearance.tsx,diff-viewer.tsx,poll-visible.ts,work-location.ts}\" tools/check.mjs tools/oxlint-work.mjs tools/test-quality.mjs .oxlintrc.json .oxfmtrc.json",
     "fmt:check": "npm run fmt -- --check",
     "test:quality": "node --test tools/test-quality.mjs",
-    "spec": "npm run build:server && node --test apps/server/test/work-domain.test.mjs apps/server/test/work-service.test.mjs apps/server/test/work-journey.test.mjs",
+    "spec": "npm run build:server && node tools/test-server.mjs --work",
     "build:server": "tsc -p apps/server/tsconfig.json",
     "typecheck": "tsc -p apps/server/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "build": "npm run build:server && node tools/build-web.mjs",
