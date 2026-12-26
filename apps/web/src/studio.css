@@ -1167,6 +1167,64 @@ kbd {
 .timeline ol {
   margin-top: 9px;
 }
+.run-progress {
+  margin-bottom: 14px;
+  padding: 10px 14px 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+}
+.progress-heading,
+.progress-log summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.progress-heading h2 {
+  font-size: 15px;
+}
+.run-progress .step {
+  color: var(--soft-ink);
+  font-size: 14px;
+}
+.run-progress .step-active {
+  font-weight: 650;
+  color: var(--accent);
+  font-size: 16px;
+}
+.run-progress .step-symbol {
+  margin-top: 2px;
+}
+.run-progress .step-active .step-symbol {
+  margin-top: 4px;
+}
+.run-progress p {
+  color: var(--muted);
+  padding-block: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.run-progress p[role='status'] {
+  color: var(--warning);
+}
+.progress-log summary {
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--soft-ink);
+  border-top: 1px solid var(--line);
+  list-style: none;
+  font-size: 13px;
+}
+.progress-log summary::-webkit-details-marker {
+  display: none;
+}
+.progress-log summary:hover {
+  color: var(--accent);
+}
+.progress-log[open] summary .symbol {
+  transform: rotate(180deg);
+}
 .step {
   position: relative;
   display: flex;

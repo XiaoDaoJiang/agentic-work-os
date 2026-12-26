@@ -161,7 +161,6 @@ function message(error: unknown) {
 }
 
 const actionMessages: Partial<Record<WorkAction, string>> = {
-  cancel: '已请求停止，正在等待本次工作结束。',
   cleanup: '已移走本地副本，原有成果和记录仍可查看。',
   download: '文件已交给浏览器下载。',
 };
@@ -180,6 +179,7 @@ function App() {
   const [actionError, setActionError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [pending, setPending] = useState<string>();
+  const [stop, setStop] = useState<{ workId: string; runId: string; error?: string }>();
   const [refresh, setRefresh] = useState(0);
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const reading = useRef(0);
@@ -199,6 +199,12 @@ function App() {
   const listed = list?.works.find((work) => work.id === workId);
   const staleDetail = current && listed && listed.latestRunId !== current.work.latestRunId;
   const refreshError = Boolean(detailError || readError || staleDetail);
+  const currentStop =
+    current?.current.state === 'running' &&
+    stop?.workId === current.work.id &&
+    stop.runId === current.current.id
+      ? stop
+      : undefined;
   const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
 
   function refreshData() {
@@ -259,7 +265,7 @@ function App() {
   }, [pending, actionError, feedback]);
 
   useEffect(() => {
-    if (!feedback || feedback === actionMessages.cancel) return;
+    if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(''), 4000);
     return () => window.clearTimeout(timer);
   }, [feedback]);
@@ -336,7 +342,9 @@ function App() {
     action: WorkAction | 'create',
     choice?: DownloadChoice,
   ) {
-    if (inFlight.current) return;
+    const stopping =
+      action === 'cancel' && workId && 'runId' in data ? { workId, runId: data.runId } : undefined;
+    if (inFlight.current || (stopping && currentStop && !currentStop.error)) return;
     const tracked = action === 'create' || action === 'revise';
     const previous = tracked
       ? scopedSubmissions.find((entry) => JSON.stringify(entry.data) === JSON.stringify(data))
@@ -353,9 +361,12 @@ function App() {
     const requestId = (tracked ? previous?.requestId : retryIds.current.get(key)) ?? crypto.randomUUID();
     if (tracked) setSubmissions({ ...submissions, [requestId]: { scope: submissionKey, requestId, data } });
     else retryIds.current.set(key, requestId);
-    inFlight.current = true;
-    actionFocus.current = document.activeElement;
-    setPending(action);
+    if (stopping) setStop(stopping);
+    else {
+      inFlight.current = true;
+      actionFocus.current = document.activeElement;
+      setPending(action);
+    }
     setActionError('');
     setFeedback('');
     const destination = navigation.current;
@@ -385,7 +396,9 @@ function App() {
       if (action === 'revise' && 'runId' in data && revisions[data.runId]?.trim() === data.instruction) {
         saveRevision(data.runId, '');
       }
-      if (navigation.current === destination) {
+      // A stop receipt may predate the latest poll, even on the same work URL.
+      // Only the detail reader can confirm the outcome of a stop.
+      if (!stopping && navigation.current === destination) {
         if (next) {
           if (action === 'create' || action === 'revise') navigate(workHref(next.work.id));
           else focusMain();
@@ -399,15 +412,27 @@ function App() {
     } catch (error) {
       if (tracked && error instanceof RequestError && knownRejection.has(error.code ?? ''))
         clearSubmission(requestId);
-      if (navigation.current === destination) setActionError(message(error));
+      if (stopping) {
+        const changed =
+          error instanceof RequestError &&
+          (error.code === 'WORK_ACTION_UNAVAILABLE' || error.code === 'STALE_WORK_ATTEMPT');
+        setStop((latest) => {
+          if (latest !== stopping) return latest;
+          if (changed) return undefined;
+          const reason = error instanceof TypeError ? '' : message(error);
+          return { ...stopping, error: '停止请求未确认。' + reason };
+        });
+      } else if (navigation.current === destination) setActionError(message(error));
       if (!sessionRequest) {
         setSession(undefined);
         setSessionRefresh((value) => value + 1);
       }
       refreshData();
     } finally {
-      setPending(undefined);
-      inFlight.current = false;
+      if (!stopping) {
+        setPending(undefined);
+        inFlight.current = false;
+      }
     }
   }
 
@@ -503,8 +528,9 @@ function App() {
       </ul>
     </section>
   );
-  const announcement =
-    feedback === actionMessages.cancel && current?.current.state !== 'running' ? '' : feedback;
+  const operationError = currentStop?.error
+    ? currentStop.error + (refreshError ? '' : '可再次选择「停止工作」。')
+    : actionError;
   return (
     <div className="studio-shell">
       <a className="skip-link" href="#main">
@@ -543,10 +569,10 @@ function App() {
           </div>
         </header>
         <div className={workId ? 'page page-work' : 'page'}>
-          {(actionError || dataError) && (
+          {(operationError || dataError) && (
             <div className="notice notice-error" role="alert">
               <Icon name="info" />
-              <p>{[...new Set([actionError, dataError])].filter(Boolean).join(' ')}</p>
+              <p>{[...new Set([operationError, dataError])].filter(Boolean).join(' ')}</p>
               {dataError && (
                 <button type="button" className="plain-link" onClick={retryRead}>
                   重新读取
@@ -556,7 +582,7 @@ function App() {
           )}
           {workId && recovery}
           <div className="action-feedback" role="status">
-            {!dataError && announcement}
+            {!dataError && feedback}
           </div>
           {workId ? (
             current ? (
@@ -564,7 +590,7 @@ function App() {
                 key={current.current.id}
                 detail={current}
                 navigate={navigate}
-                pending={pending}
+                pending={currentStop && !currentStop.error ? 'cancel' : pending}
                 onAction={onAction}
                 revision={revisions[current.current.id] ?? ''}
                 onRevision={(instruction) => saveRevision(current.current.id, instruction)}

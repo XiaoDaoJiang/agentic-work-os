@@ -527,6 +527,7 @@ export function Composer({
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
+  const active = list?.works.find((work) => work.id === list.activeWorkId);
   const valid = !locked && Boolean(instruction.trim()) && (mode === 'demo' || available);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -560,7 +561,13 @@ export function Composer({
       {list?.busy && (
         <div className="notice busy-note" role="status">
           <Icon name="info" />
-          <p>已有工作在进行或等待处理。</p>
+          <p>
+            {active?.state === 'interrupted'
+              ? '上次工作已中断，尚未确认本机资源已释放。暂时不能开始新工作。'
+              : active
+                ? '已有工作在进行或等待处理，暂时不能开始新工作。'
+                : '本机资源仍被占用，暂时不能开始新工作。请在代码工作台查看状态。'}
+          </p>
           {list.activeWorkId ? (
             <Link href={workHref(list.activeWorkId)} navigate={navigate} className="plain-link">
               查看当前工作
@@ -757,6 +764,59 @@ function PreviousResult({
   );
 }
 
+function ProgressSteps({ steps }: { steps: WorkDetail['progress'] }) {
+  return (
+    <ol>
+      {steps.map((step, index) => (
+        <li key={index} className={`step step-${step.status}`}>
+          <span
+            className="step-symbol"
+            role="img"
+            aria-label={step.status === 'active' ? '进行中' : step.status === 'error' ? '异常' : '已完成'}
+          >
+            {step.status === 'complete' ? <Icon name="check" /> : step.status === 'error' ? '!' : <i />}
+          </span>
+          <span>{step.label}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Progress({
+  detail,
+  control,
+  message,
+}: {
+  detail: WorkDetail;
+  control?: ReactNode;
+  message?: string;
+}) {
+  const running = detail.current.state === 'running';
+  const steps = [...detail.progress].reverse();
+  const split = steps.length > 3;
+  return (
+    <section className={running ? 'timeline run-progress' : 'timeline'} aria-label="工作进展">
+      <header className="progress-heading">
+        <h2>工作进展</h2>
+        {control}
+      </header>
+      {message && <p role="status">{message}</p>}
+      <div aria-live={running ? 'polite' : 'off'}>
+        {steps.length ? <ProgressSteps steps={split ? steps.slice(0, 2) : steps} /> : <p>尚无进度记录。</p>}
+      </div>
+      {split && (
+        <details className="progress-log">
+          <summary>
+            更多步骤（{steps.length - 2}）<Icon name="down" />
+          </summary>
+          <ProgressSteps steps={steps.slice(2)} />
+        </details>
+      )}
+    </section>
+  );
+}
+
 export function WorkView({
   detail,
   navigate,
@@ -774,7 +834,7 @@ export function WorkView({
   revision: string;
   onRevision: (draft: string) => void;
 }) {
-  const { work, current, result, progress, history, notice, actions } = detail;
+  const { work, current, result, history, notice, actions } = detail;
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
   const [compareOpen, setCompareOpen] = useState(false);
   const [openDownload, setOpenDownload] = useState(false);
@@ -783,6 +843,15 @@ export function WorkView({
   const latest = current.id === work.latestRunId;
   const demo = work.mode === 'demo';
   const busy = !!pending || refreshError;
+  const running = current.state === 'running';
+  const statusMessage =
+    pending === 'cancel'
+      ? refreshError
+        ? '等待停止确认。下次读取时会重新核对工作状态。'
+        : '等待停止确认，结果会自动更新。'
+      : refreshError
+        ? '暂时无法确认当前状态，以下是上次读取的进展。'
+        : undefined;
   const can = (action: WorkAction) => actions.includes(action);
   const version = history.findIndex((attempt) => attempt.id === current.id) + 1;
   const canRevise = latest && can('revise');
@@ -838,6 +907,26 @@ export function WorkView({
       )}
       <div className="work-layout">
         <div className="work-center">
+          {running && (
+            <Progress
+              detail={detail}
+              message={statusMessage}
+              control={
+                latest &&
+                can('cancel') && (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    disabled={busy}
+                    onClick={() => onAction('cancel')}
+                  >
+                    <Icon name="stop" />
+                    停止工作
+                  </button>
+                )
+              }
+            />
+          )}
           <details className="request-panel">
             <summary>
               <Icon name="work" />
@@ -852,7 +941,7 @@ export function WorkView({
               <span>{current.instruction}</span>
             </p>
           )}
-          <section className="result-panel" aria-labelledby="result-heading">
+          <section className="result-panel" aria-labelledby="result-heading" hidden={running && !result}>
             <header className="panel-heading">
               <h2 id="result-heading">成果</h2>
               {result?.summary && can('download') && (
@@ -936,26 +1025,14 @@ export function WorkView({
               <ResultContent result={result} preferSummary={demo && version > 1} />
             ) : (
               <div className="empty-state result-empty">
-                <Icon name={current.state === 'running' ? 'layers' : 'file'} />
-                <strong>{current.state === 'running' ? '正在准备成果' : '这次没有可读成果'}</strong>
-                {current.state === 'running' && <p>稍后可从「工作记录」回来查看。</p>}
+                <Icon name="file" />
+                <strong>这次没有可读成果</strong>
                 {canRevise && <p>选择「继续修改」，补充要求后再试。</p>}
               </div>
             )}
           </section>
-          {actions.some((action) => action !== 'download') && (
+          {actions.some((action) => action !== 'download' && action !== 'cancel') && (
             <div className={editing || editor === 'cleanup' ? 'work-actions' : 'work-actions docked'}>
-              {can('cancel') && (
-                <button
-                  type="button"
-                  className="button button-quiet"
-                  disabled={busy}
-                  onClick={() => onAction('cancel')}
-                >
-                  <Icon name="stop" />
-                  停止工作
-                </button>
-              )}
               {(['archive', 'restore', 'reject', 'cleanup'] as const).filter(can).map((action) => (
                 <button
                   type="button"
@@ -1061,42 +1138,14 @@ export function WorkView({
               </div>
             </div>
           )}
-          {pending && (
+          {pending && pending !== 'cancel' && (
             <p className="pending-label" role="status">
               正在处理…
             </p>
           )}
         </div>
         <aside className="work-side" aria-label="进展和历史">
-          <section className="timeline">
-            <h2>工作进展</h2>
-            {progress.length ? (
-              <ol>
-                {progress.map((step, index) => (
-                  <li key={index} className={`step step-${step.status}`}>
-                    <span
-                      className="step-symbol"
-                      role="img"
-                      aria-label={
-                        step.status === 'active' ? '进行中' : step.status === 'error' ? '异常' : '已完成'
-                      }
-                    >
-                      {step.status === 'complete' ? (
-                        <Icon name="check" />
-                      ) : step.status === 'error' ? (
-                        '!'
-                      ) : (
-                        <i />
-                      )}
-                    </span>
-                    <span>{step.label}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p>尚无进度记录。</p>
-            )}
-          </section>
+          {!running && <Progress detail={detail} />}
           <section className="version-history">
             <h2>历史版本</h2>
             <ol>

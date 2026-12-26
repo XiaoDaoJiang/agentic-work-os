@@ -1,0 +1,233 @@
+import { expect, test as base } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createApplication } from '../../apps/server/dist/app.js';
+
+const title = '换书会的筹备工作';
+const goal = '列出物资、人员与雨天安排。'.repeat(80);
+const createdAt = '2026-11-17T08:00:00Z';
+
+function attempt(version, state) {
+  return {
+    id: 'run_' + version,
+    instruction: goal,
+    state,
+    createdAt,
+    finishedAt: state === 'running' ? null : createdAt,
+  };
+}
+
+function detail(state, version = 1) {
+  const current = attempt(version, state);
+  const running = state === 'running';
+  const ready = state === 'ready';
+  const history = version === 1 ? [current] : [attempt(1, 'cancelled'), current];
+  const stage = version === 1 ? '准备独立工作目录' : '核对文件并保存成果';
+  return {
+    work: {
+      id: 'work_a',
+      title,
+      mode: 'demo',
+      state,
+      updatedAt: createdAt,
+      archivedAt: null,
+      latestRunId: current.id,
+    },
+    current,
+    history,
+    progress: [
+      ...Array.from({ length: 17 }, (_, i) => ({
+        label: '步骤 ' + (i + 1) + ' ' + goal.slice(0, 65),
+        status: 'complete',
+      })),
+      {
+        label: running ? stage : ready ? '已保存本次成果' : '工作结束',
+        status: running ? 'active' : ready ? 'complete' : 'error',
+      },
+    ],
+    actions: running ? ['cancel'] : ready ? ['accept', 'revise'] : ['revise'],
+    result: ready ? { summary: '换书会最终安排', outputs: [] } : null,
+    packageHash: null,
+    notice: null,
+  };
+}
+
+const test = base.extend({
+  studio: async ({ page }, runTest) => {
+    const directory = mkdtempSync(join(tmpdir(), 'workos-progress-'));
+    const service = await createApplication({
+      port: 0,
+      databasePath: join(directory, 'studio.sqlite'),
+      staticDir: resolve('apps/web/dist'),
+    });
+    const studio = {
+      selected: detail('running'),
+      busy: true,
+      posts: [],
+      origin: service.origin,
+      open: () => page.goto(service.origin + '/?work=work_a'),
+      cancel: () => page.getByRole('button', { name: '停止工作' }),
+      hold: Promise.withResolvers(),
+      response: { json: detail('cancelled') },
+      offline: false,
+    };
+    await page.route(/\/api\/works(?:\/|$|\?)/, async (route) => {
+      const { selected, busy } = studio;
+      if (route.request().method() === 'POST') {
+        studio.posts.push(route.request().postDataJSON());
+        await studio.hold.promise;
+        return studio.response ? route.fulfill(studio.response) : route.abort();
+      }
+      if (studio.offline) return route.abort();
+      const list = {
+        works: [selected.work],
+        busy,
+        activeWorkId: busy ? selected.work.id : null,
+        examples: [],
+      };
+      return route.fulfill({ json: route.request().url().endsWith('/works') ? list : selected });
+    });
+    try {
+      await runTest(studio);
+    } finally {
+      studio.hold.resolve();
+      await page.close();
+      await service.close();
+    }
+  },
+});
+
+test('the current stage and stop stay above long requests and step history', async ({ page, studio }) => {
+  await page.setViewportSize({ width: 320, height: 684 });
+  studio.selected = detail('running', 2);
+  await studio.open();
+  await expect(page.getByText('核对文件并保存成果')).toBeInViewport({ ratio: 1 });
+  await expect(studio.cancel()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('正在准备成果')).toHaveCount(0);
+  const earlier = page.getByText(/^步骤 1 /);
+  await expect(earlier).toBeHidden();
+  await page.locator('summary').filter({ hasText: '步骤' }).press('Enter');
+  await expect(earlier).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test('a late stop receipt cannot replace the second run or announce a stop on it', async ({
+  page,
+  studio,
+}) => {
+  await studio.open();
+  await studio.cancel().click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  studio.selected = detail('running', 2);
+  const currentStage = page.getByText('核对文件并保存成果');
+  await expect(currentStage).toBeVisible();
+  await expect(studio.cancel()).toBeEnabled();
+  await expect(page.getByRole('main')).not.toContainText('等待停止确认');
+  const resumed = page.waitForRequest('**/api/works');
+  studio.offline = true;
+  studio.hold.resolve();
+  await resumed;
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(currentStage).toBeVisible();
+  studio.offline = false;
+  await page.getByRole('button', { name: '重新读取' }).click();
+  await expect(studio.cancel()).toBeEnabled();
+  await expect(page.getByRole('main')).not.toContainText(/已请求停止|等待停止确认/);
+  expect(studio.posts.map((item) => item.runId)).toEqual(['run_1']);
+});
+
+test('natural completion wins a delayed stop conflict without a stale error', async ({ page, studio }) => {
+  await studio.open();
+  studio.response = {
+    status: 409,
+    json: { code: 'WORK_ACTION_UNAVAILABLE', message: '请刷新后查看可用操作' },
+  };
+  await studio.cancel().click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  studio.selected = detail('ready');
+  studio.busy = false;
+  const accept = page.getByRole('button', { name: '确认演示' });
+  await expect(accept).toBeVisible();
+  const response = page.waitForResponse('**/cancel');
+  studio.hold.resolve();
+  expect((await response).status()).toBe(409);
+  await expect(accept).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('main')).not.toContainText(/已停止|等待停止确认/);
+});
+
+test('stop is single-flight and waits for the service to confirm a terminal state', async ({
+  page,
+  studio,
+}) => {
+  await studio.open();
+  studio.response = { json: studio.selected };
+  await studio.cancel().press('Enter');
+  await expect(studio.cancel()).toBeDisabled();
+  await page.keyboard.press('Enter');
+  const waiting = page.getByText(/等待停止确认/);
+  await expect(waiting).toBeVisible();
+  const response = page.waitForResponse('**/cancel');
+  studio.hold.resolve();
+  await response;
+  await expect(studio.cancel()).toBeDisabled();
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole('main')).not.toContainText('已停止');
+  studio.selected = detail('cancelled');
+  studio.busy = false;
+  await expect(page.getByRole('button', { name: '继续修改' })).toBeEnabled();
+  await expect(waiting).toBeHidden();
+  expect(studio.posts).toHaveLength(1);
+});
+
+test('a dropped stop is retryable on the same run only after reconnecting', async ({ page, studio }) => {
+  await studio.open();
+  studio.response = null;
+  await studio.cancel().click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  studio.offline = true;
+  studio.hold.resolve();
+  await expect(page.getByRole('button', { name: '重新读取' })).toBeVisible();
+  await expect(studio.cancel()).toBeDisabled();
+  await expect(page.getByRole('main')).not.toContainText('已停止');
+  studio.offline = false;
+  await page.getByRole('button', { name: '重新读取' }).click();
+  await expect(page.getByRole('alert')).toContainText('停止请求未确认。可再次选择「停止工作」。');
+  await expect(page.getByRole('alert')).not.toContainText('无法连接本地服务');
+  await expect(studio.cancel()).toBeEnabled();
+  expect(studio.posts).toHaveLength(1);
+  studio.response = { json: detail('cancelled') };
+  await studio.cancel().click();
+  await expect.poll(() => studio.posts.length).toBe(2);
+  expect(studio.posts[1]).toEqual(studio.posts[0]);
+  studio.selected = detail('cancelled');
+  await expect(page.getByRole('button', { name: '继续修改' })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('unknown resources block starts until recovery, without an automatic retry', async ({
+  page,
+  studio,
+}) => {
+  studio.selected = {
+    ...detail('interrupted'),
+    actions: ['archive'],
+    notice: '本机资源仍被锁定。已有结果可以查看，等待资源检查后再继续。',
+  };
+  await page.goto(studio.origin);
+  await expect(page.getByRole('main')).toContainText('暂时不能开始新工作');
+  await page.getByRole('textbox', { name: '你想完成什么？' }).fill('新的活动目标');
+  await expect(page.getByRole('button', { name: '开始演示' })).toBeDisabled();
+  await page.keyboard.press('Control+Enter');
+  await page.getByRole('link', { name: '查看当前工作' }).click();
+  await expect(page.getByRole('main')).toContainText('本机资源仍被锁定');
+  const revise = page.getByRole('button', { name: '继续修改' });
+  await expect(revise).toHaveCount(0);
+  studio.selected = detail('interrupted');
+  studio.busy = false;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(revise).toBeEnabled();
+  await expect(page.getByRole('main')).not.toContainText('本机资源仍被锁定');
+  expect(studio.posts).toHaveLength(0);
+});
