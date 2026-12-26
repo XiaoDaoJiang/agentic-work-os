@@ -1,4 +1,7 @@
 apps/server/src/work-*.ts text eol=lf
+apps/server/src/codex-questions.ts text eol=lf
+tools/aw.mjs text eol=lf
+tools/evaluate-practices.mjs text eol=lf
 apps/server/test/work-*.test.mjs text eol=lf
 apps/web/src/studio* text eol=lf
 apps/web/src/appearance.tsx text eol=lf

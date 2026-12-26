@@ -210,7 +210,7 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
 const practiceRequest: PracticeTools['request'] = async (workId, command) => {
   const path = '/api/works/' + encodeURIComponent(workId) + '/practices';
   const signal = AbortSignal.timeout(30000);
-  return command ? post(path,command,signal) : json(path, {signal});
+  return command ? post(path, command, signal) : json(path, { signal });
 };
 
 function App() {
@@ -766,17 +766,7 @@ function App() {
                     works={list?.works ?? []}
                     index={organization.index}
                     read={json}
-                    write={async (path, body) =>
-                      json(path, {
-                        method: 'POST',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          'X-WorkOS-Session': (await openSession()).session_token,
-                        },
-                        signal: AbortSignal.timeout(30000),
-                        body: JSON.stringify(body),
-                      })
-                    }
+                    write={post}
                     refresh={organization.refresh}
                     frozen={refreshError || !!pending || current.current.id !== current.work.latestRunId}
                     navigate={navigate}
