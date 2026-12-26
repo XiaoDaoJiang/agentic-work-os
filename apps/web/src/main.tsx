@@ -172,7 +172,7 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     {view!=='变更' && <h3>交付物审核</h3>}
     {!context&&!readError&&<p role="status">正在读取本次审核与完整性…</p>}
     {readError&&<p data-testid="review-read-status" role="alert" className="error">当前审核与完整性无法确认，保留的记录已过期。暂停接受、拒绝与下载，等待读取恢复。{readError}</p>}
-    {context&&view==='变更'&&<>{context.diff!==null?<DiffViewer diff={context.diff} label="交付物审核 · 封存 Diff" review/>:<p className="warning">封存变更尚不可读取。</p>}</>}
+    {context&&view==='变更'&&<>{context.diff!==null?<DiffViewer diff={context.diff} label="最终变更 · 封存 Diff" review/>:<p className="warning">封存变更尚不可读取。</p>}</>}
     {context&&(view==='变更'||view==='交付')&&<PackageIdentity context={context}/>}
     {result&&result.outcome!=='passed'&&<p className="warning">验证未通过。请结合冻结目标与变更自行判断，接受不会把失败的验证改写为通过。</p>}
     {(view==='变更'||view==='验证')&&<VerificationOutput evidence={evidence} sealed readable={context?.diff!=null}/>}
