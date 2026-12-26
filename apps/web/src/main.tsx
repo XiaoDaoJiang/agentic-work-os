@@ -504,15 +504,17 @@ function App() {
   for (const candidate of runs) {
     if (!latestRunByTask.has(candidate.task_id)) latestRunByTask.set(candidate.task_id, candidate);
   }
+  const waiting = runs.filter(r => r.state === 'waiting_review');
+  const pendingReviews = new Set(waiting.map(r => r.task_id));
+  const taskStatus = (item: Task) => pendingReviews.has(item.id) ? 'review' : item.state;
   const visibleTasks = tasks.filter(item => (!repositoryFilter || item.repository_path === repositoryFilter)
     && item.goal.toLowerCase().includes(search.trim().toLowerCase())
-    && (!statusFilter || item.state === statusFilter || (statusFilter === 'blocked'
+    && (!statusFilter || taskStatus(item) === statusFilter || (statusFilter === 'blocked'
       && ['failed', 'interrupted'].includes(latestRunByTask.get(item.id)?.state ?? ''))));
 
   const active = runs.find(r => r.state === 'running');
   const executing = !!active || !!activeWorkId;
-  const waiting = runs.filter(r => r.state === 'waiting_review');
-  const taskWaiting = waiting.some(r => r.task_id === task?.id);
+  const taskWaiting = !!task && pendingReviews.has(task.id);
   const otherReviews = waiting.filter(r => r.id !== run?.id);
   const canStart = resourcesReady && !resourceLock && !executing && !taskWaiting && !busy && !saving && !dirty &&
     (mode !== 'real' || capabilities.real_execution);
@@ -641,7 +643,7 @@ function App() {
               onClick={() => { if (!busy) openAttempt(t.id, latest?.id); }}>
               <strong>{t.goal}</strong>
               <small id={`state-${t.id}`} className={issue ? 'task-issue' : undefined}>
-                {issue ?? (latest?.state === 'running' ? stateLabel(latest) : {ready:'待执行',review:'待审核',done:'已接受交付',blocked:'资源待核对'}[t.state])} · v{t.revision}
+                {issue ?? (latest?.state === 'running' ? stateLabel(latest) : {ready:'待执行',review:'待审核',done:'已接受交付',blocked:'资源待核对'}[taskStatus(t)])} · v{t.revision}
               </small>
               <code>{t.repository_path}</code>
             </button>;

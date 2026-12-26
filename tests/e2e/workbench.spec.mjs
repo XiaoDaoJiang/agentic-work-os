@@ -1001,6 +1001,37 @@ test('W1: a filtered-out review releases other tasks, blocks its own task and ke
   } finally {await f.close();}
 });
 
+for(const width of [1280,1440]) test('W1: two pending reviews of older revisions stay selectable at '+width, async({page},info)=>{
+  const f=await fixture(page);
+  const first=frozenRun(seededRuns[1],'one','waiting_review','review');
+  const second=frozenRun(seededRuns[2],'two','waiting_review','review');
+  f.state.runs=[first,second];
+  for (const run of f.state.runs) f.state.reviews[run.id]=sealedReview(run);
+  try {
+    await page.setViewportSize({width,height:width===1280?720:900});
+    await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${first.id}`);
+    const accept=page.getByRole('button',{name:'接受交付物',exact:true});
+    const start=page.getByRole('button',{name:'开始演示',exact:true});
+    await expect(accept).toBeEnabled();
+    await expect(start).toBeDisabled();
+    await page.getByLabel('任务状态',{exact:true}).selectOption('review');
+    await expect(taskButton(page,alpha.goal)).toBeVisible();
+    await expect(taskButton(page,beta.goal)).toBeVisible();
+    await page.getByRole('button',{name:/查看待审核 Run · Beta frozen goal/}).press('Enter');
+    await expect(page.getByTestId('run-id')).toHaveText(second.id);
+    await expect(accept).toBeEnabled();
+    await expect(start).toBeDisabled();
+    await page.screenshot({path:info.outputPath('waiting-pair.png')});
+    await page.getByRole('button',{name:/查看待审核 Run · Alpha first frozen goal/}).press('Enter');
+    await expect(page.getByTestId('run-id')).toHaveText(first.id);
+    f.state.runs[1]={...second,state:'running',phase:'agent',execution_mode:'mock'};
+    await expect(accept).toBeDisabled();
+    await expect(page.getByText('其他工作正在执行，结束后再处理这一版。')).toBeVisible();
+    expect(f.state.writes).toEqual([]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  } finally {await f.close();}
+});
+
 test('W1: dirty input can stay or be explicitly discarded without changing a frozen Run', async ({page}) => {
   const f = await fixture(page);
   try {

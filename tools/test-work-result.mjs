@@ -109,6 +109,75 @@ test('input materials stay outside the delivered files and reach the actual work
   assert.equal(Buffer.from(files[0].base64, 'base64').toString(), '上限五百元，含雨天预案');
 });
 
+test('separate tasks can wait for review together but cannot run during each other’s checks', async (t) => {
+  const { store, executor } = fixture(
+    t,
+    (run) =>
+      'console.log(JSON.stringify({type:"answer",text:' +
+      JSON.stringify(run.input_snapshot.task.goal) +
+      '}))',
+  );
+  const work = new WorkService(store, {}, executor, { canRun: () => true, examples: [] });
+  const start = (instruction) => work.create({ mode: 'codex', instruction, requestId: randomUUID() });
+  const ready = async ({ current, work: summary }) => {
+    await waitForFixture(
+      () => store.getRun(current.id).state !== 'running',
+      fixturePipelineBudget({ review: true }),
+      'work review',
+    );
+    const detail = await work.detail(summary.id);
+    assert.equal(detail.current.state, 'ready', store.getRun(current.id).terminal_reason);
+    return detail;
+  };
+  const first = await ready(await start('第一项'));
+  assert.equal(work.list().busy, false);
+  const pending = await start('第二项');
+  const request = { runId: first.current.id, packageHash: first.packageHash, requestId: randomUUID() };
+  const busy = await work.detail(first.work.id);
+  assert.equal(busy.result.summary, '第一项');
+  assert.deepEqual(busy.actions, []);
+  await assert.rejects(work.change(first.work.id, 'accept', request), { code: 'WORK_ACTION_UNAVAILABLE' });
+  assert.equal(store.getReviewDecision(first.current.id), null);
+  const second = await ready(pending);
+  assert.equal(work.list().works.filter((w) => w.state === 'ready').length, 2);
+  const [accepted, competing] = await Promise.allSettled([
+    work.change(first.work.id, 'accept', request),
+    (async () => {
+      await waitForFixture(() => store.resourceLock()?.run_id === first.current.id, 10000, 'acceptance lock');
+      assert.throws(() => store.reservePreparation(second.work.id, randomUUID()), { code: 'RESOURCE_HELD' });
+    })(),
+  ]);
+  if (accepted.status === 'rejected') throw accepted.reason;
+  if (competing.status === 'rejected') throw competing.reason;
+  assert.equal(accepted.value.current.state, 'accepted');
+  assert.equal((await work.detail(second.work.id)).current.state, 'ready');
+  const demo = store.createTask({
+    goal: '模拟',
+    definition_of_done: ['验证'],
+    repository_path: '/fixture',
+    verification_draft: { command: 'fixture', timeout_seconds: 20 },
+  });
+  const { run } = store.startRun(demo.id, {
+    execution_mode: 'mock',
+    scenario: 'success',
+    request_id: randomUUID(),
+  });
+  assert.deepEqual((await executor.reviewContext(second.current.id)).actions, []);
+  for (const cleanup of [true, false])
+    await assert.rejects(async () => executor.delivery(first.current.id, cleanup), { code: 'BUSY' });
+  store.finishRun(run.id, 'succeeded', 'complete', 'fixture');
+  await work.change(second.work.id, 'accept', {
+    runId: second.current.id,
+    packageHash: second.packageHash,
+    requestId: randomUUID(),
+  });
+  for (const detail of [first, second]) {
+    const proof = store.getReviewDecision(detail.current.id);
+    assert.equal(proof.decision, 'accept');
+    assert.equal(proof.change_package_sha256, detail.packageHash);
+  }
+});
+
 test('a pure answer is sealed and readable after cleanup, and corruption stops delivery', async (t) => {
   const { root, store, executor, execute, decide } = fixture(
     t,

@@ -98,6 +98,32 @@ const test = base.extend({
   },
 });
 
+for (const width of [1280, 1440])
+  test(
+    'a pending result allows a separate draft while a running task blocks it at ' + width,
+    async ({ page, studio }, info) => {
+      await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+      studio.selected = detail('ready');
+      studio.selected.work.mode = 'codex';
+      studio.busy = false;
+      await studio.open();
+      await expect(page.getByRole('button', { name: '验收成果' })).toBeEnabled();
+      await page.getByRole('link', { name: '新工作', exact: true }).press('Enter');
+      const input = page.locator('#instruction');
+      await input.fill('一项独立工作');
+      const start = page.getByRole('button', { name: '开始演示' });
+      await expect(start).toBeEnabled();
+      await page.screenshot({ path: info.outputPath('unblocked.png') });
+      studio.busy = true;
+      studio.selected = detail('running');
+      await page.reload();
+      await expect(input).toHaveValue('一项独立工作');
+      await expect(start).toBeDisabled();
+      await expect(page.getByText('已有工作在进行，结束后可以开始新工作。')).toBeVisible();
+      expect(studio.posts).toEqual([]);
+    },
+  );
+
 test('the current stage and stop stay above long requests and step history', async ({ page, studio }) => {
   await page.setViewportSize({ width: 320, height: 684 });
   studio.selected = detail('running', 2);
