@@ -1,0 +1,282 @@
+{
+  "fixture": "虚构案例，时刻为示例，非生产事件",
+  "demoAccess": {
+    "visibleTitles": [ "W-24", "W-25" ],
+    "readableResults": [ "R-invite-v1", "R-budget-v2", "R-venue-v1", "R-invite-v3" ]
+  },
+  "works": [
+    {
+      "id": "W-20",
+      "title": "星光放映夜",
+      "project": "社区活动",
+      "parentId": null,
+      "folders": [ "活动资料" ],
+      "tags": [ "策划" ],
+      "goal": "筹备两场周末社区放映。"
+    },
+    {
+      "id": "W-21",
+      "title": "核对场地与容量",
+      "project": "社区活动",
+      "parentId": "W-20",
+      "folders": [ "活动资料" ],
+      "tags": [ "场地" ],
+      "goal": "核实每场人数和备用场地。"
+    },
+    {
+      "id": "W-22",
+      "title": "准备宣传材料",
+      "project": "社区活动",
+      "parentId": "W-20",
+      "folders": [ "设计稿" ],
+      "tags": [ "宣传" ],
+      "goal": "对外传达放映时间和遇雨安排。"
+    },
+    {
+      "id": "W-24",
+      "title": "写雨天版活动邀请",
+      "project": "社区活动",
+      "parentId": "W-22",
+      "folders": [ "活动资料", "设计稿" ],
+      "tags": [ "文字", "宣传" ],
+      "goal": "给邻居写一段简短邀请，写清两场时间和雨天安排。"
+    },
+    {
+      "id": "W-25",
+      "title": "制作活动海报",
+      "project": "社区活动",
+      "parentId": "W-22",
+      "folders": [ "设计稿" ],
+      "tags": [ "设计", "宣传" ],
+      "goal": "为放映夜准备竖版海报。"
+    },
+    {
+      "id": "W-23",
+      "title": "核算活动预算",
+      "project": "社区活动",
+      "parentId": "W-20",
+      "folders": [ "活动资料" ],
+      "tags": [ "费用" ],
+      "goal": "在 500 元内完成，两场合计不超出预算。"
+    },
+    {
+      "id": "W-31",
+      "title": "上月设备报价",
+      "project": "采购记录",
+      "parentId": null,
+      "folders": [ "供应商" ],
+      "tags": [ "费用" ],
+      "goal": "汇总三份设备报价。"
+    },
+    {
+      "id": "W-40",
+      "title": "整理研发周报",
+      "project": "每周回顾",
+      "parentId": null,
+      "folders": [],
+      "tags": [ "文字" ],
+      "goal": "列出已完成事项及其证据。"
+    }
+  ],
+  "references": [
+    {
+      "from": "W-24",
+      "to": "W-23",
+      "resultRef": "R-budget-v2",
+      "label": "参考预算"
+    },
+    {
+      "from": "W-25",
+      "to": "W-23",
+      "resultRef": "R-budget-v2",
+      "label": "参考预算"
+    },
+    {
+      "from": "W-24",
+      "to": "W-21",
+      "resultRef": "R-venue-v1",
+      "label": "场地依据"
+    },
+    {
+      "from": "W-23",
+      "to": "W-31",
+      "resultRef": "R-quote-v1",
+      "label": "参考报价"
+    }
+  ],
+  "snapshot": {
+    "workId": "W-24",
+    "attemptId": "A-24-3",
+    "revision": 3,
+    "ref": "input-24-3",
+    "instruction": "基于第一版补上雨天安排。",
+    "requirements": [ "每场限 30 人", "不新增开销", "最多 120 字" ],
+    "decisions": [ "两场都在 19:00 开始" ],
+    "baseResult": "R-invite-v1",
+    "references": [ "R-invite-v1", "R-budget-v2", "R-venue-v1" ]
+  },
+  "results": [
+    {
+      "id": "R-invite-v1",
+      "workId": "W-24",
+      "title": "最初的邀请",
+      "text": "周六和周日 19:00，来社区庭院一起看电影。每场限 30 人。"
+    },
+    {
+      "id": "R-budget-v2",
+      "workId": "W-23",
+      "title": "已确认的预算 · 第二版",
+      "text": "设备 320 元，物料 140 元，合计 460 元。无额外场地预算。"
+    },
+    {
+      "id": "R-budget-v3",
+      "workId": "W-23",
+      "title": "预算试算 · 第三版",
+      "text": "增加雨棚后合计 620 元，尚未确认。"
+    },
+    {
+      "id": "R-venue-v1",
+      "workId": "W-21",
+      "title": "场地确认 · 第一版",
+      "text": "社区庭院和一楼活动室各能容纳 30 人，活动室不另收费。"
+    },
+    {
+      "id": "R-quote-v1",
+      "workId": "W-31",
+      "title": "设备报价 · 第一版",
+      "text": "上月设备报价 320 元。"
+    },
+    {
+      "id": "R-invite-v3",
+      "workId": "W-24",
+      "title": "雨天版邀请 · 第三版",
+      "text": "邻居们，周六、周日 19:00，来社区庭院一起看电影吧！每场限 30 人。下雨就移到一楼活动室，时间不变。"
+    }
+  ],
+  "answers": [
+    {
+      "id": "q-11",
+      "attemptId": "A-24-3",
+      "text": "遇雨改到一楼活动室，不延后。",
+      "scope": "this-attempt"
+    }
+  ],
+  "trace": [
+    {
+      "v": 1,
+      "id": "e1",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 1,
+      "at": "2026-12-26T10:00:00+08:00",
+      "kind": "attempt.started",
+      "source": "workbench",
+      "ref": "input-24-3",
+      "summary": "开始改写活动邀请"
+    },
+    {
+      "v": 1,
+      "id": "e2",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 2,
+      "at": "2026-12-26T10:01:00+08:00",
+      "kind": "milestone",
+      "source": "agent",
+      "summary": "已核对预算第二版和第一版邀请函"
+    },
+    {
+      "v": 1,
+      "id": "e3",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 3,
+      "at": "2026-12-26T10:02:00+08:00",
+      "kind": "question.opened",
+      "source": "adapter",
+      "ref": "q-11",
+      "summary": "雨天移至活动室，还是延期？",
+      "blocking": true
+    },
+    {
+      "v": 1,
+      "id": "e4",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 4,
+      "at": "2026-12-26T10:03:00+08:00",
+      "kind": "question.closed",
+      "source": "adapter",
+      "ref": "q-11",
+      "summary": "已收到场地选择",
+      "replyTo": "e3",
+      "outcome": "answered"
+    },
+    {
+      "v": 1,
+      "id": "e5",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 5,
+      "at": "2026-12-26T10:04:00+08:00",
+      "kind": "permission.opened",
+      "source": "adapter",
+      "ref": "req-5",
+      "summary": "请求在活动资料目录中改写邀请函",
+      "blocking": true
+    },
+    {
+      "v": 1,
+      "id": "e6",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 6,
+      "at": "2026-12-26T10:05:00+08:00",
+      "kind": "permission.closed",
+      "source": "adapter",
+      "ref": "req-5",
+      "summary": "未授权修改共享文件，继续在执行副本中准备草稿",
+      "replyTo": "e5",
+      "outcome": "denied"
+    },
+    {
+      "v": 1,
+      "id": "e7",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 7,
+      "at": "2026-12-26T10:06:00+08:00",
+      "kind": "result.sealed",
+      "source": "executor",
+      "ref": "R-invite-v3",
+      "summary": "邀请函第三版已保存"
+    },
+    {
+      "v": 1,
+      "id": "e8",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 8,
+      "at": "2026-12-26T10:07:00+08:00",
+      "kind": "execution.ended",
+      "source": "executor",
+      "summary": "本次处理结束，执行资源已释放",
+      "outcome": "success",
+      "resources": "released"
+    },
+    {
+      "v": 1,
+      "id": "e9",
+      "workId": "W-24",
+      "attemptId": "A-24-3",
+      "seq": 9,
+      "at": "2026-12-27T09:20:00+08:00",
+      "kind": "review.decided",
+      "source": "workbench",
+      "ref": "decision-24-3",
+      "summary": "用户接受邀请函第三版",
+      "outcome": "accepted",
+      "resultRef": "R-invite-v3"
+    }
+  ]
+}

@@ -4,6 +4,8 @@
 
 执行 `npm run spec` 验证普通工作。最新取舍见[连续工作与版本验收](../plans/2026-12-26-work-continuity.md)，前一轮见[内核与 PC 工作流程结对复审](../plans/2026-12-26-paired-mvp/README.md)。提交前按[开发与质量标准](../development-quality.md)选择检查。
 
+第二阶段的[工作交接设计](../plans/2026-12-26-workbench-v2/README.md)与[经验复用调研](../research/2026-12-26-mvp2-learning.md)供评议。本文所列在用版本和能力开放条件保持不变。
+
 以下为六个原始切片的范围和历史记录。
 
 > 更新：2026-10-30
