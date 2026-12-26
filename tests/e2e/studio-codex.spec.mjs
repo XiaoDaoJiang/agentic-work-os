@@ -108,7 +108,7 @@ test('a mixed brief delivers an original illustration and a plan with checkable 
     await button('本机 Codex').click();
     const brief = [
       '给虚构的「星光放映夜」设计海报和周末执行方案。请实际写出两个独立文件，用中文简要总结。',
-      'poster.svg：原创竖版矢量海报，题名为星光放映夜。用深蓝夜空、橙色放映机、星光和彩色山峦构图。文字可读，所有内容在画布内。纯 SVG，不用脚本、外链、图片和字体文件。',
+      'poster.svg：用基本图形、路径和文字直接画出所有元素。禁止任何引用，包括在同一文件内用 <use>、href 或 src 复用元素。原创竖版矢量海报，题名为星光放映夜。用深蓝夜空、橙色放映机、星光和彩色山峦构图。文字可读，所有内容在画布内。纯 SVG，不用脚本、外链、图片和字体文件。',
       'plan.md：社区两场试映分别有 18 人和 24 人，每场上限 30 人。计算合计观众和总上座率，须用阿拉伯数字和百分号。列出两场的进场、播放、退场和雨天安排，说明如何验证模拟观察。所有数据为虚构，不联网、不预订、不提交。',
     ].join('\n');
     await page.getByRole('textbox', { name: '你想完成什么？' }).fill(brief);
