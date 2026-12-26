@@ -11,7 +11,6 @@ import {
 export type Material = { name: string; mimeType: string; size: number; key: string };
 export type MaterialDraft = { files: Material[]; select: (files: Material[]) => void };
 
-// Only file descriptors stay in sessionStorage. Content is held until the draft and pending request are gone.
 const contents = new Map<string, string>();
 const byName = (name: string) => name.normalize().toLowerCase();
 
