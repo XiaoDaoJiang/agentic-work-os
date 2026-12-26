@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
   WorkAction,
+  WorkAttempt,
   WorkDetail,
   WorkInput,
   WorkList,
   WorkMode,
+  WorkResult,
   WorkState,
 } from '../../server/src/work-contract';
-import { ResultContent } from './studio-content';
+import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice } from './studio-content';
 import { readRoute, returnToWork, workHref } from './work-location';
 
@@ -575,22 +577,94 @@ const secondaryActions = {
   restore: '移出归档',
 } as const;
 
+function PreviousResult({
+  workId,
+  previous,
+  current,
+  navigate,
+}: {
+  workId: string;
+  previous: { attempt: WorkAttempt; version: number };
+  current: { attempt: WorkAttempt; version: number; result: WorkResult };
+  navigate: Navigate;
+}) {
+  const [response, setResponse] = useState<{ result: WorkResult | null } | { error: true }>();
+  const [retry, setRetry] = useState(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const previousId = previous.attempt.id;
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+    async function read() {
+      try {
+        const path = `/api/works/${encodeURIComponent(workId)}?runId=${encodeURIComponent(previousId)}`;
+        const reply = await fetch(path, { cache: 'no-store', signal });
+        if (!reply.ok) throw new Error('Previous result unavailable');
+        const detail: WorkDetail = await reply.json();
+        if (detail.work.id !== workId || detail.current.id !== previousId) {
+          throw new Error('Unexpected work or version');
+        }
+        if (!controller.signal.aborted) setResponse({ result: detail.result });
+      } catch {
+        if (!controller.signal.aborted) setResponse({ error: true });
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [workId, previousId, retry]);
+
+  return (
+    <div ref={panel} className="comparison-panel" role="region" aria-label="成果对照" tabIndex={-1}>
+      {!response ? (
+        <p className="comparison-message" role="status">
+          正在读取上一版成果…
+        </p>
+      ) : 'error' in response ? (
+        <div className="comparison-message">
+          <p role="status">暂时无法读取上一版成果。</p>
+          <button
+            type="button"
+            className="plain-link"
+            onClick={() => {
+              panel.current?.focus({ preventScroll: true });
+              setResponse(undefined);
+              setRetry((count) => count + 1);
+            }}
+          >
+            重新读取上一版
+          </button>
+        </div>
+      ) : (
+        <ResultComparison previous={{ ...previous, result: response.result }} current={current} />
+      )}
+      <Link href={workHref(workId, previousId)} navigate={navigate} className="plain-link comparison-open">
+        打开上一版成果 <Icon name="arrow" />
+      </Link>
+    </div>
+  );
+}
+
 export function WorkView({
   detail,
   navigate,
   pending,
   onAction,
   refreshError,
+  revision: draft,
+  onRevision,
 }: {
   detail: WorkDetail;
   navigate: Navigate;
   pending?: string;
   onAction: RunAction;
   refreshError: boolean;
+  revision?: string;
+  onRevision?: (draft: string) => void;
 }) {
   const { work, current, result, progress, history, notice, actions } = detail;
   const [editor, setEditor] = useState<'revise' | 'cleanup'>();
-  const [revision, setRevision] = useState('');
+  const [localDraft, setLocalDraft] = useState('');
+  const [compareOpen, setCompareOpen] = useState(false);
   const [openDownload, setOpenDownload] = useState(false);
   const reviseButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
@@ -599,7 +673,16 @@ export function WorkView({
   const busy = !!pending || refreshError;
   const can = (action: WorkAction) => actions.includes(action);
   const version = history.findIndex((attempt) => attempt.id === current.id) + 1;
-  const editing = editor === 'revise' && can('revise');
+  const canRevise = latest && can('revise');
+  const editing = editor === 'revise' && canRevise;
+  const revision = draft ?? localDraft;
+  const previous =
+    latest && result && version > 1
+      ? history
+          .slice(0, version - 1)
+          .reverse()
+          .find(({ state }) => state === 'ready' || state === 'accepted' || state === 'rejected')
+      : undefined;
 
   function closeRevision() {
     setEditor(undefined);
@@ -719,6 +802,25 @@ export function WorkView({
                 </div>
               )}
             </header>
+            {previous && result && (
+              <details
+                className="result-comparison"
+                onToggle={(event) => setCompareOpen(event.currentTarget.open)}
+              >
+                <summary>
+                  与上一版成果对照 <Icon name="down" />
+                </summary>
+                {compareOpen && (
+                  <PreviousResult
+                    key={previous.id}
+                    workId={work.id}
+                    previous={{ attempt: previous, version: history.indexOf(previous) + 1 }}
+                    current={{ attempt: current, version, result }}
+                    navigate={navigate}
+                  />
+                )}
+              </details>
+            )}
             {result ? (
               <ResultContent result={result} preferSummary={demo && version > 1} />
             ) : (
@@ -726,7 +828,7 @@ export function WorkView({
                 <Icon name={current.state === 'running' ? 'layers' : 'file'} />
                 <strong>{current.state === 'running' ? '正在准备成果' : '这次没有可读成果'}</strong>
                 {current.state === 'running' && <p>稍后可从「工作记录」回来查看。</p>}
-                {can('revise') && <p>选择「继续修改」，补充要求后再试。</p>}
+                {canRevise && <p>选择「继续修改」，补充要求后再试。</p>}
               </div>
             )}
           </section>
@@ -755,7 +857,7 @@ export function WorkView({
                 </button>
               ))}
               <div className="primary-actions">
-                {can('revise') && (
+                {canRevise && (
                   <button
                     ref={reviseButton}
                     type="button"
@@ -768,7 +870,7 @@ export function WorkView({
                     继续修改
                   </button>
                 )}
-                {can('accept') && (
+                {latest && can('accept') && (
                   <button
                     type="button"
                     className="button button-primary"
@@ -808,7 +910,7 @@ export function WorkView({
                 aria-keyshortcuts="Control+Enter Meta+Enter Escape"
                 placeholder="写下要调整或补充的地方…"
                 value={revision}
-                onChange={(event) => setRevision(event.target.value)}
+                onChange={(event) => (onRevision ?? setLocalDraft)(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape' && !pending && !event.nativeEvent.isComposing) closeRevision();
                   else submitShortcut(event);

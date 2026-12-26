@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { WorkResult } from '../../server/src/work-contract';
+import type { WorkAttempt, WorkResult } from '../../server/src/work-contract';
 
 const imageTypes = new Set([
   'image/png',
@@ -255,6 +255,95 @@ export function ResultContent({ result, preferSummary }: { result: WorkResult; p
           <p className="preview-message">请打开上方文件查看成果。</p>
         )}
       </div>
+    </>
+  );
+}
+
+function fileChanges(before: WorkResult, after: WorkResult) {
+  const previous = new Map(before.outputs.map((file) => [file.name, file]));
+  const current = new Set(after.outputs.map((file) => file.name));
+  const added = after.outputs.filter((file) => !previous.has(file.name));
+  const modified = after.outputs.filter((file) => {
+    const old = previous.get(file.name);
+    return old && (old.base64 !== file.base64 || old.mimeType !== file.mimeType);
+  });
+  const removed = before.outputs.filter((file) => !current.has(file.name));
+  return [
+    ...added.map((file) => ({ name: file.name, change: '新增' })),
+    ...modified.map((file) => ({ name: file.name, change: '修改' })),
+    ...removed.map((file) => ({ name: file.name, change: '移除' })),
+  ];
+}
+
+function changedLines(before: string, after: string) {
+  const oldLines = before.replace(/\r\n?/g, '\n').split('\n');
+  const newLines = after.replace(/\r\n?/g, '\n').split('\n');
+  let start = 0;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (start < oldEnd && start < newEnd && oldLines[start] === newLines[start]) start++;
+  if (start === oldEnd && start === newEnd) return;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  return [oldLines.slice(start, oldEnd).join('\n'), newLines.slice(start, newEnd).join('\n')];
+}
+
+export function ResultComparison({
+  previous,
+  current,
+}: {
+  previous: { attempt: WorkAttempt; version: number; result: WorkResult | null };
+  current: { attempt: WorkAttempt; version: number; result: WorkResult };
+}) {
+  const snippets = previous.result
+    ? changedLines(previous.result.summary, current.result.summary)
+    : undefined;
+  const files = previous.result ? fileChanges(previous.result, current.result) : [];
+  return (
+    <>
+      {previous.result && (
+        <div className="comparison-changes">
+          <p>{snippets ? '正文有变化' : '正文相同'}</p>
+          {files.length > 0 ? (
+            <ul aria-label="文件变化">
+              {files.map(({ name, change }) => (
+                <li key={name}>
+                  <strong>{change}</strong>
+                  <span>{name}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{current.result.outputs.length ? '文件相同' : '两版都没有文件'}</p>
+          )}
+        </div>
+      )}
+      <div className="comparison-columns">
+        {[previous, current].map(({ attempt, version }, index) => (
+          <div className="comparison-version" key={attempt.id}>
+            <h3>
+              第 {version} 次 · {index === 0 ? '上一版' : '最新版'}
+            </h3>
+            <p className="comparison-label">本次要求</p>
+            <p className="comparison-text">{attempt.instruction}</p>
+            {snippets && (
+              <>
+                <p className="comparison-label">正文片段</p>
+                <p className="comparison-text">
+                  {snippets[index]?.trim() ? snippets[index] : '本版没有对应片段。'}
+                </p>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      {!previous.result && (
+        <p className="comparison-message" role="status">
+          上一版没有可读成果，可以查看它的要求。
+        </p>
+      )}
     </>
   );
 }
