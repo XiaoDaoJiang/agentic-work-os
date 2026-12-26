@@ -162,6 +162,18 @@ export class WorkOrganization {
     if (this.db.prepare('SELECT 1 FROM work_organization WHERE parent_id=? AND project!=?').get(id, project))
       throw conflict('请先移出下级工作，再切换项目。');
   }
+  private revokeReferences(id: string) {
+    this.db
+      .prepare(`INSERT INTO work_organization(work_id,parent_id,project,tags_json,directories_json,revision)
+      SELECT neighbor,NULL,'','[]','[]',1 FROM (
+        SELECT from_work_id AS neighbor FROM work_references WHERE to_work_id=?
+        UNION
+        SELECT to_work_id AS neighbor FROM work_references WHERE from_work_id=?
+      ) WHERE true
+      ON CONFLICT(work_id) DO UPDATE SET revision=revision+1`)
+      .run(id, id);
+    this.db.prepare('DELETE FROM work_references WHERE from_work_id=? OR to_work_id=?').run(id, id);
+  }
   async update(id: string, raw: unknown) {
     const edit = parse(raw);
     if (edit.add) {
@@ -174,6 +186,7 @@ export class WorkOrganization {
       if (current.revision !== edit.revision) throw conflict('工作归属已有变化，请重新读取。');
       const { project, parentId, tags, directories } = edit.data ?? current;
       this.validate(id, parentId, project);
+      if (project !== current.project) this.revokeReferences(id);
       if (edit.reference) {
         const { workId, attemptId } = edit.reference;
         if (edit.add) {

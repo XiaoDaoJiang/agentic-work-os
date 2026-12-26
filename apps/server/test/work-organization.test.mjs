@@ -167,6 +167,49 @@ test('W7 W8 references pin a specific readable version, explicitly permit cross 
   assert.deepEqual((await request(path, { revision: 1, remove: ref })).references, []);
 });
 
+for (const side of ['source', 'target']) {
+  test(
+    'W7 a project round trip revokes both directions and invalidates stale neighbors: ' + side,
+    async (t) => {
+      const { start, request, create } = setup(t);
+      const app = await start();
+      const source = await create('活动通知');
+      const target = await create('经费说明');
+      const ids = [source.work.id, target.work.id];
+      const path = (id) => '/works/' + id + '/organization';
+      const [from, to] = ids.map(path);
+      const move = (url, project, revision, status = 200) =>
+        request(url, { project, revision, tags: [], directories: [], parentId: null }, status);
+      await move(from, '策划', 0);
+      await move(to, '财务', 0);
+      const add = { workId: target.work.id, attemptId: target.current.id };
+      await request(from, { revision: 1, add, allowCrossProject: true });
+      const before = ids.map((id) => app.store.getTask(id));
+      const changeSource = side === 'source';
+      const changed = changeSource ? from : to;
+      const adjacent = changeSource ? to : from;
+      const other = await request(adjacent);
+      const revision = (await request(changed)).revision;
+      await move(changed, '采购', revision);
+      await move(changed, changeSource ? '策划' : '财务', revision + 1);
+      await app.close();
+      const next = await start();
+      assert.deepEqual((await request(from)).references, []);
+      assert.deepEqual((await request(to)).backlinks, []);
+      assert.deepEqual(
+        ids.map((id) => next.store.getTask(id)),
+        before,
+      );
+      assert.equal((await request(adjacent)).revision, other.revision + 1);
+      await move(adjacent, other.project, other.revision, 409);
+      const current = (await request(from)).revision;
+      await request(from, { revision: current, add }, 409);
+      const restored = await request(from, { revision: current, add, allowCrossProject: true });
+      assert.equal(restored.references[0].attemptId, add.attemptId);
+    },
+  );
+}
+
 test('W2 W5 W6 W7 practices need a deliberate choice, a readable source and the same project', async (t) => {
   const { start, request, create } = setup(t);
   const app = await start();
