@@ -19,8 +19,8 @@ async function main() {
   if (fromFile && promptHash(prompt) !== input.promptHash) throw new Error('Work input changed');
   codexInvocation(input.cwd, prompt, input.model, input.executable);
   let protocolWarning = false;
-  const rejectProtocol = () => { protocolWarning = true; process.exitCode = 1; };
   const abort=new AbortController();
+  const rejectProtocol = () => { protocolWarning = true; process.exitCode = 1; abort.abort(); };
   const questions=await codexQuestions(input.interactionId,abort);
   const provider = createCodexAppServer({ defaultSettings: {
     codexPath: input.executable, cwd: input.cwd, threadMode: 'stateless',

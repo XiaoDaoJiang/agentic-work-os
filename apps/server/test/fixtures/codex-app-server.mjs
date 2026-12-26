@@ -71,8 +71,10 @@ readline.createInterface({ input: process.stdin }).on('close', () => { closeAfte
     send({ id: message.id, result: { turn: turn('inProgress') } });
     send({ method: 'turn/started', params: { threadId: 'thread-fixture', turn: turn('inProgress') } });
     if (model === 'crash') return process.exit(7);
-    if (model === 'questions' || model === 'secret') {
+    if (['questions','secret','wrong-thread','wrong-turn'].includes(model)) {
       const params = { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'same-item' };
+      if (model === 'wrong-thread') params.threadId='other-thread';
+      if (model === 'wrong-turn') params.turnId='ended-turn';
       send({id:'site',method:'item/tool/requestUserInput',params:{...params,isBlocking:true,questions:[
         {id:'where',header:'地点',question:'雨天去哪里？',isSecret:false,isOther:false,options:[{label:'室内',description:'有顶棚'},{label:'改期',description:'下周举行'}]},
         {id:'when',header:'时间',question:model === 'secret'?'不可显示的合成问题':'几点开始？',isSecret:model === 'secret',isOther:true,options:null}
@@ -90,7 +92,7 @@ readline.createInterface({ input: process.stdin }).on('close', () => { closeAfte
     else setTimeout(finish, 30);
   }
   if (message.id === 'approval' && message.result) { writeFileSync('approval.json', JSON.stringify(message.result)); finish(); }
-  if (model === 'questions' && ['site',2,'approve'].includes(message.id) && message.result) {
+  if (['questions','wrong-thread','wrong-turn'].includes(model) && ['site',2,'approve'].includes(message.id) && message.result) {
     const requestId=message.id;
     send({method:'serverRequest/resolved',params:{threadId:'wrong-thread',requestId}});
     setTimeout(()=>{

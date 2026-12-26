@@ -28,44 +28,67 @@ export function questionPrompt(questions: unknown[]): WorkPrompt | undefined {
 }
 
 type NativeRequest = { id: unknown; params: { threadId: string; turnId: string } };
-type ReplyHandler = (response: WorkReply) => void;
+type ReplyHandler = (response?: WorkReply) => void;
 
 export async function codexQuestions(channel: string | undefined, abort: AbortController) {
   const socket = channel ? createConnection(interactionPipe(channel)) : undefined;
   if (socket) await once(socket, 'connect');
   const callbacks = new Map<string, ReplyHandler>();
-  const routed = new Map<string, string>();
+  const routed = new Map<string, string | null>();
   const key = (thread: unknown, id: unknown) => JSON.stringify([thread, id]);
   let finished = false;
 
-  function stop(): Promise<never> {
+  function close() {
+    if (finished) return;
+    finished = true;
+    for (const resolve of callbacks.values()) resolve();
+    callbacks.clear();
+    routed.clear();
+    socket?.end();
+  }
+  abort.signal.addEventListener('abort', close, { once: true });
+  function stop() {
     abort.abort();
-    // Rejecting a provider callback would send an empty answer as its built-in fallback.
-    return new Promise<never>(() => {});
+    return undefined;
   }
   if (socket) {
     socket.on('close', () => {
-      if (!finished) abort.abort();
+      if (!finished) stop();
     });
     receiveLines(socket, (msg) => {
       if (!object(msg) || typeof msg.id !== 'string') return;
       const callback = callbacks.get(msg.id);
       if (!callback) return;
       callbacks.delete(msg.id);
-      if (typeof msg.runId !== 'string') return;
+      if (typeof msg.runId !== 'string') {
+        callback();
+        stop();
+        return;
+      }
       if (msg.decision === 'decline') callback({ runId: msg.runId, id: msg.id, decision: 'decline' });
       else if (Array.isArray(msg.answers) && msg.answers.every((value) => typeof value === 'string'))
         callback({ runId: msg.runId, id: msg.id, answers: msg.answers });
-      else abort.abort();
+      else {
+        callback();
+        stop();
+      }
     });
   }
 
   function ask(req: NativeRequest, prompt: WorkPrompt, blocking: boolean) {
     const address = key(req.params.threadId, req.id);
-    if (!socket?.writable || !req.params.threadId || !req.params.turnId || routed.has(address)) return stop();
+    if (
+      abort.signal.aborted ||
+      finished ||
+      !socket?.writable ||
+      !req.params.threadId ||
+      !req.params.turnId ||
+      routed.has(address)
+    )
+      return stop();
     const id = randomUUID();
     routed.set(address, id);
-    return new Promise<WorkReply>((resolve) => {
+    return new Promise<WorkReply | undefined>((resolve) => {
       callbacks.set(id, resolve);
       const record: WorkInteraction = { ...prompt, blocking, id, state: 'pending' };
       socket.write(JSON.stringify(record) + '\n');
@@ -90,6 +113,7 @@ export async function codexQuestions(channel: string | undefined, abort: AbortCo
       )
         return stop();
       const response = await ask(request, prompt, !('isBlocking' in params) || params.isBlocking !== false);
+      if (!response) return;
       if (!('answers' in response)) return stop();
       return { answers: Object.fromEntries(ids.map((id, i) => [id, { answers: [response.answers[i]] }])) };
     },
@@ -105,13 +129,11 @@ export async function codexQuestions(channel: string | undefined, abort: AbortCo
       const address = key(params.threadId, params.requestId);
       const id = routed.get(address);
       if (!id) return;
-      routed.delete(address);
+      routed.set(address, null);
+      callbacks.get(id)?.();
       callbacks.delete(id);
       socket?.write(JSON.stringify({ id, resolved: true }) + '\n');
     },
-    close() {
-      finished = true;
-      socket?.end();
-    },
+    close,
   };
 }

@@ -187,3 +187,64 @@ test('connection loss expires pending requests and late replies cannot reach a r
   bridge.close('run_2');
   assert.equal(events.length, 4);
 });
+
+for (const mode of ['wrong-thread', 'wrong-turn']) {
+  test('out-of-scope native questions never issue replies or approvals: ' + mode, async (t) => {
+    const { WorkInteractions } = await import('../dist/work-interactions.js');
+    const channel = randomUUID();
+    const events = [];
+    const bridge = new WorkInteractions((...event) => events.push(event));
+    await bridge.open('work_synthetic', 'foreign', channel);
+    t.after(() => bridge.close('foreign'));
+    const child = await launch(t, mode, channel);
+    const [code] = await child.closed;
+    assert.deepEqual(events, []);
+    assert.deepEqual(
+      child.rpc().filter((m) => ['site', 2, 'approve'].includes(m.id) && m.result),
+      [],
+    );
+    assert.equal(code, 1);
+  });
+}
+test('a reused native id is rejected and a withdrawn request settles without answering', async (t) => {
+  const { WorkInteractions } = await import('../dist/work-interactions.js');
+  const { codexQuestions } = await import('../dist/codex-questions.js');
+  const channel = randomUUID(),
+    events = [];
+  const bridge = new WorkInteractions((run, type, fact) => events.push({ run, type, fact }));
+  await bridge.open('work', 'current', channel);
+  const abort = new AbortController();
+  const driver = await codexQuestions(channel, abort);
+  t.after(() => {
+    driver.close();
+    bridge.close('current');
+  });
+  const ask = (id) =>
+    driver.handlers.onToolRequestUserInput({
+      id,
+      params: {
+        threadId: 't',
+        turnId: 'a',
+        itemId: 'i',
+        questions: [{ id: 'q', question: '模拟问题', isSecret: false, isOther: true, options: null }],
+      },
+    });
+  const request = ask(1);
+  for (let i = 0; i < 100 && !bridge.view('current')?.requests.length; i++) await wait(10);
+  bridge.respond('work', { id: bridge.view('current').requests[0].id, runId: 'current', answers: ['室内'] });
+  assert.deepEqual(await request, { answers: { q: { answers: ['室内'] } } });
+  driver.resolved({ threadId: 't', requestId: 1 });
+  const withdrawal = ask(2);
+  for (let i = 0; i < 100 && events.length < 3; i++) await wait(10);
+  driver.resolved({ threadId: 't', requestId: 2 });
+  assert.equal(await Promise.race([withdrawal, wait(500, 'timeout')]), undefined);
+  for (let i = 0; i < 100 && events.length < 4; i++) await wait(10);
+  assert.equal(events[3].fact.outcome, 'withdrawn');
+  const reused = ask(1);
+  driver.resolved({ threadId: 't', requestId: 1 });
+  assert.equal(await Promise.race([reused, wait(500, 'timeout')]), undefined);
+  assert.equal(abort.signal.aborted, true);
+  assert.equal(events.length, 4);
+  for (let i = 0; i < 100 && bridge.view('current'); i++) await wait(10);
+  assert.equal(bridge.view('current'), undefined);
+});
