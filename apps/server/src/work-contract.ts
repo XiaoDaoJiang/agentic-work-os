@@ -43,6 +43,7 @@ export interface WorkResult {
 
 export interface WorkSummary {
   id: string;
+  pendingRequests?: { questions: number; permissions: number };
   title: string;
   distinction?: string;
   mode: WorkMode;

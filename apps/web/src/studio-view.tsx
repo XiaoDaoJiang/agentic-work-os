@@ -210,6 +210,17 @@ function workGroup(work: WorkSummary) {
   return '其他';
 }
 
+function pendingLabel(work: WorkSummary) {
+  const counts = work.pendingRequests;
+  if (!counts) return '';
+  return [counts.questions && '等我回答', counts.permissions && '等我授权'].filter(Boolean).join(' · ');
+}
+
+function recordStatus(work: WorkSummary) {
+  const label = pendingLabel(work);
+  return label ? <span className="work-state state-ready">{label}</span> : status(work.state, work.mode);
+}
+
 function FindWork({
   works,
   current,
@@ -274,9 +285,12 @@ function FindWork({
   }, [term]);
   const hits = lookup?.term === term ? lookup?.hits : undefined;
   const words = term?.split(/\s+/);
+  const needsAttention = (work: WorkSummary) => workGroup(work) === '需处理' || !!work.pendingRequests;
+  const attention = works?.filter(needsAttention).length ?? 0;
   const matches = words
     ? works?.filter((work) => {
-        if (filter !== '全部' && workGroup(work) !== filter) return false;
+        if (filter !== '全部' && !(filter === '需处理' ? needsAttention(work) : workGroup(work) === filter))
+          return false;
         if (!words[0]) return true;
         const org = index.get(work.id);
         const text = [
@@ -287,6 +301,7 @@ function FindWork({
           pathOf(work.id, index, titles),
           work.distinction,
           stateLabel(work.state, work.mode),
+          pendingLabel(work),
           work.state === 'ready' ? decisionPrompt(work.mode) : '',
           work.mode === 'demo' ? '演示' : '本机 Codex',
           work.archivedAt ? '已归档' : '',
@@ -345,6 +360,21 @@ function FindWork({
         <span>工作记录</span>
         <kbd aria-hidden="true">{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
       </button>
+      {attention > 0 && (
+        <button
+          type="button"
+          className="nav-item attention-entry"
+          aria-haspopup="dialog"
+          onClick={() => {
+            dialog.current?.showModal();
+            search('', '需处理');
+          }}
+        >
+          <Icon name="work" />
+          <span>待我处理</span>
+          <strong>{attention}</strong>
+        </button>
+      )}
       <dialog
         ref={dialog}
         className="work-finder"
@@ -415,7 +445,7 @@ function FindWork({
                       {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
                   </span>
-                  {status(work.state, work.mode)}
+                  {recordStatus(work)}
                 </Link>
               </div>
             </div>
@@ -545,7 +575,7 @@ export const Sidebar = memo(function Sidebar({
                   <Distinction work={work} />
                   <span className="record-meta">
                     {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
-                    {status(work.state, work.mode)}
+                    {recordStatus(work)}
                   </span>
                 </Link>
               </div>

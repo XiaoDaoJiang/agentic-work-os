@@ -60,6 +60,14 @@ for (const width of [1440, 1280]) {
         await page.goto(app.origin + '/?work=' + task.task_id);
         const site = page.getByRole('combobox', { name: '雨天去哪里？' });
         await expect(site).toBeVisible({ timeout: 5000 });
+        const sidebar = page.getByRole('navigation', { name: '工作记录' });
+        await expect(sidebar).toContainText('等我回答', { timeout: 4500 });
+        await expect(sidebar).toContainText('等我授权');
+        const workList = await (await page.request.get(app.origin + '/api/works')).json();
+        expect(JSON.stringify(workList)).not.toMatch(/雨天去哪里|unrelated-path|最多多少字/);
+        await page.getByRole('button', { name: /待我处理/ }).click();
+        await expect(page.getByRole('dialog', { name: '查找工作' })).toContainText('等我回答');
+        await page.keyboard.press('Escape');
         await expect(page.getByText('无需等待此答复', { exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: '停止工作' })).toBeVisible();
         await expect(page.getByRole('button', { name: '验收成果' })).toHaveCount(0);

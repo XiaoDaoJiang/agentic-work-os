@@ -688,6 +688,15 @@ kbd {
 .running-note[open] {
   padding-bottom: 12px;
 }
+.attention-entry strong {
+  margin-left: auto;
+  font-size: 12px;
+  min-width: 20px;
+  text-align: center;
+  color: var(--accent);
+  background: var(--accent-tint);
+  border-radius: 5px;
+}
 .running-note label {
   display: block;
   margin: 6px 12px;

@@ -132,7 +132,18 @@ export async function createApplication(options: ApplicationOptions) {
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
     if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
     if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
-    if (path === '/api/works' && method === 'GET') { send(res, 200, works.list()); return; }
+    if (path === '/api/works' && method === 'GET') {
+      const list = works.list();
+      const current = list.works.find(w => w.id === list.activeWorkId);
+      if (current) {
+        const pending = realExecutor.interactions.view(current.latestRunId)?.requests.filter(r => r.state === 'pending');
+        if (pending?.length) {
+          const questions = pending.filter(r => r.kind === 'question').length;
+          current.pendingRequests = {questions, permissions:pending.length-questions};
+        }
+      }
+      send(res, 200, list); return;
+    }
     if (path === '/api/work-organization' && method === 'GET') { send(res, 200, organization.list()); return; }
     if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
