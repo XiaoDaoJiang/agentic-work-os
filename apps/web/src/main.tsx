@@ -241,6 +241,9 @@ function ReviewPanel({run,evidence,review,view,onChanged,resourcesReady,resource
     <details><summary>封存身份与上次重放检查</summary><p className="hint">普通刷新只检查封存对象。接受和下载会重新检查当前漂移并重放。</p><pre>{JSON.stringify({package:context?.package,last_check:context?.last_check},null,2)}</pre></details>
   </section>;
 }
+// Let the previous run's diagnostics finish without applying them to a new
+// selection. Reopening that run or entering its terminal state waits for drain.
+const pendingDetails = new Set<string>();
 function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLock }: { run?: Run; onCancel: () => Promise<string>; busy: boolean; onChanged:(run:Run)=>void;resourcesReady:boolean;resourceLock:ResourceLock }) {
   const [cancelStatus, setCancelStatus] = useState('');
   const [logs, setLogs] = useState<RunLog[]>([]); const [evidence,setEvidence]=useState<RunEvidence|null>(null); const [error, setError] = useState('');
@@ -261,11 +264,15 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     let logsComplete = false;
     const path = `/api/runs/${runId}`;
     return pollVisible(async signal => {
-      const [history, entries, proof] = await Promise.all([
-        get<unknown>(path + '/facts', signal),
-        logsComplete ? [] : get<RunLog[]>(path + '/logs?after=' + cursor.current, signal),
-        get<RunEvidence>(path + '/evidence', signal),
-      ]);
+      if (pendingDetails.has(runId)) return 300;
+      const batch = [
+        get<unknown>(path + '/facts'),
+        logsComplete ? [] : get<RunLog[]>(path + '/logs?after=' + cursor.current),
+        get<RunEvidence>(path + '/evidence'),
+      ] as const;
+      pendingDetails.add(runId);
+      void Promise.allSettled(batch).then(() => pendingDetails.delete(runId));
+      const [history, entries, proof] = await Promise.all(batch);
       if (signal.aborted) return;
       if (entries.length) {
         cursor.current = entries.at(-1)!.sequence;
