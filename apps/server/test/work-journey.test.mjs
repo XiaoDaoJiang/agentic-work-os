@@ -78,4 +78,15 @@ test('a short request can be revised and archived with both results readable aft
   assert.deepEqual((await request(path + '?runId=' + first.current.id)).result, first.result);
   assert.equal(app.store.getReviewDecision(second.current.id), null);
   assert.notEqual(app.store.getTask(work.id).state, 'done');
+
+  const long = await request('/works', {
+    mode: 'demo',
+    instruction: '周末活动'.repeat(22) + '藏在中间的Cafe\u0301' + '雨天室内'.repeat(12),
+    requestId: randomUUID(),
+  });
+  assert.ok(!long.work.title.includes('藏在中间'));
+  const lookup = (query) => request('/work-goals?q=' + encodeURIComponent(query));
+  assert.deepEqual(await lookup('藏在中间 CAFÉ'), { [long.work.id]: ['藏在中间', 'café'] });
+  assert.deepEqual(await lookup('没有这个词'), {});
+  assert.deepEqual(await lookup(''), {});
 });

@@ -204,6 +204,18 @@ export class WorkService {
     this.records = new WorkStore(store);
   }
 
+  matchingGoals(query: string) {
+    const words = [...new Set(query.normalize().toLowerCase().split(/\s+/).filter(Boolean))];
+    const matches: Record<string, string[]> = {};
+    if (!words.length) return matches;
+    for (const row of this.records.goals()) {
+      const goal = String(row.goal).normalize().toLowerCase();
+      const found = words.filter((word) => goal.includes(word));
+      if (found.length) matches[String(row.id)] = found;
+    }
+    return matches;
+  }
+
   list(): WorkList {
     const { busy, activeWorkId } = this.store.activity();
     const latestByTask = this.records.latestByTask();

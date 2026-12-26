@@ -46,6 +46,16 @@ const runsWithDecisions = 'FROM runs r LEFT JOIN review_decisions d ON d.run_id=
 export class WorkStore {
   constructor(private readonly store: Store) {}
 
+  goals() {
+    return this.store.db
+      .prepare(`
+      SELECT id, json_extract(input_json, '$.goal') AS goal
+      FROM tasks WHERE json_type(input_json, '$.work')='object'
+      AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
+    `)
+      .iterate();
+  }
+
   materials(taskId: string, operationId: string): WorkResult['outputs'] {
     const row = this.store.db
       .prepare('SELECT input_json FROM work_requests WHERE task_id=? AND operation_id=?')
