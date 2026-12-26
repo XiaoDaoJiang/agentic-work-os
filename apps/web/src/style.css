@@ -45,6 +45,13 @@ header {
   gap:20px;
 }
 .brand {line-height:1.2;}
+.workspace-links {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  column-gap:18px;
+  white-space:nowrap;
+}
 .back-home {
   color:var(--accent);
   text-underline-offset:4px;

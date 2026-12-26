@@ -10,7 +10,8 @@ import type {
 } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import type { DownloadChoice } from './studio-content';
-import { Archive, Composer, Icon, Sidebar, WorkView, workHref, workTitle } from './studio-view';
+import { Archive, Composer, Icon, Sidebar, WorkView, workTitle, type Draft } from './studio-view';
+import { readRoute, workHref } from './work-location';
 import './studio.css';
 
 interface Session {
@@ -53,14 +54,9 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
   download: '文件已交给浏览器下载。',
 };
 
-function readRoute() {
-  const search = new URLSearchParams(window.location.search);
-  return { workId: search.get('work'), runId: search.get('runId'), archive: search.get('archive') === '1' };
-}
-
 function App() {
   const [route, setRoute] = useState(readRoute);
-  const [draft, setDraft] = useState<Pick<WorkInput, 'instruction' | 'exampleId'>>({ instruction: '' });
+  const [draft, setDraft] = useState<Draft>({ instruction: '' });
   const [list, setList] = useState<WorkList>();
   const [detail, setDetail] = useState<WorkDetail>();
   const [session, setSession] = useState<Session>();

@@ -1,0 +1,129 @@
+import { test as base, expect } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createApplication } from '../../apps/server/dist/app.js';
+
+const test = base.extend({
+  page: async ({ page }, runTest) => {
+    const dir = mkdtempSync(join(tmpdir(), 'workos-find-'));
+    const app = await createApplication({
+      databasePath: join(dir, 'work.sqlite'),
+      port: 0,
+      intervalMs: 15,
+      staticDir: resolve('apps/web/dist'),
+    });
+    try {
+      await page.goto(app.origin);
+      await expect(page.getByRole('button', { name: /海边换书会海报/ })).toBeVisible();
+      await runTest(page);
+    } finally {
+      await page.close();
+      await app.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  },
+});
+
+test('the code workspace can take me back to the exact older attempt or the archive', async ({ page }) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const link = (name) => page.getByRole('link', { name, exact: true });
+  await page.setViewportSize({ width: 320, height: 684 });
+  await page.getByRole('textbox', { name: '你想完成什么？' }).fill('策划亲子活动');
+  await button('开始演示').click();
+  await button('继续修改').click();
+  await page.getByRole('textbox', { name: '这次想改什么？' }).fill('补充雨天备选');
+  await button('开始修改（演示）').click();
+  await expect(page.getByRole('link', { name: /第 2 次/ })).toBeVisible();
+  await expect(button('确认演示')).toBeEnabled();
+  await page.getByRole('link', { name: /第 1 次/ }).click();
+  await expect(link('查看最新版本')).toBeVisible();
+  const earlier = page.url();
+  await link('代码工作台').click();
+  await expect(link('返回刚才的工作')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.reload();
+  await link('返回刚才的工作').click();
+  await expect(page).toHaveURL(earlier);
+  await expect(link('查看最新版本')).toBeVisible();
+  await expect(button('确认演示')).toHaveCount(0);
+  await link('已归档').click();
+  await link('代码工作台').click();
+  await link('返回归档列表').click();
+  await expect(page.getByRole('heading', { name: '已归档' })).toBeVisible();
+});
+
+test('quick find opens archived work by title and status without reading every result', async ({
+  page,
+}, info) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const home = page.getByRole('link', { name: '新工作', exact: true });
+  const input = page.getByRole('textbox', { name: '你想完成什么？' });
+  const saved = '为社区读书会准备周末活动。给每位来宾设计一张小卡片并在背面印上暗号 Moonbeam。';
+  await input.fill(saved);
+  await button('开始演示').click();
+  await button('确认演示').click();
+  await button('归档').click();
+  await expect(button('移出归档')).toBeEnabled();
+  const archived = page.url();
+  await home.click();
+  await input.fill('准备社区春季郊游');
+  await button('开始演示').click();
+  await expect(button('确认演示')).toBeEnabled();
+  await home.click();
+  await input.fill('保留尚未提交的文字');
+  const details = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/api/works/')) details.push(request.method());
+  });
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const query = dialog.getByRole('searchbox');
+  await expect(query).toBeFocused();
+  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await query.fill('没有这个关键词');
+  await expect(dialog.getByText('没有匹配的工作')).toBeVisible();
+  await query.press('Enter');
+  await expect(dialog).toBeVisible();
+  await query.fill('已归档   MOONBEAM');
+  await expect(dialog.getByRole('link')).toHaveCount(1);
+  await expect(dialog.getByRole('link')).toContainText('Moonbeam');
+  await page.screenshot({ path: info.outputPath('desktop-search.png') });
+  await query.press('ArrowDown');
+  await expect(dialog.getByRole('link')).toBeFocused();
+  expect(details).toEqual([]);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(archived);
+  await expect(button('移出归档')).toBeEnabled();
+  await page.goBack();
+  await expect(input).toHaveValue('保留尚未提交的文字');
+  await page.setViewportSize({ width: 320, height: 684 });
+  await button('工作记录').click();
+  await expect(query).toHaveValue('');
+  await query.fill('郊游');
+  await expect(dialog.getByRole('link')).toHaveCount(1);
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('mobile-search.png') });
+  await query.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(button('工作记录')).toBeFocused();
+  await button('工作记录').click();
+  await query.fill('等你确认');
+  await query.press('Enter');
+  await expect(page.getByRole('heading', { name: '准备社区春季郊游' })).toBeVisible();
+});
+
+test('trying a sample never forces the user to retype a custom draft', async ({ page }) => {
+  const input = page.getByRole('textbox', { name: '你想完成什么？' });
+  const draft = '请保留这份计划，稍后继续写。';
+  await input.fill(draft);
+  await page.getByRole('button', { name: /海边换书会海报/ }).click();
+  await expect(input).not.toHaveValue(draft);
+  await page.getByRole('button', { name: /脚本汇总水果数量/ }).click();
+  await expect(page.getByRole('button', { name: '恢复原文' })).toBeVisible();
+  await page.getByRole('button', { name: '恢复原文' }).click();
+  await expect(input).toHaveValue(draft);
+  await expect(input).toBeFocused();
+  await expect(page.getByRole('button', { name: '恢复原文' })).toHaveCount(0);
+  await expect(input).toHaveAccessibleDescription(/行动卡/);
+});

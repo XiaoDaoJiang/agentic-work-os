@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
   WorkAction,
@@ -10,6 +10,7 @@ import type {
 } from '../../server/src/work-contract';
 import { ResultContent } from './studio-content';
 import type { DownloadChoice } from './studio-content';
+import { readRoute, returnToWork, workHref } from './work-location';
 
 const paths = {
   compose: 'M5 12h14 M12 5v14',
@@ -152,8 +153,127 @@ function Link({
   );
 }
 
-export function workHref(id: string, runId?: string) {
-  return `/?work=${encodeURIComponent(id)}${runId ? `&runId=${encodeURIComponent(runId)}` : ''}`;
+function FindWork({ list, navigate }: { list?: WorkList; navigate: Navigate }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  function open() {
+    setQuery('');
+    dialog.current?.showModal();
+  }
+  useEffect(() => {
+    function shortcut(event: globalThis.KeyboardEvent) {
+      if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (!dialog.current?.open) open();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  const words = query?.trim().toLowerCase().split(/\s+/);
+  const matches = words
+    ? list?.works.filter((work) => {
+        const text = [
+          work.title,
+          stateLabel(work.state, work.mode),
+          work.mode === 'demo' ? '演示' : '本机 Codex',
+          work.archivedAt ? '已归档' : '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return words.every((word) => text.includes(word));
+      })
+    : undefined;
+  function select(href: string) {
+    dialog.current?.close();
+    navigate(href);
+  }
+  function resultLabel() {
+    if (!matches) return '正在读取…';
+    if (!matches.length) return query?.trim() ? '没有匹配的工作' : '还没有工作记录';
+    return query?.trim() ? `找到 ${matches.length} 项工作` : '最近的工作 · 包括已归档';
+  }
+  function keyboard(e: KeyboardEvent<HTMLDialogElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.currentTarget.close();
+    }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input, a'));
+    const at = items.indexOf(e.target as HTMLElement);
+    if (at < 0) return;
+    e.preventDefault();
+    items[at + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="nav-item find-trigger"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Control+K Meta+K"
+        onClick={open}
+      >
+        <Icon name="search" />
+        <span>查找工作</span>
+        <span>工作记录</span>
+        <kbd aria-hidden="true">{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
+      </button>
+      <dialog
+        ref={dialog}
+        className="work-finder"
+        aria-label="查找工作"
+        onKeyDown={keyboard}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+        onClose={(e) => {
+          if (!e.currentTarget.open) setQuery(null);
+        }}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (matches?.[0]) select(workHref(matches[0].id));
+          }}
+        >
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="按标题或状态查找"
+            placeholder="查找标题或状态"
+            value={query ?? ''}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button
+            type="button"
+            className="button button-quiet"
+            aria-label="关闭查找"
+            onClick={() => dialog.current?.close()}
+          >
+            关闭
+          </button>
+        </form>
+        <p role="status">{resultLabel()}</p>
+        <div className="find-results">
+          {matches?.map((work) => (
+            <Link key={work.id} href={workHref(work.id)} navigate={select}>
+              <Icon name={work.archivedAt ? 'archive' : 'work'} />
+              <span>
+                <strong>{work.title}</strong>
+                <small>
+                  {work.archivedAt ? '已归档 · ' : ''}
+                  {work.mode === 'demo' ? '演示' : '本机 Codex'} · {dateLabel(work.updatedAt)}
+                </small>
+              </span>
+              {status(work.state, work.mode)}
+            </Link>
+          ))}
+        </div>
+      </dialog>
+    </>
+  );
 }
 
 export function Sidebar({
@@ -162,20 +282,16 @@ export function Sidebar({
   navigate,
 }: {
   list?: WorkList;
-  route: { workId: string | null; archive: boolean };
+  route: ReturnType<typeof readRoute>;
   navigate: Navigate;
 }) {
-  const [mobileHistory, setMobileHistory] = useState(false);
   const works = list?.works.filter((work) => !work.archivedAt) ?? [];
   const newWork = !route.workId && !route.archive;
-  const go: Navigate = (href) => {
-    setMobileHistory(false);
-    navigate(href);
-  };
+  const source = returnToWork(route);
   return (
     <aside className="studio-rail" aria-label="工作导航">
       <div className="rail-head">
-        <Link href="/" navigate={go} className="brand" label="Agentic Work OS 首页">
+        <Link href="/" navigate={navigate} className="brand" label="Agentic Work OS 首页">
           <span className="brand-mark" aria-hidden="true">
             <i />
             <i />
@@ -186,34 +302,30 @@ export function Sidebar({
           </span>
         </Link>
         <nav className="rail-nav" aria-label="工作分类">
-          <Link href="/" navigate={go} className="nav-item new-work" selected={newWork}>
+          <Link href="/" navigate={navigate} className="nav-item new-work" selected={newWork}>
             <Icon name="compose" />
             新工作
           </Link>
-          <Link href="/?archive=1" navigate={go} className="nav-item archive-link" selected={route.archive}>
+          <Link
+            href="/?archive=1"
+            navigate={navigate}
+            className="nav-item archive-link"
+            selected={route.archive}
+          >
             <Icon name="archive" />
             已归档
           </Link>
-          <button
-            type="button"
-            className="nav-item records-toggle"
-            aria-expanded={mobileHistory}
-            aria-controls="records"
-            onClick={() => setMobileHistory((value) => !value)}
-          >
-            <Icon name="work" />
-            工作记录
-          </button>
+          <FindWork list={list} navigate={navigate} />
         </nav>
       </div>
-      <nav id="records" className={`rail-records${mobileHistory ? ' is-open' : ''}`} aria-label="工作记录">
+      <nav className="rail-records" aria-label="工作记录">
         <h2>工作记录</h2>
         {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
         {works.map((work) => (
           <Link
             key={work.id}
             href={workHref(work.id)}
-            navigate={go}
+            navigate={navigate}
             selected={route.workId === work.id}
             className="record-item"
           >
@@ -225,7 +337,7 @@ export function Sidebar({
           </Link>
         ))}
       </nav>
-      <a href="/?view=code" className="rail-foot">
+      <a href={source ? '/?view=code&' + source.href.slice(2) : '/?view=code'} className="rail-foot">
         <Icon name="terminal" />
         <span>代码工作台</span>
         <Icon name="corner" />
@@ -278,7 +390,7 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   );
 }
 
-type Draft = Pick<WorkInput, 'instruction' | 'exampleId'>;
+export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: string };
 
 export function Composer({
   list,
@@ -301,7 +413,7 @@ export function Composer({
   navigate: Navigate;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const { instruction, exampleId } = draft;
+  const { instruction, exampleId, previous } = draft;
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
@@ -406,7 +518,21 @@ export function Composer({
       <section className="examples" aria-label="示例">
         <div className="section-heading">
           <h2>从示例开始</h2>
-          <span>点击填入，可编辑</span>
+          {previous && exampleId ? (
+            <button
+              className="plain-link"
+              disabled={!!pending}
+              type="button"
+              onClick={() => {
+                onDraft({ instruction: previous });
+                input.current?.focus();
+              }}
+            >
+              恢复原文
+            </button>
+          ) : (
+            <span>点击填入，可编辑</span>
+          )}
         </div>
         <div className="example-grid">
           {list?.examples.map((item) => (
@@ -416,7 +542,11 @@ export function Composer({
               className="example"
               disabled={!!pending}
               onClick={() => {
-                onDraft({ instruction: item.instruction, exampleId: item.id });
+                onDraft({
+                  instruction: item.instruction,
+                  exampleId: item.id,
+                  previous: exampleId ? previous : instruction,
+                });
                 input.current?.focus();
               }}
             >

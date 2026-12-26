@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
 import { ApiError, agentTimeoutMs, type CodeTask as Task, type TaskInput, type CodeRun as Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
 import {useWorkbenchNavigation, type Selection} from './workbench-navigation';
+import { readRoute, returnToWork } from './work-location';
 import {canReadPackageRecord, Captures, FailureEvidence, hasHumanReview, initialView, OutputFrames, PackageIdentity, phaseLabels, StageInspection, UnreviewedPackage, VerificationOutput, VerificationSummary, views, type EvidenceView} from './run-evidence';
 import './style.css';
 
+const previousWork = returnToWork(readRoute());
 let sessionToken = '';
 type Capabilities = { real_execution: boolean; accept: boolean; codex_profile: { reason: string } };
 let sessionRequest: Promise<Capabilities & { session_token: string }> | null = null;
@@ -435,7 +437,10 @@ function App() {
   return <>
     <header>
       <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>本地工作台<small>Agentic Work OS</small></span></div>
-      <a className="back-home" href="/">工作首页</a>
+      <nav aria-label="返回工作台" className="workspace-links">
+        {previousWork && <a className="back-home" href={previousWork.href}>{previousWork.label}</a>}
+        <a className="back-home" href="/">工作首页</a>
+      </nav>
     </header>
     <main>
       <h1>代码工作台</h1>
