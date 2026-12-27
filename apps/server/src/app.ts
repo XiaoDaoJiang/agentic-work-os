@@ -12,6 +12,7 @@ import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
 import { WorkService } from './work-service.js';
 import { WorkLinks } from './work-links.js';
+import { workInstance } from './work-instance.js';
 import { parseHandoffQuery } from './work-handoff.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
 
@@ -53,15 +54,19 @@ export async function createApplication(options: ApplicationOptions) {
   let store: Store;
   try { store = new Store(resolve(options.databasePath)); } catch (error) { release(); throw error; }
   const executor = new MockExecutor(store, interval);
-  try { if (options.diagnostic) {
-    const root = realpathSync(options.diagnostic.fixtureRoot);
-    const temporary = relative(realpathSync(tmpdir()), root);
-    const database = relative(root, resolve(options.databasePath));
-    if (temporary.startsWith('..') || isAbsolute(temporary) || !temporary.startsWith('workos-g1-')
-      || database.startsWith('..') || isAbsolute(database) || readFileSync(join(root, '.g1-disposable-fixture'), 'utf8') !== 'diagnostic-only\n') {
-      throw new Error('Diagnostic execution requires an explicit disposable G1 fixture');
+  let instance: string;
+  try {
+    instance = workInstance(options.databasePath);
+    if (options.diagnostic) {
+      const root = realpathSync(options.diagnostic.fixtureRoot);
+      const temporary = relative(realpathSync(tmpdir()), root);
+      const database = relative(root, resolve(options.databasePath));
+      if (temporary.startsWith('..') || isAbsolute(temporary) || !temporary.startsWith('workos-g1-')
+        || database.startsWith('..') || isAbsolute(database) || readFileSync(join(root, '.g1-disposable-fixture'), 'utf8') !== 'diagnostic-only\n') {
+        throw new Error('Diagnostic execution requires an explicit disposable G1 fixture');
+      }
     }
-  } } catch (error) { store.close(); release(); throw error; }
+  } catch (error) { store.close(); release(); throw error; }
   const initial = readLocalAccess(options.g1EvidencePath, options.g2EvidencePath);
   const profile = initial?.profile ?? options.diagnostic?.profile;
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
@@ -131,7 +136,7 @@ export async function createApplication(options: ApplicationOptions) {
     if (method === 'GET' && path === '/api/capabilities') { send(res, 200, capabilities()); return; }
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
     if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
-    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
+    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion(), instance }); return; }
     if (path === '/api/works' && method === 'GET') {
       const list = works.list();
       const current = list.works.find(w => w.id === list.activeWorkId);
