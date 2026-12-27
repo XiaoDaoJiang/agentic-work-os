@@ -48,7 +48,7 @@ type VerificationChoice = {taskId: string; runId: string; revision: number; comm
 type StartAttempt = {taskId: string; revision: number; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
 // RealExecutor checks for an existing Run and reserves preparation before these rejections.
 const preparationRejections = new Set([
-  'TASK_CHANGED', 'REPOSITORY_UNAVAILABLE', 'REPOSITORY_ROOT_REQUIRED', 'WORKSPACE_DRIFT',
+  'TASK_CHANGED', 'REPOSITORY_UNAVAILABLE', 'REPOSITORY_ROOT_REQUIRED', 'REPOSITORY_HEAD_REQUIRED', 'WORKSPACE_DRIFT',
   'SUBMODULE_UNSUPPORTED', 'INPUT_TOO_LARGE', 'FIXTURE_ONLY',
 ]);
 function isStartRejection(error: unknown, request: StartAttempt, retry: boolean): error is ApiError {

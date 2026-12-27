@@ -204,6 +204,14 @@ test('V1: an ambiguous start retries explicitly with the original request id and
     await expect(page.getByRole('alert').filter({hasText: 'fixture session expired'})).toBeVisible();
     expect(rejectedBody).toEqual(f.requests[0]);
     await expect(f.choice).toBeDisabled();
+    await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
+      rejectedBody = route.request().postDataJSON();
+      await route.fulfill({status: 409, json: {code: 'RESOURCE_HELD', message: 'fixture owner unknown'}});
+    }, {times: 1});
+    await f.start.click();
+    await expect(page.getByRole('alert').filter({hasText: '还不能确认上次工作已停止'})).toBeVisible();
+    expect(rejectedBody).toEqual(f.requests[0]);
+    await expect(f.choice).toBeDisabled();
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-2');
     expect(f.requests).toHaveLength(2);
@@ -214,6 +222,7 @@ test('V1: an ambiguous start retries explicitly with the original request id and
 for (const [scenario, afterUnknownStart, status, code] of [
   ['first start rejected by session', false, 403, 'LOCAL_SESSION_REQUIRED'],
   ['retry rejected by repository preflight', true, 400, 'REPOSITORY_UNAVAILABLE'],
+  ['retry rejected because the project has no first commit', true, 400, 'REPOSITORY_HEAD_REQUIRED'],
   ['retry rejected by the frozen verification command size limit', true, 400, 'INVALID_INPUT'],
 ]) test(`V1: ${scenario} releases the mode and verification choice`, async ({page}) => {
   const f = await startRequestFixture(page, afterUnknownStart);
