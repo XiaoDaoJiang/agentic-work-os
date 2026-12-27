@@ -85,8 +85,23 @@ for (const width of [1440, 1280]) {
           await expect(page.getByText(/未确认送达/)).toBeVisible();
           await expect(count).toHaveValue('100');
         }
+        const submitted = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        await page.route(
+          '**/respond',
+          async (route) => {
+            submitted.resolve();
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 },
+        );
         await count.press('Enter');
+        await submitted.promise;
+        await time.focus();
+        release.resolve();
         await expect(page.getByText('已收到答复', { exact: true })).toBeVisible();
+        await expect(time).toBeFocused();
         await expect(time).toHaveValue('19:00');
         await expect(page.locator('body')).not.toContainText('unrelated-path');
         await page.getByRole('button', { name: '拒绝这次请求' }).click();
@@ -159,3 +174,58 @@ test('a visitor can try a question and deny permission without starting any work
     await app.close();
   }
 });
+
+for (const width of [1280, 1440]) {
+  test('keyboard stays in the demo after answering and denying at ' + width, async ({ page }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'workos-demo-focus-'));
+    const service = await createApplication({
+      databasePath: join(dir, 'demo.sqlite'),
+      staticDir: resolve('apps/web/dist'),
+      port: 0,
+    });
+    try {
+      await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+      await page.goto(service.origin);
+      const input = page.locator('#instruction');
+      await input.fill('保留我正在写的草稿');
+      const open = page.getByRole('button', { name: '试用提问' });
+      const demo = page.getByRole('region', { name: '提问演示' });
+      const close = demo.getByRole('button', { name: '关闭演示' });
+      const venue = demo.getByRole('combobox', { name: '雨天去哪里？' });
+      const send = demo.getByRole('button', { name: '发送答复' });
+      const deny = demo.getByRole('button', { name: '拒绝这次请求' });
+      for (const first of ['answer', 'deny']) {
+        await open.press('Enter');
+        await expect(close).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(venue).toBeFocused();
+        await venue.selectOption('一楼活动室');
+        await page.keyboard.press('Tab');
+        await expect(send).toBeFocused();
+        if (first === 'answer') {
+          await page.keyboard.press('Enter');
+          await expect(deny).toBeFocused();
+        } else {
+          await page.keyboard.press('Tab');
+          await expect(deny).toBeFocused();
+          await page.keyboard.press('Enter');
+          await expect(venue).toBeFocused();
+          await expect(venue).toHaveValue('一楼活动室');
+          await page.keyboard.press('Tab');
+          await expect(send).toBeFocused();
+        }
+        await page.keyboard.press('Enter');
+        await expect(demo).toContainText('演示结束');
+        await expect(close).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(demo).toHaveCount(0);
+        await expect(open).toBeFocused();
+        await expect(input).toHaveValue('保留我正在写的草稿');
+      }
+      expect(service.store.listRuns()).toHaveLength(0);
+    } finally {
+      await page.close();
+      await service.close();
+    }
+  });
+}

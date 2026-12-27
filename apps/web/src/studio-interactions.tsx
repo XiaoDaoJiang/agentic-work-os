@@ -132,14 +132,28 @@ export function InteractionPanel({
   runId,
   respond,
   disabled,
+  onLastSubmit,
 }: {
   view: WorkInteractionsView;
   runId: string;
   respond: Respond;
   disabled: boolean;
+  onLastSubmit?: () => void;
 }) {
   return (
-    <section aria-label="本次互动" className="agent-requests">
+    <section
+      aria-label="本次互动"
+      className="agent-requests"
+      onSubmit={({ target, currentTarget }) => {
+        if (!(target instanceof HTMLFormElement) || !target.contains(document.activeElement)) return;
+        const next = currentTarget.querySelector<HTMLElement>(
+          'form:not(:focus-within) :is(input, select, button):enabled',
+        );
+        if (next) next.focus();
+        else if (onLastSubmit) onLastSubmit();
+        else currentTarget.querySelector('summary')?.focus();
+      }}
+    >
       {view.requests.map((item) => (
         <RequestForm
           key={item.id}
@@ -210,6 +224,7 @@ export function TryQuestions() {
         view={sample}
         runId="demo"
         disabled={false}
+        onLastSubmit={() => close.current?.focus()}
         respond={async (reply) => {
           setSample({
             ...sample,
