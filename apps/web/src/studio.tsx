@@ -35,6 +35,7 @@ import {
   Icon,
   Sidebar,
   WorkView,
+  activeProject,
   sampleFor,
   workTitle,
   type Draft,
@@ -104,6 +105,8 @@ function draftShape(value: unknown): value is Draft {
         value.directories.length === 1 &&
         typeof value.project.criteria === 'string' &&
         typeof value.project.command === 'string' &&
+        (value.project.paused === undefined || value.project.paused === true) &&
+        (value.project.requestId === undefined || typeof value.project.requestId === 'string') &&
         typeof value.project.timeout === 'string')) &&
     (value.editedId === undefined || typeof value.editedId === 'string') &&
     (value.exampleId === undefined || typeof value.exampleId === 'string') &&
@@ -235,6 +238,7 @@ function App() {
     validPracticeDrafts,
   );
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
+  const project = activeProject(draft);
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
   const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
@@ -410,23 +414,30 @@ function App() {
   }, [route, refresh]);
 
   async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save', verify: boolean) {
-    if (inFlight.current) return;
+    if (inFlight.current || !project) return;
+    const requestId = project.requestId ?? crypto.randomUUID();
+    setDraft({ ...draft, project: { ...project, requestId } });
     const destination = navigation.current;
     inFlight.current = true;
     setPending('project');
     setActionError('');
     try {
-      const task = await post<CodeTask>('/api/tasks', data);
+      const task = await post<CodeTask>('/api/tasks', { ...data, request_id: requestId });
       setDraft({ instruction: draft.previous ?? '' });
       if (destination !== navigation.current || mode === 'save') {
         projects.savedTask(task);
         if (destination === navigation.current && projects.navigation.navigate(task.id))
           setFeedback('草稿已保存');
       } else {
-        await projects.startCreated(task, mode, verify);
+        await projects.startCreated(task, mode, verify, requestId);
       }
     } catch (error) {
-      if (destination === navigation.current) setActionError(message(error));
+      if (destination === navigation.current)
+        setActionError(
+          error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
+            ? '保存结果尚未确认。请核对工作记录，或按原样重试，不会重复创建。'
+            : message(error),
+        );
       projects.refresh();
     } finally {
       inFlight.current = false;
@@ -441,7 +452,7 @@ function App() {
     choice?: DownloadChoice,
     retry?: Submission,
   ) {
-    if (choice?.kind === 'reuse' && draft.project) {
+    if (choice?.kind === 'reuse' && project) {
       setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再引用成果。');
       return;
     }
@@ -530,7 +541,7 @@ function App() {
       if (
         matchesDraft &&
         'mode' in data &&
-        !draft.project &&
+        !project &&
         JSON.stringify(draft.directories?.map((d) => d.trim()).filter(Boolean) ?? []) ===
           JSON.stringify(data.directories ?? []) &&
         draft.instruction.trim() === data.instruction &&
@@ -666,7 +677,7 @@ function App() {
       setPracticeDrafts(next);
     },
     begin({ id, sourceWorkId, mode }) {
-      if (draft.project) {
+      if (project) {
         setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再选用做法。');
         return;
       }
@@ -760,12 +771,12 @@ function App() {
         navigate={navigate}
         organization={organization}
         openFolder={
-          draft.project || pending || projects.busy
+          project || pending || projects.busy
             ? undefined
             : (path) => {
                 if (!navigate('/')) return;
                 const paths = draft.directories?.filter((d) => d.trim()) ?? [];
-                setDraft({ ...draft, directories: [...new Set([...paths, path])] });
+                setDraft({ ...draft, directories: [...new Set([...paths, path])], project: undefined });
               }
         }
       />

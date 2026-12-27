@@ -504,12 +504,12 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
   const canStart = resourcesReady && !resourceLock && !executing && !taskWaiting && !busy && !saving && !dirty &&
     (mode !== 'real' || capabilities.real_execution);
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : [];
-  function startCreated(created: Task, mode: Run['execution_mode'], verify: boolean) {
+  function startCreated(created: Task, mode: Run['execution_mode'], verify: boolean, requestId: string) {
     savedTask(created);
     const verification = mode === 'real' && verify && created.verification_draft.command.trim()
       ? {taskId: created.id, runId: '', revision: created.revision, command: created.verification_draft.command, timeout: created.verification_draft.timeout_seconds}
       : null;
-    return start({taskId: created.id, scenario: 'success', mode, id: crypto.randomUUID(), verification});
+    return start({taskId: created.id, scenario: 'success', mode, id: requestId, verification});
   }
 
   async function start(created?: StartAttempt) {

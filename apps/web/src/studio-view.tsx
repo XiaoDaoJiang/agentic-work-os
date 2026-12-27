@@ -710,12 +710,17 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   );
 }
 
-type ProjectDraft = { criteria: string; command: string; timeout: string };
+type ProjectDraft = { criteria: string; command: string; timeout: string; paused?: true; requestId?: string };
+const emptyProject: ProjectDraft = { criteria: '', command: '', timeout: '60' };
 export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories'> & {
   previous?: string;
   editedId?: string;
   project?: ProjectDraft;
 };
+
+export function activeProject(draft: Draft) {
+  return draft.project?.paused ? undefined : draft.project;
+}
 
 export function sampleFor(draft: Draft, list?: WorkList) {
   const editedSample = list?.examples.find((item) => item.id === draft.editedId);
@@ -762,7 +767,8 @@ export function Composer({
   onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock', verify: boolean) => void;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const { instruction, exampleId, previous, project } = draft;
+  const { instruction, exampleId, previous } = draft;
+  const project = activeProject(draft);
   const folders = draft.directories ?? [];
   const selected = folders.map((path) => path.trim()).filter(Boolean);
   const [verify, setVerify] = useState(false);
@@ -772,15 +778,20 @@ export function Composer({
     onDraft({
       ...draft,
       directories: next.length ? next : undefined,
-      project: next.length === 1 ? project : undefined,
+      project:
+        next.length === 1 && next[0]?.trim() === folders[0]?.trim()
+          ? draft.project
+          : next.length === 1 && project
+            ? emptyProject
+            : undefined,
     });
   }
   const [issue, setIssue] = useState<{ field: string; message: string }>();
   const enabled = project ? projectEnabled : available;
-  function changeProject(next?: ProjectDraft) {
+  function changeProject(next: ProjectDraft) {
     setIssue(undefined);
     setVerify(false);
-    onDraft({ ...draft, project: next });
+    onDraft({ ...draft, project: { ...next, requestId: undefined } });
   }
   function saveProject(saveOnly: boolean) {
     if (!project || pending) return;
@@ -891,7 +902,7 @@ export function Composer({
               instruction: event.target.value,
               previous,
               editedId: exampleId ?? draft.editedId,
-              project,
+              project: draft.project && { ...draft.project, requestId: undefined },
               directories: draft.directories,
             });
           }}
@@ -979,11 +990,15 @@ export function Composer({
                     <input
                       type="checkbox"
                       checked={!!project}
-                      onChange={(e) =>
-                        changeProject(
-                          e.target.checked ? { criteria: '', command: '', timeout: '60' } : undefined,
-                        )
-                      }
+                      onChange={(e) => {
+                        setIssue(undefined);
+                        setVerify(false);
+                        const options = draft.project ?? emptyProject;
+                        onDraft({
+                          ...draft,
+                          project: { ...options, paused: e.target.checked ? undefined : true },
+                        });
+                      }}
                     />{' '}
                     修改目录中的文件
                   </label>
