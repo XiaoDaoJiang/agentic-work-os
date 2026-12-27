@@ -247,6 +247,10 @@ function recordStatus(work: RecordSummary) {
   );
 }
 
+function searchTerm(value: string) {
+  return value.normalize().trim().toLowerCase();
+}
+
 function FindWork({
   works,
   current,
@@ -265,7 +269,9 @@ function FindWork({
   const [query, setQuery] = useState<string | null>(null);
   const [filter, setFilter] = useState<WorkFilter>('全部');
   const [choice, setChoice] = useState<string>();
+  const [lookup, setLookup] = useState<{ term: string; hits?: WorkSearchHits }>();
   function search(value: string, scope: WorkFilter) {
+    setLookup((last) => (last?.term === searchTerm(value) ? last : undefined));
     setQuery(value);
     setFilter(scope);
     setChoice(undefined);
@@ -286,8 +292,7 @@ function FindWork({
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
-  const term = query?.normalize().trim().toLowerCase();
-  const [lookup, setLookup] = useState<{ term: string; hits?: WorkSearchHits }>();
+  const term = query === null ? undefined : searchTerm(query);
   useEffect(() => {
     if (!term) return;
     const controller = new AbortController();

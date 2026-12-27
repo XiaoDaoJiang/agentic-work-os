@@ -111,6 +111,45 @@ test('an obsolete history lookup cannot replace the current result or choose its
   await expect(dialog).toBeVisible();
 });
 
+test('reopening search with the same words waits for the newest matching attempt', async ({ page }) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const query = dialog.getByRole('searchbox');
+  const row = dialog.getByRole('row');
+  async function revise(text) {
+    await button('继续修改').click();
+    await page.locator('#revision').fill(text);
+    await button('开始修改（演示）').click();
+    await expect(button('确认演示')).toBeEnabled();
+  }
+  await page.locator('#instruction').fill('社区活动');
+  await button('开始演示').click();
+  await revise('预算 527 元');
+  await page.keyboard.press('Control+k');
+  await query.fill('527');
+  await expect(row).toContainText('第 2 次的要求');
+  await query.press('Escape');
+  await revise('午餐 527 元');
+  const pending = Promise.withResolvers();
+  await page.route('**/api/work-goals?*', (route) => pending.resolve(route), { times: 1 });
+  await page.keyboard.press('Control+k');
+  await query.fill('527');
+  const request = await pending.promise;
+  try {
+    await query.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(row).toHaveCount(0);
+  } finally {
+    await request.continue();
+  }
+  await expect(row).toContainText('第 3 次的要求');
+  await dialog.getByRole('button', { name: '需处理' }).click();
+  await expect(row).toContainText('第 3 次的要求');
+  await query.press('Enter');
+  await expect(page.getByRole('link', { name: '查看最新版本' })).toHaveCount(0);
+  await expect(page.getByRole('main')).toContainText('午餐 527 元');
+});
+
 test('back from a project draft retains the exact older attempt or the archive', async ({ page }) => {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const link = (name) => page.getByRole('link', { name, exact: true });
