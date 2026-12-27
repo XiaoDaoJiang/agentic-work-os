@@ -210,6 +210,57 @@ for (const side of ['source', 'target']) {
   );
 }
 
+for (const project of ['甲', '']) {
+  test(
+    'W2 W7 moving out of ' + (project || 'no project') + ' and back never restores source practices',
+    async (t) => {
+      const { start, request, create } = setup(t);
+      const app = await start();
+      const { work, current } = await create('合成周报');
+      const path = '/works/' + work.id;
+      const move = (revision, group, tags = []) =>
+        request(path + '/organization', { revision, project: group, parentId: null, tags, directories: [] });
+      await move(0, project);
+      const change = () => ({ runId: current.id, requestId: randomUUID(), packageHash: null });
+      await request(path + '/accept', change());
+      const list = () => request(path + '/practices');
+      await request(path + '/practices', { action: 'save', runId: current.id, text: '附上依据' });
+      await request(path + '/practices', { action: 'save', runId: current.id, text: '标出缺项' });
+      const stored = (await list()).choices;
+      assert.equal(stored.length, 2);
+      await move(1, project, ['周报']);
+      assert.deepEqual((await list()).choices, stored);
+      const use = { ...change(), practiceId: stored[0].id, instruction: '仅保留三条' };
+      const revised = await request(path + '/revise', use);
+      for (let i = 0; i < 100 && (await request(path)).current.state === 'running'; i++) await delay(10);
+      await move(2, '乙');
+      assert.deepEqual((await list()).choices, []);
+      await move(3, project);
+      await app.close();
+      await start();
+      assert.deepEqual((await list()).choices, []);
+      assert.equal((await request(path + '/revise', use)).current.id, revised.current.id);
+      const history = await request(path);
+      assert.equal(history.history.length, 2);
+      assert.equal(history.history[0].state, 'accepted');
+      assert.deepEqual(history.current.practice, stored[0]);
+      for (const item of stored) {
+        const denied = await request(
+          path + '/revise',
+          {
+            ...change(),
+            runId: revised.current.id,
+            practiceId: item.id,
+            instruction: '再试一次',
+          },
+          409,
+        );
+        assert.equal(denied.code, 'PRACTICE_UNAVAILABLE');
+      }
+    },
+  );
+}
+
 test('W2 W5 W6 W7 practices need a deliberate choice, a readable source and the same project', async (t) => {
   const { start, request, create } = setup(t);
   const app = await start();
