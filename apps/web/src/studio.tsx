@@ -448,6 +448,9 @@ function App() {
     setActionError('');
     setFeedback('');
     const destination = navigation.current;
+    const waitsForPackageCheck =
+      current?.work.mode === 'codex' &&
+      (action === 'cleanup' || action === 'accept' || action === 'download');
     try {
       if (previous) resetSession();
       const value = await openSession();
@@ -455,7 +458,7 @@ function App() {
       setSessionError('');
       const options = {
         method: 'POST',
-        signal: AbortSignal.timeout(30000),
+        signal: waitsForPackageCheck ? undefined : AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': value.session_token },
         body: JSON.stringify({ ...data, requestId, materials: materialPayload(files) }),
       };
@@ -545,7 +548,12 @@ function App() {
           const reason = error instanceof TypeError ? '' : message(error);
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
-      } else if (navigation.current === destination) setActionError(message(error));
+      } else if (navigation.current === destination) {
+        const unconfirmed = waitsForPackageCheck && error instanceof TypeError;
+        setActionError(
+          unconfirmed ? '连接中断，操作结果尚未确认。请重新读取这版工作后再试。' : message(error),
+        );
+      }
       if (!hasSession()) {
         setSession(undefined);
         setSessionRefresh((value) => value + 1);

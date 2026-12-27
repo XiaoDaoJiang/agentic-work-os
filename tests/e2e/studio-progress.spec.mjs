@@ -409,3 +409,117 @@ test('a checklist compares the brief, standing requirements and delivered files 
   await expect(panel.getByRole('checkbox').first()).not.toBeChecked();
   await expect(panel).not.toContainText('活动.svg');
 });
+
+async function useControlledTimeouts(page) {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    AbortSignal.timeout = (ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('test deadline', 'TimeoutError')), ms);
+      return controller.signal;
+    };
+  });
+}
+
+test('a lost cleanup reply is not a successful cleanup even when the button disappears', async ({
+  page,
+  studio,
+}) => {
+  studio.selected = acceptedVersion();
+  studio.busy = false;
+  await studio.open();
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('清理本地副本').click();
+  await button('确认清理').click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  studio.busy = true;
+  studio.selected.actions = ['archive'];
+  studio.response = null;
+  studio.hold.resolve();
+  await expect(page.getByText(/连接中断，操作结果尚未确认/)).toBeVisible();
+  await expect(button('清理本地副本')).toHaveCount(0);
+  await expect(page.getByText(/已移走本地副本/)).toHaveCount(0);
+  expect(studio.posts).toHaveLength(1);
+});
+
+function acceptedVersion() {
+  const work = detail('accepted');
+  work.work.mode = 'codex';
+  work.result = { summary: '本周计划', outputs: [] };
+  work.packageHash = 'd'.repeat(64);
+  work.actions = ['archive', 'cleanup', 'download'];
+  return work;
+}
+
+test('a 36-second cleanup must finish before archive even when polling temporarily hides cleanup', async ({
+  page,
+  studio,
+}) => {
+  await useControlledTimeouts(page);
+  studio.selected = acceptedVersion();
+  studio.busy = false;
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const archive = button('归档');
+  const statuses = [];
+  let completed = false;
+  await page.route('**/api/works/work_a/archive', (route) => {
+    if (!completed) {
+      statuses.push(409);
+      return route.fulfill({ status: 409, json: { code: 'BUSY', message: '另一操作尚未完成' } });
+    }
+    statuses.push(200);
+    studio.selected.work.archivedAt = createdAt;
+    studio.selected.actions = ['restore', 'download'];
+    return route.fulfill({ json: studio.selected });
+  });
+  await studio.open();
+  await button('清理本地副本').click();
+  await button('确认清理').click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  studio.busy = true;
+  studio.selected.actions = ['archive'];
+  await page.clock.fastForward(4000);
+  await expect(button('清理本地副本')).toHaveCount(0);
+  await expect(archive).toBeDisabled();
+  await page.clock.fastForward(27000);
+  await page.clock.runFor(100);
+  await archive.evaluate((element) => element.click());
+  await page.clock.runFor(100);
+  await page.clock.fastForward(5000);
+  completed = true;
+  studio.busy = false;
+  studio.selected.actions = ['archive', 'download'];
+  studio.response = { json: studio.selected };
+  studio.hold.resolve();
+  await expect(archive).toBeEnabled();
+  expect(statuses).toEqual([]);
+  await expect(page.getByText('已移走本地副本，原有成果和记录仍可查看。')).toBeVisible();
+  await archive.click();
+  await expect(button('移出归档')).toBeVisible();
+  expect(statuses).toEqual([200]);
+  expect(studio.posts).toHaveLength(1);
+});
+
+test('a lightweight archive request still times out and can be retried with its original id', async ({
+  page,
+  studio,
+}) => {
+  await useControlledTimeouts(page);
+  studio.selected = acceptedVersion();
+  studio.busy = false;
+  await studio.open();
+  const archive = page.getByRole('button', { name: '归档', exact: true });
+  await archive.click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  await page.clock.fastForward(31000);
+  await expect(page.getByText(/本地服务响应超时/)).toBeVisible();
+  await expect(archive).toBeEnabled();
+  studio.selected.work.archivedAt = createdAt;
+  studio.selected.actions = ['restore'];
+  studio.response = { json: studio.selected };
+  await archive.click();
+  await expect.poll(() => studio.posts.length).toBe(2);
+  expect(studio.posts[1]).toEqual(studio.posts[0]);
+  studio.hold.resolve();
+  await expect(page.getByRole('button', { name: '移出归档' })).toBeVisible();
+});
