@@ -68,6 +68,8 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   assert.equal(preview.snapshot.instruction, '改成表格');
   assert.equal(preview.snapshot.nextRequirements, '后续预算不超过500元\n改成表格');
   assert.equal(preview.snapshot.parentRunId, first.current.id);
+  assert.equal(preview.snapshot.attemptNumber, 3);
+  assert.equal(preview.snapshot.parentVersion, 1);
   assert.equal(preview.snapshot.revision, 3);
   assert.deepEqual(
     preview.snapshot.decisions.map((d) => d.state),
@@ -97,6 +99,8 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   assert.equal((await api(url)).history.length, 3);
   const firstPack = await api(handoff, change(first.current.id));
   assert.equal(firstPack.snapshot.revision, 1);
+  assert.equal(firstPack.snapshot.attemptNumber, 1);
+  assert.equal(firstPack.snapshot.parentVersion, undefined);
   assert.deepEqual(firstPack.snapshot.decisions, [{ attemptId: first.current.id, state: 'retained' }]);
   assert.deepEqual(Object.keys(firstPack.results), [first.current.id]);
   await service.close();
@@ -193,6 +197,54 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   );
 });
 
+test('W5 W7 a cancelled attempt and a failed preparation count differently in the handoff', async () => {
+  const { projectHandoff, queryHandoff } = await import('../dist/work-handoff.js');
+  const run = {
+    task_id: 'work_sample',
+    id: 'fourth',
+    created_at: '2026-12-26T01:00:00Z',
+    state: 'running',
+    input_snapshot: {
+      task: {
+        revision: 5,
+        goal: '写邀请',
+        work: { mode: 'demo', instruction: '改成表格', parentRunId: 'third' },
+      },
+    },
+  };
+  const history = [
+    { id: 'first', state: 'retained' },
+    { id: 'second', state: 'cancelled' },
+    { id: 'third', state: 'retained' },
+    { id: 'fourth', state: 'running' },
+  ];
+  const pack = projectHandoff(run, history, {});
+  const read = (snapshot) => queryHandoff({ ...pack, snapshot }, { op: 'current' });
+  const current = read(pack.snapshot);
+  assert.equal(current.status, 'ok');
+  assert.equal(current.revision, 5);
+  assert.equal(current.attemptNumber, 4);
+  assert.equal(current.parentVersion, 3);
+  const legacy = { ...pack.snapshot };
+  delete legacy.attemptNumber;
+  delete legacy.parentVersion;
+  assert.equal(read(legacy).status, 'ok');
+  assert.equal(read(legacy).attemptNumber, undefined);
+  assert.equal(read(legacy).parentVersion, undefined);
+  for (const change of [
+    { attemptNumber: 1 },
+    { attemptNumber: 2.5 },
+    { parentRunId: 'fourth' },
+    { parentRunId: 'unknown' },
+    { parentRunId: undefined },
+    { parentVersion: 0 },
+    { parentVersion: 1 },
+    { parentVersion: 3.5 },
+    { parentVersion: 4 },
+  ])
+    assert.equal(read({ ...pack.snapshot, ...change }).status, 'invalid_pack', JSON.stringify(change));
+});
+
 test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, unmodified history', async () => {
   const { projectHandoff, queryHandoff } = await import('../dist/work-handoff.js');
   const workId = 'work_sample',
@@ -249,6 +301,15 @@ test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, u
     ['extra file field', (p) => (p.results[attemptId].outputs[0].private = 'hidden')],
     ['start belongs to another attempt', (p) => (p.trace[0].ref = 'older')],
     ['seal belongs to another attempt', (p) => (p.trace[3].ref = 'older')],
+    ['reopen a closed question', (p) => p.trace.splice(3, 0, { ...p.trace[1], id: 'dup', seq: 6 })],
+    [
+      'reuse the same request as a permission',
+      (p) => p.trace.splice(2, 0, { ...p.trace[1], id: 'dup', seq: 3, kind: 'permission.opened' }),
+    ],
+    [
+      'new question after execution ended',
+      (p) => p.trace.splice(5, 0, { ...p.trace[1], id: 'late', ref: 'q2', seq: 19 }),
+    ],
     [
       'reply consumed twice',
       (p) => p.trace.splice(3, 0, { ...p.trace[2], id: 'dup', seq: 7, outcome: 'expired' }),
@@ -261,6 +322,7 @@ test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, u
     ['unknown release', (p) => (p.trace[4].resources = 'unknown')],
     ['failed but accepted', (p) => (p.trace[4].outcome = 'failed')],
     ['conflicting approval', (p) => (p.trace[5].outcome = 'rejected')],
+    ['a later decision contradicts the current version', (p) => p.snapshot.decisions.reverse()],
     ['two decisions', (p) => p.snapshot.decisions.push({ attemptId, state: 'rejected' })],
     ['snapshot disagrees', (p) => (p.snapshot.state = 'failed')],
     ['extra package data', (p) => (p.extra = 1)],

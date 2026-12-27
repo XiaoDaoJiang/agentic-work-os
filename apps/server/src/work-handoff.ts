@@ -24,7 +24,9 @@ export function projectHandoff(
   const workId = run.task_id,
     attemptId = run.id;
   const decisions: HandoffSnapshot['decisions'] = [];
-  for (const { id, state } of history) {
+  let parentVersion;
+  for (const [index, { id, state }] of history.entries()) {
+    if (id === work.parentRunId) parentVersion = index + 1;
     if (state === 'accepted' || state === 'rejected' || state === 'retained')
       decisions.push({ attemptId: id, state });
   }
@@ -32,6 +34,7 @@ export function projectHandoff(
     v: 1,
     workId,
     attemptId,
+    attemptNumber: history.length,
     revision: task.revision,
     mode: work.mode,
     state: current.state,
@@ -40,6 +43,7 @@ export function projectHandoff(
     requirements: work.requirements,
     nextRequirements: nextRequirements(task.goal, work),
     parentRunId: work.parentRunId,
+    parentVersion,
     once: work.once,
     decisions,
     references: result
@@ -165,6 +169,7 @@ const snapshotKeys = new Set<keyof HandoffSnapshot>([
   'v',
   'workId',
   'attemptId',
+  'attemptNumber',
   'revision',
   'mode',
   'state',
@@ -174,6 +179,7 @@ const snapshotKeys = new Set<keyof HandoffSnapshot>([
   'nextRequirements',
   'once',
   'parentRunId',
+  'parentVersion',
   'decisions',
   'references',
 ]);
@@ -215,7 +221,25 @@ function validSnapshot(pack: Handoff) {
   )
     return false;
   const decision = s.decisions.find((d) => d.attemptId === s.attemptId);
+  if (decision && decision !== s.decisions.at(-1)) return false;
   if (decision ? decision.state !== s.state : ['accepted', 'retained', 'rejected'].includes(s.state))
+    return false;
+  const priorDecisions = s.decisions.length - (decision ? 1 : 0);
+  if (
+    s.attemptNumber !== undefined &&
+    (!Number.isSafeInteger(s.attemptNumber) || s.attemptNumber <= priorDecisions)
+  )
+    return false;
+  const beforeParent = s.decisions.findIndex((d) => d.attemptId === s.parentRunId);
+  if (s.parentRunId !== undefined && (beforeParent < 0 || s.parentRunId === s.attemptId)) return false;
+  if (
+    s.parentVersion !== undefined &&
+    (beforeParent < 0 ||
+      s.attemptNumber === undefined ||
+      !Number.isSafeInteger(s.parentVersion) ||
+      s.parentVersion <= beforeParent ||
+      s.attemptNumber - s.parentVersion < priorDecisions - beforeParent)
+  )
     return false;
   if (s.references.length) {
     const ref = s.references[0]!;
@@ -306,7 +330,7 @@ function orderedTrace(pack: Handoff) {
   if (!pack.trace.length) return references.length ? undefined : [];
   const seen = new Map<string, HandoffFact>();
   const facts: HandoffFact[] = [];
-  const closed = new Set<string>();
+  const requests = new Map<string, string | null>();
   let sealed = false,
     ended = false,
     decided = false;
@@ -333,9 +357,13 @@ function orderedTrace(pack: Handoff) {
     }
     if (fact.seq <= (facts.at(-1)?.seq ?? 0) || !validEvent(fact, seen)) return;
     if (decided) return;
+    if (fact.kind === 'question.opened' || fact.kind === 'permission.opened') {
+      if (ended || requests.has(fact.ref)) return;
+      requests.set(fact.ref, fact.id);
+    }
     if (fact.kind === 'question.closed' || fact.kind === 'permission.closed') {
-      if (closed.has(fact.replyTo)) return;
-      closed.add(fact.replyTo);
+      if (requests.get(fact.ref) !== fact.replyTo) return;
+      requests.set(fact.ref, null);
     }
     if (fact.kind === 'result.sealed') {
       if (sealed || ended || mode !== 'codex') return;

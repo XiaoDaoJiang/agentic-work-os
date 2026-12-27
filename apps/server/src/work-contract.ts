@@ -138,6 +138,7 @@ export interface HandoffSnapshot {
   v: 1;
   workId: string;
   attemptId: string;
+  attemptNumber?: number;
   revision: number;
   mode: WorkMode;
   state: WorkState;
@@ -147,6 +148,7 @@ export interface HandoffSnapshot {
   nextRequirements?: string;
   once?: true;
   parentRunId?: string;
+  parentVersion?: number;
   decisions: { attemptId: string; state: 'accepted' | 'rejected' | 'retained' }[];
   references: { id: string; workId: string; attemptId: string; title: string }[];
 }
