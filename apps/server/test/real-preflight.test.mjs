@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../dist/store.js';
-import { RealExecutor, assertBaseline, receiptMatches } from '../dist/real-executor.js';
+import { RealExecutor, assertBaseline, ensureWorkRepository, receiptMatches } from '../dist/real-executor.js';
+import { WorkStore } from '../dist/work-store.js';
 import { executionIdentity, readExecutionProfile, readReviewProfile, sha256File, verificationShell, g1Cases, g2Cases } from '../dist/execution-profile.js';
 import { createApplication } from '../dist/app.js';
 import { release } from 'node:os';
@@ -260,6 +261,73 @@ test('preflight owner is durable before the first Git command and survives resta
         await executor.close();
     }
 });
+
+for (const [step, failure] of [
+    ['init', { code: 'ETIMEDOUT', signal: 'SIGTERM' }],
+    ['commit', { signal: 'SIGKILL', status: null }],
+    ['ls-tree', {}],
+    ['status', { status: 128, signal: null }],
+    ['rev-parse', { code: 'ETIMEDOUT', status: 128, signal: null }],
+]) {
+    test(`unconfirmed Git preparation at ${step} blocks another task after restart`, async t => {
+        const { default: childProcess } = await import('node:child_process');
+        const { syncBuiltinESMExports } = await import('node:module');
+        const { directory, store, task, profile } = fixture(t);
+        const ordinary = ['init', 'commit', 'ls-tree'].includes(step);
+        const id = ordinary
+            ? new WorkStore(store).create('prepare-work', { mode: 'codex', instruction: 'fixture' }, '{}').task_id
+            : task.id;
+        if (step === 'ls-tree') ensureWorkRepository(directory);
+        const executor = new RealExecutor(store, join(directory, 'runs'), profile);
+        const execute = childProcess.execFileSync;
+        let observed;
+        childProcess.execFileSync = (program, args, options) => {
+            if (program === 'git' && args.includes(step)) {
+                observed = store.resourceLock()?.request_id;
+                throw Object.assign(new Error('synthetic Git failure'), failure);
+            }
+            return execute(program, args, options);
+        };
+        syncBuiltinESMExports();
+        try {
+            await assert.rejects(executor.start(id, 'start-request'), { code: 'RESOURCE_HELD' });
+            assert.equal(observed, 'start-request');
+            assert.equal(store.listRuns().length, 0);
+            const reopened = new Store(join(directory, 'state.sqlite'));
+            try {
+                reopened.recoverInterrupted();
+                assert.equal(reopened.resourceLock()?.request_id, 'start-request');
+                assert.throws(() => reopened.startRun(task.id, { execution_mode: 'mock', scenario: 'success', request_id: 'blocked-after-error' }), { code: 'RESOURCE_HELD' });
+            } finally { reopened.close(); }
+        } finally {
+            childProcess.execFileSync = execute;
+            syncBuiltinESMExports();
+            await executor.close();
+        }
+    });
+}
+
+for (const initialized of [false, true]) {
+    test(`a project ${initialized ? 'without a first commit' : 'outside a repository'} does not lock later work`, async t => {
+        const { directory, store, task, profile } = fixture(t);
+        const path = join(directory, 'empty');
+        mkdirSync(path);
+        if (initialized) execFileSync('git', ['init', '--quiet', '--template=', path]);
+        const invalid = store.createTask({
+            goal: 'fixture', definition_of_done: ['fixture'], repository_path: path,
+            verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 10 },
+        });
+        const executor = new RealExecutor(store, join(directory, 'runs'), profile);
+        try {
+            await assert.rejects(executor.start(invalid.id, 'invalid-root'), {
+                code: initialized ? 'REPOSITORY_HEAD_REQUIRED' : 'REPOSITORY_ROOT_REQUIRED',
+            });
+            assert.equal(store.listRuns().length, 0);
+            assert.equal(store.resourceLock(), null);
+            assert.equal(store.startRun(task.id, { execution_mode: 'mock', scenario: 'success', request_id: 'retry-elsewhere' }).run.state, 'running');
+        } finally { await executor.close(); }
+    });
+}
 
 test('post-Agent Git observation failure cannot release a safe Agent boundary lock', async t => {
     const { default: childProcess } = await import('node:child_process');

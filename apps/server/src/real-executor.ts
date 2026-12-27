@@ -28,17 +28,17 @@ export function gitEnvironment() {
 function git(cwd: string, args: string[]) {
     return execFileSync('git', ['-c', 'core.hooksPath=NUL', '-c', 'core.fsmonitor=false', '-C', cwd, ...args], { encoding: 'utf8', env: gitEnvironment(), windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }).trim();
 }
-export function ensureWorkRepository(dataDir: string) {
+export function ensureWorkRepository(dataDir: string, runGit = git) {
     const base = join(realpathSync(dataDir), 'work-base');
     try {
         if (!lstatSync(base, {throwIfNoEntry:false})) {
             const staging = mkdtempSync(join(dataDir, 'work-base-'));
-            git(staging, ['init', '--quiet', '--initial-branch=work', '--template=']);
-            git(staging, ['-c', 'user.name=Work OS', '-c', 'user.email=work@local.invalid', 'commit', '--allow-empty', '-m', 'Empty work directory']);
+            runGit(staging, ['init', '--quiet', '--initial-branch=work', '--template=']);
+            runGit(staging, ['-c', 'user.name=Work OS', '-c', 'user.email=work@local.invalid', 'commit', '--allow-empty', '-m', 'Empty work directory']);
             renameSync(staging, base);
         }
         if (realpathSync(base) !== base || !lstatSync(join(base,'.git')).isDirectory() ||
-            readdirSync(base).some(name => name !== '.git') || git(base,['ls-tree','--name-only','HEAD'])) {
+            readdirSync(base).some(name => name !== '.git') || runGit(base,['ls-tree','--name-only','HEAD'])) {
             throw new Error('Not an empty work directory');
         }
         return base;
@@ -46,14 +46,14 @@ export function ensureWorkRepository(dataDir: string) {
         throw new ApiError(409,'WORK_BASE_UNAVAILABLE','无法准备空白工作目录。请检查本机 Git 和数据目录，已有文件会保留。');
     }
 }
-export function assertBaseline(source: string, base?: string) {
+export function assertBaseline(source: string, base?: string, runGit = git) {
     const canonical = realpathSync(source);
-    if (realpathSync(git(canonical, ['rev-parse', '--show-toplevel'])) !== canonical)
+    if (realpathSync(runGit(canonical, ['rev-parse', '--show-toplevel'])) !== canonical)
         throw new ApiError(400, 'REPOSITORY_ROOT_REQUIRED', '请使用 Git 仓库根目录');
-    const head = git(canonical, ['rev-parse', 'HEAD']);
-    if ((base && head !== base) || git(canonical, ['status', '--porcelain', '--untracked-files=all']))
+    const head = runGit(canonical, ['rev-parse', 'HEAD']);
+    if ((base && head !== base) || runGit(canonical, ['status', '--porcelain', '--untracked-files=all']))
         throw new ApiError(409, 'WORKSPACE_DRIFT', '仓库基线或工作副本发生漂移；请先处理本地修改');
-    if (git(canonical, ['ls-files', '--stage']).split('\n').some(line => line.startsWith('160000 ')))
+    if (runGit(canonical, ['ls-files', '--stage']).split('\n').some(line => line.startsWith('160000 ')))
         throw new ApiError(400, 'SUBMODULE_UNSUPPORTED', '当前 profile 不支持包含 submodule 的仓库');
     return { canonical, head };
 }
@@ -113,13 +113,27 @@ export class RealExecutor {
         let prepared!: () => void;
         this.preparationDone = new Promise(resolve => { prepared = resolve; });
         let gitConfirmed = true;
+        function preflightGit(cwd: string, args: string[]) {
+            try { return git(cwd, args); }
+            catch (error) {
+                if (args[0] === 'rev-parse' && error instanceof Error && !('code' in error)
+                    && 'status' in error && error.status === 128 && 'signal' in error && error.signal === null) {
+                    if (args[1] === '--show-toplevel')
+                        throw new ApiError(400, 'REPOSITORY_ROOT_REQUIRED', '请选用可读取的 Git 项目根目录。');
+                    if (args[1] === 'HEAD')
+                        throw new ApiError(400, 'REPOSITORY_HEAD_REQUIRED', '找不到可用的项目版本，请选择已有提交的项目目录。');
+                }
+                gitConfirmed = false;
+                throw error;
+            }
+        }
         let reserved = false;
         try {
             const task = this.store.reservePreparation(taskId, requestId);
             reserved = true;
             if (selection.verify && task.revision !== selection.expected_task_revision) throw new ApiError(409, "TASK_CHANGED", "所见 Task 版本已变化，请重新查看验证命令后启动");
             const executionInput = task.work ? {
-                repository_path: ensureWorkRepository(dirname(this.directory)),
+                repository_path: ensureWorkRepository(dirname(this.directory), preflightGit),
                 verification_draft: {command: workCheck, timeout_seconds: 30}
             } : task;
             const verification = selection.verify ? freezeVerification(executionInput) : undefined;
@@ -129,9 +143,7 @@ export class RealExecutor {
                 if (within.startsWith('..') || isAbsolute(within))
                     throw new ApiError(403, 'FIXTURE_ONLY', '诊断仅允许本次一次性仓库');
             }
-            gitConfirmed = false;
-            const source = assertBaseline(canonical);
-            gitConfirmed = true;
+            const source = assertBaseline(canonical, undefined, preflightGit);
             const repository = await ensureRepositoryMarker(source.canonical, { execute: async (program: string, args: string[], options: object) => {
                 gitConfirmed = false;
                 const result = await promisify(execFile)(program, ['-c', 'core.fsmonitor=false', ...args], { ...options, env: gitEnvironment(), timeout: 30000 });
@@ -194,9 +206,10 @@ export class RealExecutor {
             return { run: this.store.getRun(result.run.id), replay: false };
         }
         catch (error) {
-            if (reserved) this.store.failPreparation(requestId, gitConfirmed || error instanceof ApiError);
+            if (reserved) this.store.failPreparation(requestId, gitConfirmed);
+            if (!gitConfirmed) throw new ApiError(409, 'RESOURCE_HELD', 'Git 准备过程异常，资源锁保持；请保留本地证据并检查受控进程');
             if (error instanceof ApiError) throw error;
-            throw new ApiError(gitConfirmed ? 400 : 409, gitConfirmed ? 'REPOSITORY_UNAVAILABLE' : 'RESOURCE_HELD', gitConfirmed ? '无法准备 Git 仓库，请检查本地根目录与访问权限' : 'Git 准备过程异常，资源锁保持；请保留本地证据并检查受控进程');
+            throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', '无法准备 Git 仓库，请检查本地根目录与访问权限');
         }
         finally {
             this.preparing = false;
