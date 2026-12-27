@@ -184,6 +184,52 @@ test('same-directory toggle remembers unsent options but never transfers command
   }
 });
 
+test('a changed project cannot be started from the new-work screen, existing page or stale editor', async ({
+  page,
+}) => {
+  const { app, button, loseReceipt, close } = await projectDraft(page);
+  try {
+    await loseReceipt('开始演示');
+    const [saved] = app.store.listTasks();
+    const change = (goal) =>
+      app.store.updateTask(saved.id, {
+        goal,
+        repository_path: 'C:/fixture/' + goal,
+        definition_of_done: saved.definition_of_done,
+        verification_draft: saved.verification_draft,
+      });
+    let revision = 1;
+    await page.route('**/api/tasks/*/runs', async (route) => {
+      if (route.request().method() === 'POST') change('target' + ++revision);
+      await route.continue();
+    });
+    for (const version of [1, 2]) {
+      const request = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith('/runs'),
+      );
+      await button('开始演示').click();
+      const response = await request;
+      expect(response.status()).toBe(409);
+      expect(await response.request().headerValue('X-WorkOS-Task-Revision')).toBe(String(version));
+      expect(app.store.listRuns()).toHaveLength(0);
+      await expect(page.getByRole('main')).toContainText('C:/fixture/target' + (version + 1));
+    }
+    await button('编辑输入').click();
+    const goal = page.locator('#goal');
+    await goal.fill('本页修改');
+    change('newest');
+    await expect(page.getByRole('main')).toContainText('C:/fixture/newest');
+    const patch = page.waitForResponse((r) => r.request().method() === 'PATCH');
+    await button('保存修改').click();
+    expect((await patch).status()).toBe(409);
+    await expect(goal).toHaveValue('本页修改');
+    await expect(page.locator('#task-input')).toContainText('其他页面');
+    expect(app.store.getTask(saved.id).goal).toBe('newest');
+  } finally {
+    await close();
+  }
+});
+
 test('one composer, one history and one search for goals with and without a project', async ({
   page,
 }, info) => {

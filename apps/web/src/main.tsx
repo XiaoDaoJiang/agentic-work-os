@@ -12,13 +12,15 @@ type Capabilities = { real_execution: boolean; accept: boolean; codex_profile: {
 const checkingCapabilities: Capabilities = {real_execution: false, accept: false, codex_profile: {reason: '正在读取当前能力'}};
 function get<T>(path: string, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(10000);
-  return api<T>(path, 'GET', undefined, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  return api<T>(path, 'GET', undefined, {signal: signal ? AbortSignal.any([signal, timeout]) : timeout});
 }
-async function api<T>(path: string, method: 'GET' | 'POST' | 'PATCH', value: unknown, signal?: AbortSignal): Promise<T> {
+async function api<T>(path: string, method: 'GET' | 'POST' | 'PATCH', value: unknown,
+  {signal, revision}: {signal?: AbortSignal; revision?: number} = {}): Promise<T> {
   const sessionToken = method === 'GET' ? null : (await openSession()).session_token;
   const response = await fetch(path, { method, cache: 'no-store',
     signal,
-    headers: sessionToken === null ? {} : { 'Content-Type': 'application/json', 'X-WorkOS-Session': sessionToken },
+    headers: sessionToken === null ? {} : { 'Content-Type': 'application/json', 'X-WorkOS-Session': sessionToken,
+      ...(revision === undefined ? {} : { 'X-WorkOS-Task-Revision': String(revision) }) },
     ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
   const data = await response.json();
   if (!response.ok) {
@@ -43,7 +45,7 @@ const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.stat
 const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
 type VerificationChoice = {taskId: string; runId: string; revision: number; command: string; timeout: number};
-type StartAttempt = {taskId: string; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
+type StartAttempt = {taskId: string; revision: number; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
 // RealExecutor checks for an existing Run and reserves preparation before these rejections.
 const preparationRejections = new Set([
   'TASK_CHANGED', 'REPOSITORY_UNAVAILABLE', 'REPOSITORY_ROOT_REQUIRED', 'WORKSPACE_DRIFT',
@@ -75,22 +77,24 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
   const [error, setError] = useState(''); const [fields, setFields] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const values = JSON.stringify([goal, dod, repository, command, timeout]);
-  const baseline = useRef(values);
+  const baseline = useRef({values, revision: task.revision});
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [fields]);
-  useEffect(() => {onDirty(values !== baseline.current);}, [values, onDirty]);
+  useEffect(() => {onDirty(values !== baseline.current.values);}, [values, onDirty]);
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (saving) return; onSaving(true); setError(''); setFields({}); setSaving(true);
     try {
       const input: TaskInput = { goal, definition_of_done: dod.split('\n'), repository_path: repository,
         verification_draft: { command, timeout_seconds: Number(timeout) } };
-      const result = await api<Task>(`/api/tasks/${task.id}`, 'PATCH', input);
-      baseline.current = values; onDirty(false); onSaved(result);
+      const result = await api<Task>(`/api/tasks/${task.id}`, 'PATCH', input, {revision: baseline.current.revision});
+      baseline.current = {values, revision: result.revision}; onDirty(false); onSaved(result);
     } catch (err) {
       onFailure();
-      setError(message(err));
+      setError(err instanceof ApiError && err.code === 'TASK_CHANGED'
+        ? '工作已在其他页面修改。这里的输入仍在，请先复制需要保留的内容，关闭编辑后重新打开。'
+        : message(err));
       if (err instanceof ApiError && err.fields) {
         const errors = {...err.fields};
         if (errors.goal && !goal.trim()) errors.goal = '请填写目标';
@@ -509,11 +513,11 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
     const verification = mode === 'real' && verify && created.verification_draft.command.trim()
       ? {taskId: created.id, runId: '', revision: created.revision, command: created.verification_draft.command, timeout: created.verification_draft.timeout_seconds}
       : null;
-    return start({taskId: created.id, scenario: 'success', mode, id: requestId, verification});
+    return start({taskId: created.id, revision: created.revision, scenario: 'success', mode, id: requestId, verification});
   }
 
   async function start(created?: StartAttempt) {
-    const request = created ?? pendingStart ?? (task && {taskId: task.id, scenario, mode, id: crypto.randomUUID(), verification});
+    const request = created ?? pendingStart ?? (task && {taskId: task.id, revision: task.revision, scenario, mode, id: crypto.randomUUID(), verification});
     if (!request) return;
     if (!canStart || invalidSelection || (request.mode === 'real' && !capabilities.real_execution)) {
       if (created && navigate(created.taskId)) {
@@ -536,7 +540,8 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
     }
     try {
       const result = await api<{ run: Run; replay: boolean }>(`/api/tasks/${request.taskId}/runs`, 'POST',
-        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) });
+        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) },
+        {revision: request.revision});
       startedRun(result.run);
       resolved();
       if (openAttempt(result.run.task_id, result.run.id)) {
@@ -548,8 +553,9 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
       if (rejected) resolved();
       if (created && !navigate(created.taskId)) return;
       if (created) { setMode(created.mode); setScenario(created.scenario); }
+      if (rejected && err.code === 'TASK_CHANGED') refresh();
       const text = rejected
-        ? err.code === 'TASK_CHANGED' ? `${message(err)}。请重新选择当前保存的验证命令。` : message(err)
+        ? err.code === 'TASK_CHANGED' && request.verification ? `${message(err)} 请重新选择当前保存的验证命令。` : message(err)
         : `${message(err)}。再次点击将重试同一个请求，不覆盖历史。`;
       setStartError({taskId, text});
     }
