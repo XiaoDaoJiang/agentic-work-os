@@ -24,8 +24,9 @@ for (const width of [1280, 1440]) {
         const save = page.waitForEvent('download');
         await button('下载交接包').click();
         const file = await save;
-        expect(file.suggestedFilename()).toMatch(/\.aw\.json$/);
-        return JSON.parse(readFileSync(await file.path(), 'utf8'));
+        const pack = JSON.parse(readFileSync(await file.path(), 'utf8'));
+        expect(file.suggestedFilename()).toBe('工作交接-第' + pack.snapshot.attemptNumber + '次.aw.json');
+        return pack;
       }
       try {
         await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
@@ -42,6 +43,8 @@ for (const width of [1280, 1440]) {
         await open.press('Enter');
         const panel = page.getByRole('dialog', { name: '交接与轨迹' });
         await expect(panel).toContainText('改成表格');
+        await expect(panel).toContainText('起稿版本');
+        await expect(panel.getByText('第 1 次', { exact: true })).toBeVisible();
         await expect(panel).toContainText('演示已确认');
         await expect(panel).toContainText('无法撤回');
         const attached = page.getByRole('checkbox', { name: '附上这版成果' });
@@ -53,6 +56,8 @@ for (const width of [1280, 1440]) {
         await open.click();
         const preview = await receive();
         expect(preview.snapshot.revision).toBe(2);
+        expect(preview.snapshot.attemptNumber).toBe(2);
+        expect(preview.snapshot.parentVersion).toBe(1);
         expect(preview.results).toEqual({});
         expect(writes).toEqual(['works', 'revise', 'accept']);
         if (!(await panel.isVisible())) await open.click();
@@ -66,7 +71,10 @@ for (const width of [1280, 1440]) {
         await page.getByRole('link', { name: /第 1 次/ }).click();
         await open.click();
         await expect(panel).toContainText('第 1 次');
-        expect((await receive()).snapshot.attemptId).toBe(pack.snapshot.parentRunId);
+        const first = await receive();
+        expect(first.snapshot.attemptId).toBe(pack.snapshot.parentRunId);
+        expect(first.snapshot.attemptNumber).toBe(1);
+        expect(first.snapshot.parentVersion).toBeUndefined();
         if (await panel.isVisible()) await button('关闭交接').click();
         await page.route('**/handoff?*', (r) => r.abort(), { times: 1 });
         await open.click();

@@ -153,6 +153,9 @@ export function HandoffPanel({
   const [saved, setSaved] = useState(false);
   const canDownload = detail.actions.includes('download');
   const snapshot = preview?.snapshot;
+  const attemptNumber = snapshot?.attemptNumber ?? version;
+  const versions = snapshot && new Map(detail.history.map((item, index) => [item.id, index + 1]));
+  const parent = snapshot?.parentVersion ?? (snapshot?.parentRunId && versions?.get(snapshot.parentRunId));
   useEffect(() => () => inflight.current?.abort(), []);
   async function fetchPack(save: boolean) {
     if (inflight.current || busy || (save && include && !canDownload)) return;
@@ -172,7 +175,7 @@ export function HandoffPanel({
       else {
         downloadBlob(
           new Blob([JSON.stringify(pack)], { type: 'application/json;charset=utf-8' }),
-          '工作交接-第' + version + '次.aw.json',
+          '工作交接-第' + (pack.snapshot.attemptNumber ?? version) + '次.aw.json',
         );
         setSaved(true);
       }
@@ -227,14 +230,14 @@ export function HandoffPanel({
         </header>
         <div className="handoff-body">
           <strong>
-            {detail.work.mode === 'demo' ? '演示' : '本机 Codex'} · 第 {version} 次
+            {detail.work.mode === 'demo' ? '演示' : '本机 Codex'} · 第 {attemptNumber} 次
           </strong>
           {snapshot && (
             <>
               <dl>
                 <dt>最初目标</dt>
                 <dd>{snapshot.goal}</dd>
-                {version > 1 && (
+                {attemptNumber > 1 && (
                   <>
                     <dt>本次要求</dt>
                     <dd>{snapshot.instruction}</dd>
@@ -255,7 +258,7 @@ export function HandoffPanel({
                 {snapshot.parentRunId && (
                   <>
                     <dt>起稿版本</dt>
-                    <dd>第 {detail.history.findIndex((item) => item.id === snapshot.parentRunId) + 1} 次</dd>
+                    <dd>{parent ? '第 ' + parent + ' 次' : '未记录版次'}</dd>
                   </>
                 )}
                 {snapshot.decisions.length > 0 && (
@@ -264,13 +267,10 @@ export function HandoffPanel({
                     <dd>
                       {snapshot.decisions
                         .map((item) => {
-                          const number =
-                            detail.history.findIndex((attempt) => attempt.id === item.attemptId) + 1;
+                          const number = versions?.get(item.attemptId);
                           const accepted = snapshot.mode === 'demo' ? '演示已确认' : '已验收';
                           return (
-                            '第 ' +
-                            number +
-                            ' 次' +
+                            (number ? '第 ' + number + ' 次' : '未记录版次 · ') +
                             { accepted, rejected: '已退回', retained: '已保留' }[item.state]
                           );
                         })
