@@ -14,6 +14,7 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
   const [info, setInfo] = useState<LinkState>();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
+  const disclosure = useRef<HTMLElement>(null);
   const instructions = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (notice) instructions.current?.scrollIntoView({ block: 'nearest' });
@@ -40,8 +41,11 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
     const timer = window.setTimeout(() => refreshNow((n) => n + 1), Math.max(1, info.expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
   }, [info?.expiresAt]);
-  async function update(action: 'issue' | 'revoke') {
+  async function update(action: 'issue' | 'revoke', trigger: HTMLButtonElement) {
     if (pending || !info) return;
+    function returnToLink() {
+      if (document.activeElement === trigger) disclosure.current?.focus();
+    }
     const controller = request.current!;
     setNotice('');
     setPending(true);
@@ -64,11 +68,13 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
         setInfo({ active: true, expiresAt: response.expiresAt, includeResult: include });
         setNotice('已生成关联文件，请只交给可信的本机 Agent。无需再下载交接包。');
       } else {
+        returnToLink();
         setInfo({ active: false });
         setNotice('已撤回，旧关联不能再读取。');
       }
     } catch {
       if (!controller.signal.aborted) {
+        returnToLink();
         setNotice('未能确认操作结果，请重新检查授权状态。');
         setInfo(undefined);
       }
@@ -78,7 +84,7 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
   }
   return (
     <details className="temporary-link">
-      <summary>临时授权给本机 Agent</summary>
+      <summary ref={disclosure}>临时授权给本机 Agent</summary>
       <p>只允许读取本次交接范围，30 分钟后或服务重启即失效。撤回后不能再读取，已取走的内容无法收回。</p>
       {info?.active && (
         <p>
@@ -90,8 +96,9 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
         <button
           type="button"
           className="button button-secondary"
-          disabled={busy || pending || !info}
-          onClick={() => void update('issue')}
+          disabled={busy || !info}
+          aria-disabled={pending || undefined}
+          onClick={(event) => void update('issue', event.currentTarget)}
         >
           生成只读关联
         </button>
@@ -99,8 +106,8 @@ function TemporaryLink({ detail, include, busy }: { detail: WorkDetail; include:
           <button
             type="button"
             className="button button-quiet"
-            disabled={pending}
-            onClick={() => void update('revoke')}
+            aria-disabled={pending || undefined}
+            onClick={(event) => void update('revoke', event.currentTarget)}
           >
             撤回授权
           </button>

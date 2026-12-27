@@ -26,13 +26,20 @@ for (const width of [1280, 1440]) {
         await btn('开始演示').click();
         await btn('确认演示').waitFor();
         await btn('交接与轨迹').click();
-        await page.getByText('临时授权给本机 Agent', { exact: true }).click({ timeout: 4000 });
+        const disclosure = page.getByText('临时授权给本机 Agent', { exact: true });
+        await disclosure.click({ timeout: 4000 });
+        const issue = btn('生成只读关联');
+        const revoke = btn('撤回授权');
+        await expect(issue).toBeEnabled();
         const saved = page.waitForEvent('download');
-        await btn('生成只读关联').click();
+        await issue.press('Enter');
         const path = join(dir, 'read.awlink');
         await (await saved).saveAs(path);
         const dialog = page.getByRole('dialog', { name: '交接与轨迹' });
         await expect(dialog.getByText(/已生成关联文件/)).toBeInViewport({ ratio: 1 });
+        await expect(issue).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(revoke).toBeFocused();
         await expect(dialog.locator('code')).toBeInViewport({ ratio: 1 });
         await expect(dialog.locator('footer')).toContainText('离线副本，无法撤回');
         await expect(dialog.locator('footer')).toBeInViewport({ ratio: 1 });
@@ -48,10 +55,36 @@ for (const width of [1280, 1440]) {
         expect((await run()).goal).toBe(goal);
         await page.reload();
         await btn('交接与轨迹').click();
-        await page.getByText('临时授权给本机 Agent', { exact: true }).click();
-        await btn('撤回授权').click();
+        await disclosure.click();
+        await revoke.press('Enter');
         await expect(page.getByText('已撤回，旧关联不能再读取。')).toBeVisible();
+        await expect(disclosure).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(issue).toBeFocused();
         expect((await run()).status).toBe('unavailable');
+        for (const action of [issue, revoke]) {
+          const waiting = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          await page.route(
+            '**/link',
+            async (route) => {
+              waiting.resolve();
+              await release.promise;
+              await route.continue();
+            },
+            { times: 1 },
+          );
+          await action.press('Enter');
+          await waiting.promise;
+          await expect(action).toBeFocused();
+          await expect(action).toBeDisabled();
+          await btn('关闭交接').focus();
+          release.resolve();
+          await expect(
+            dialog.getByText(action === issue ? /已生成关联文件/ : /已撤回，旧关联/),
+          ).toBeVisible();
+          await expect(btn('关闭交接')).toBeFocused();
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       } finally {
         await service.close();
