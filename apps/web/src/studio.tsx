@@ -207,6 +207,9 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
   download: '文件已交给浏览器下载。',
 };
 
+const packageChecks: Partial<Record<WorkAction | 'create', number>> = { accept: 1, download: 1, cleanup: 2 };
+const packageCheckWaitMs = 150_000;
+
 const practiceRequest: PracticeTools['request'] = async (workId, command) => {
   const path = '/api/works/' + encodeURIComponent(workId) + '/practices';
   const signal = AbortSignal.timeout(30000);
@@ -448,9 +451,7 @@ function App() {
     setActionError('');
     setFeedback('');
     const destination = navigation.current;
-    const waitsForPackageCheck =
-      current?.work.mode === 'codex' &&
-      (action === 'cleanup' || action === 'accept' || action === 'download');
+    const checks = current?.work.mode === 'codex' ? (packageChecks[action] ?? 0) : 0;
     try {
       if (previous) resetSession();
       const value = await openSession();
@@ -458,7 +459,7 @@ function App() {
       setSessionError('');
       const options = {
         method: 'POST',
-        signal: waitsForPackageCheck ? undefined : AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(30_000 + checks * packageCheckWaitMs),
         headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': value.session_token },
         body: JSON.stringify({ ...data, requestId, materials: materialPayload(files) }),
       };
@@ -549,10 +550,10 @@ function App() {
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
       } else if (navigation.current === destination) {
-        const unconfirmed = waitsForPackageCheck && error instanceof TypeError;
-        setActionError(
-          unconfirmed ? '连接中断，操作结果尚未确认。请重新读取这版工作后再试。' : message(error),
-        );
+        const unconfirmed =
+          checks > 0 &&
+          (error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError'));
+        setActionError(unconfirmed ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error));
       }
       if (!hasSession()) {
         setSession(undefined);

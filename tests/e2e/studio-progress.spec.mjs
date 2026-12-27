@@ -436,7 +436,7 @@ test('a lost cleanup reply is not a successful cleanup even when the button disa
   studio.selected.actions = ['archive'];
   studio.response = null;
   studio.hold.resolve();
-  await expect(page.getByText(/连接中断，操作结果尚未确认/)).toBeVisible();
+  await expect(page.getByText(/操作结果尚未确认/)).toBeVisible();
   await expect(button('清理本地副本')).toHaveCount(0);
   await expect(page.getByText(/已移走本地副本/)).toHaveCount(0);
   expect(studio.posts).toHaveLength(1);
@@ -522,4 +522,28 @@ test('a lightweight archive request still times out and can be retried with its 
   expect(studio.posts[1]).toEqual(studio.posts[0]);
   studio.hold.resolve();
   await expect(page.getByRole('button', { name: '移出归档' })).toBeVisible();
+});
+
+test('an unresponsive cleanup eventually unlocks without confirming success or resubmitting', async ({
+  page,
+  studio,
+}) => {
+  await useControlledTimeouts(page);
+  studio.selected = acceptedVersion();
+  studio.busy = false;
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await studio.open();
+  await button('清理本地副本').click();
+  await button('确认清理').click();
+  await expect.poll(() => studio.posts.length).toBe(1);
+  await page.clock.fastForward(300_000);
+  await expect(button('归档')).toBeDisabled();
+  await page.clock.fastForward(31_000);
+  await expect(button('归档')).toBeEnabled();
+  await expect(page.getByText(/操作结果尚未确认/)).toBeVisible();
+  await expect(page.getByText(/已移走本地副本/)).toHaveCount(0);
+  expect(studio.posts).toHaveLength(1);
+  const nav = page.getByRole('link', { name: '新工作', exact: true });
+  await nav.press('Enter');
+  await expect(page.locator('#instruction')).toBeVisible();
 });
