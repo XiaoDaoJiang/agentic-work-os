@@ -25,6 +25,86 @@ const test = base.extend({
   },
 });
 
+test('find combines original words with one revision and opens its latest matching version', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const query = dialog.getByRole('searchbox');
+  const row = dialog.getByRole('row');
+  await page.locator('#instruction').fill('安排社区放映会');
+  await button('开始演示').click();
+  for (const text of ['雨天留在室内，预算 527 元', '雨天改期，签到用表格', '只要一句邀请语']) {
+    await button('继续修改').click();
+    await page.locator('#revision').fill(text);
+    await button('开始修改（演示）').click();
+    await expect(button('确认演示')).toBeEnabled();
+  }
+  const latest = page.url();
+  await page.keyboard.press('Control+k');
+  const search = async (q) => {
+    const response = page.waitForResponse((r) => new URL(r.url()).searchParams.get('q') === q);
+    await query.fill(q);
+    return (await response).json();
+  };
+  await search('527 表格');
+  await expect(dialog.getByText('没有匹配的工作')).toBeVisible();
+  const { revisions } = await search('社区 雨天');
+  expect(Object.values(revisions)).toEqual([[{ runId: expect.any(String), version: 3, words: ['雨天'] }]]);
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('第 3 次');
+  await row.getByRole('link').click();
+  await expect(page.getByRole('main')).toContainText('雨天改期，签到用表格');
+  await expect(button('继续修改')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await search('527');
+  await expect(row).toContainText('第 2 次');
+  await query.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await expect(dialog).toBeVisible();
+  await query.press('Enter');
+  await expect(page.getByRole('main')).toContainText('雨天留在室内，预算 527 元');
+  await expect(button('确认演示')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await search('放映会');
+  await expect(row).not.toContainText('第 2 次');
+  await query.press('Enter');
+  await expect(page).toHaveURL(latest);
+});
+
+test('an obsolete history lookup cannot replace the current result or choose its version', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.locator('#instruction').fill('市集摊位安排');
+  await button('开始演示').click();
+  await button('继续修改').click();
+  await page.locator('#revision').fill('晚间备选地点');
+  await button('开始修改（演示）').click();
+  await expect(button('确认演示')).toBeEnabled();
+  const delayed = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  await page.route('**/api/work-goals?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('q') !== '晚间') return route.continue();
+    const response = await route.fetch();
+    await delayed.promise;
+    await route.fulfill({ response });
+    done.resolve();
+  });
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const query = dialog.getByRole('searchbox');
+  const started = page.waitForRequest((r) => new URL(r.url()).searchParams.get('q') === '晚间');
+  await query.fill('晚间');
+  await started;
+  await query.fill('未知词');
+  await expect(dialog.getByText('没有匹配的工作')).toBeVisible();
+  delayed.resolve();
+  await done.promise;
+  await expect(dialog.getByRole('row')).toHaveCount(0);
+  await query.press('Enter');
+  await expect(dialog).toBeVisible();
+});
+
 test('back from a project draft retains the exact older attempt or the archive', async ({ page }) => {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const link = (name) => page.getByRole('link', { name, exact: true });
@@ -41,7 +121,7 @@ test('back from a project draft retains the exact older attempt or the archive',
   const earlier = page.url();
   await link('新工作').click();
   await button('添加工作目录').click();
-  await expect(page.getByLabel('工作目录 1',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('工作目录 1', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.reload();
   await page.goBack();
@@ -50,7 +130,7 @@ test('back from a project draft retains the exact older attempt or the archive',
   await expect(button('确认演示')).toHaveCount(0);
   await link('已归档').click();
   await link('新工作').click();
-  await expect(page.getByLabel('工作目录 1',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('工作目录 1', { exact: true })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: '已归档' })).toBeVisible();
 });

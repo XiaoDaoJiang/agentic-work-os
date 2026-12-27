@@ -89,4 +89,12 @@ test('a short request can be revised and archived with both results readable aft
   assert.deepEqual(await lookup('藏在中间 CAFÉ'), { [long.work.id]: ['藏在中间', 'café'] });
   assert.deepEqual(await lookup('没有这个词'), {});
   assert.deepEqual(await lookup(''), {});
+  const history = (query) => request('/work-goals?history=1&q=' + encodeURIComponent(query));
+  const search = await history('最前面 最前面 CAFÉ');
+  assert.deepEqual(search, {
+    goals: { [long.work.id]: ['café'] },
+    revisions: { [work.id]: [{ runId: second.current.id, version: 2, words: ['最前面'] }] },
+  });
+  assert.deepEqual(await lookup('最前面'), {});
+  assert.deepEqual(await history(''), { goals: {}, revisions: {} });
 });

@@ -60,6 +60,11 @@ export interface WorkList {
   activeWorkId: string | null;
 }
 
+export interface WorkSearchHits {
+  goals: Record<string, string[]>;
+  revisions: Record<string, { runId: string; version: number; words: string[] }[]>;
+}
+
 export interface WorkAttempt {
   id: string;
   practice?: WorkPractice;

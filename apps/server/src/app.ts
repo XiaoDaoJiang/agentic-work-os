@@ -145,7 +145,7 @@ export async function createApplication(options: ApplicationOptions) {
       send(res, 200, list); return;
     }
     if (path === '/api/work-organization' && method === 'GET') { send(res, 200, organization.list()); return; }
-    if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '')); return; }
+    if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '', url.searchParams.get('history') === '1')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
     const link = /^\/api\/works\/([^/]+)\/link$/.exec(path);

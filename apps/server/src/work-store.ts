@@ -57,6 +57,17 @@ export class WorkStore {
       .iterate();
   }
 
+  revisions() {
+    return this.store.db
+      .prepare(`
+        SELECT r.task_id, r.id, 1 + row_number() OVER (PARTITION BY r.task_id ORDER BY r.rowid) AS version,
+          json_extract(r.input_snapshot, '$.task.work.instruction') AS instruction
+        FROM runs r JOIN work_requests w ON w.operation_id=r.request_id
+        WHERE w.action='revise' AND w.task_id=r.task_id ORDER BY r.rowid DESC
+      `)
+      .iterate();
+  }
+
   handoffTimes(run: WorkRun) {
     if (run.execution_mode === 'mock') {
       const row = this.store.db

@@ -9,6 +9,7 @@ import type {
   WorkList,
   WorkMode,
   WorkResult,
+  WorkSearchHits,
   WorkState,
 } from '../../server/src/work-contract';
 import { ApiError, parseTaskInput, type TaskInput } from '../../server/src/contracts';
@@ -286,13 +287,13 @@ function FindWork({
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   const term = query?.normalize().trim().toLowerCase();
-  const [lookup, setLookup] = useState<{ term: string; hits?: Record<string, string[]> }>();
+  const [lookup, setLookup] = useState<{ term: string; hits?: WorkSearchHits }>();
   useEffect(() => {
     if (!term) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch('/api/work-goals?' + new URLSearchParams({ q: term }), {
+        const response = await fetch('/api/work-goals?' + new URLSearchParams({ q: term, history: '1' }), {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
           cache: 'no-store',
         });
@@ -313,10 +314,10 @@ function FindWork({
   const needsAttention = (work: RecordSummary) => workGroup(work) === '需处理' || !!work.pendingRequests;
   const attention = works?.filter(needsAttention).length ?? 0;
   const matches = words
-    ? works?.filter((work) => {
+    ? works?.flatMap((work) => {
         if (filter !== '全部' && !(filter === '需处理' ? needsAttention(work) : workGroup(work) === filter))
-          return false;
-        if (!words[0]) return true;
+          return [];
+        if (!words[0]) return [{ work, href: recordHref(work), version: undefined }];
         const org = index.get(work.id);
         const text = [
           work.title.normalize(),
@@ -335,11 +336,17 @@ function FindWork({
           .join(' ')
           .normalize()
           .toLowerCase();
-        return words.every((word) => text.includes(word) || hits?.[work.id]?.includes(word));
+        const missing = words.filter((word) => !text.includes(word) && !hits?.goals[work.id]?.includes(word));
+        const revision = missing.length
+          ? hits?.revisions[work.id]?.find((r) => missing.every((word) => r.words.includes(word)))
+          : undefined;
+        if (missing.length && !revision) return [];
+        const href = revision ? workHref(work.id, revision.runId) : recordHref(work);
+        return [{ work, href, version: revision?.version }];
       })
     : undefined;
-  const active = choice ? matches?.find((work) => work.id === choice) : matches?.[0];
-  const activeId = active && 'result-' + active.id;
+  const active = choice ? matches?.find((match) => match.work.id === choice) : matches?.[0];
+  const activeId = active && 'result-' + active.work.id;
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
   }, [activeId, query, filter]);
@@ -363,14 +370,14 @@ function FindWork({
     if (e.target !== input.current || !matches?.length) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (active) select(recordHref(active));
+      if (active) select(active.href);
       return;
     }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
-    const at = matches.findIndex((work) => work.id === choice);
+    const at = matches.findIndex((match) => match.work.id === choice);
     const next = e.key === 'ArrowDown' ? (at + 1) % matches.length : (at <= 0 ? matches.length : at) - 1;
-    setChoice(matches[next]?.id);
+    setChoice(matches[next]?.work.id);
   }
   return (
     <>
@@ -418,10 +425,10 @@ function FindWork({
           <input
             ref={input}
             type="search"
-            aria-label="按标题或状态查找"
+            aria-label="按标题、要求或状态查找"
             aria-controls="work-matches"
             aria-activedescendant={activeId}
-            placeholder="查找工作、状态、项目、目录或标签"
+            placeholder="查找工作、修改要求、状态、项目、目录或标签"
             value={query ?? ''}
             onChange={(e) => search(e.target.value, filter)}
           />
@@ -453,10 +460,10 @@ function FindWork({
           <span aria-hidden="true">↑ ↓ 选择　Enter 打开　Esc 关闭</span>
         </p>
         <div className="find-results" role="grid" aria-label="匹配的工作" id="work-matches">
-          {matches?.map((work) => (
-            <div key={work.id} role="row" id={'result-' + work.id} aria-selected={active === work}>
+          {matches?.map(({ work, href, version }) => (
+            <div key={work.id} role="row" id={'result-' + work.id} aria-selected={active?.work === work}>
               <div role="gridcell">
-                <Link href={recordHref(work)} navigate={select} selected={work.id === current}>
+                <Link href={href} navigate={select} selected={work.id === current}>
                   <Icon name={work.archivedAt ? 'archive' : 'work'} />
                   <span className="find-name">
                     <strong>
@@ -464,7 +471,7 @@ function FindWork({
                       <Distinction work={work} />
                     </strong>
                     <small>
-                      {work.id === current && <b>当前 · </b>}
+                      {version ? <b>第 {version} 次的要求 · </b> : work.id === current && <b>当前 · </b>}
                       {work.archivedAt ? '已归档 · ' : ''}
                       {!work.mode ? '项目' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                       {dateLabel(work.updatedAt)}

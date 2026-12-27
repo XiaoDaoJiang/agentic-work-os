@@ -14,6 +14,7 @@ import type {
   WorkInput,
   WorkList,
   WorkResult,
+  WorkSearchHits,
   WorkSummary,
 } from './work-contract.js';
 import {
@@ -207,16 +208,28 @@ export class WorkService {
     });
   }
 
-  matchingGoals(query: string) {
+  matchingGoals(query: string, history = false) {
     const words = [...new Set(query.normalize().toLowerCase().split(/\s+/).filter(Boolean))];
-    const matches: Record<string, string[]> = {};
-    if (!words.length) return matches;
+    const hits: WorkSearchHits = { goals: {}, revisions: {} };
+    if (!words.length) return history ? hits : hits.goals;
+    const matching = (value: string) => {
+      const text = value.normalize().toLowerCase();
+      return words.filter((word) => text.includes(word));
+    };
     for (const row of this.records.goals()) {
-      const goal = String(row.goal).normalize().toLowerCase();
-      const found = words.filter((word) => goal.includes(word));
-      if (found.length) matches[String(row.id)] = found;
+      const found = matching(String(row.goal));
+      if (found.length) hits.goals[String(row.id)] = found;
     }
-    return matches;
+    if (!history) return hits.goals;
+    for (const row of this.records.revisions()) {
+      const id = String(row.task_id);
+      const found = matching(String(row.instruction)).filter((word) => !hits.goals[id]?.includes(word));
+      if (!found.length) continue;
+      const versions = (hits.revisions[id] ??= []);
+      if (versions.some((newer) => found.every((word) => newer.words.includes(word)))) continue;
+      versions.push({ runId: String(row.id), version: Number(row.version), words: found });
+    }
+    return hits;
   }
 
   list(): WorkList {
