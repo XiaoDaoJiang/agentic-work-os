@@ -317,7 +317,7 @@ function FindWork({
     ? works?.flatMap((work) => {
         if (filter !== '全部' && !(filter === '需处理' ? needsAttention(work) : workGroup(work) === filter))
           return [];
-        if (!words[0]) return [{ work, href: recordHref(work), version: undefined }];
+        if (!words[0]) return [{ work, href: recordHref(work), revision: undefined }];
         const org = index.get(work.id);
         const text = [
           work.title.normalize(),
@@ -342,7 +342,7 @@ function FindWork({
           : undefined;
         if (missing.length && !revision) return [];
         const href = revision ? workHref(work.id, revision.runId) : recordHref(work);
-        return [{ work, href, version: revision?.version }];
+        return [{ work, href, revision }];
       })
     : undefined;
   const active = choice ? matches?.find((match) => match.work.id === choice) : matches?.[0];
@@ -460,7 +460,7 @@ function FindWork({
           <span aria-hidden="true">↑ ↓ 选择　Enter 打开　Esc 关闭</span>
         </p>
         <div className="find-results" role="grid" aria-label="匹配的工作" id="work-matches">
-          {matches?.map(({ work, href, version }) => (
+          {matches?.map(({ work, href, revision }) => (
             <div key={work.id} role="row" id={'result-' + work.id} aria-selected={active?.work === work}>
               <div role="gridcell">
                 <Link href={href} navigate={select} selected={work.id === current}>
@@ -471,7 +471,11 @@ function FindWork({
                       <Distinction work={work} />
                     </strong>
                     <small>
-                      {version ? <b>第 {version} 次的要求 · </b> : work.id === current && <b>当前 · </b>}
+                      {revision ? (
+                        <b>第 {revision.version} 次的要求 · </b>
+                      ) : (
+                        work.id === current && <b>当前 · </b>
+                      )}
                       {work.archivedAt ? '已归档 · ' : ''}
                       {!work.mode ? '项目' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                       {dateLabel(work.updatedAt)}
@@ -479,7 +483,11 @@ function FindWork({
                       {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
                   </span>
-                  {recordStatus(work)}
+                  {revision && revision.runId !== work.latestRunId ? (
+                    <span className="work-state">历史版本</span>
+                  ) : (
+                    recordStatus(work)
+                  )}
                 </Link>
               </div>
             </div>
