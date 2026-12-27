@@ -980,8 +980,10 @@ test('W1: a filtered-out review releases other tasks, blocks its own task and ke
     await expect(taskButton(page, beta.goal)).toHaveCount(0);
     expect(f.state.lock).toBeNull();
     await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeEnabled();
+    await expect(page.getByText('共 1 项待审核', {exact:true})).toBeVisible();
     await page.getByRole('button', {name: /查看(?:活动运行|待审核 Run)/}).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
+    await expect(page.locator('.review-queue')).toHaveCount(0);
     await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeDisabled();
     await expect(page.getByText('这项任务有待审核的成果，请先处理这一版。')).toBeVisible();
     await expect(page.getByTestId('frozen-goal')).toHaveText('Beta frozen goal');
@@ -1009,6 +1011,8 @@ for(const width of [1280,1440]) test('W1: two pending reviews of older revisions
   for (const run of f.state.runs) f.state.reviews[run.id]=sealedReview(run);
   try {
     await page.setViewportSize({width,height:width===1280?720:900});
+    await page.goto(f.service.origin+'/?view=code');
+    await expect(page.getByText('共 2 项待审核',{exact:true})).toBeVisible();
     await page.goto(`${f.service.origin}/#task=${alpha.id}&run=${first.id}`);
     const accept=page.getByRole('button',{name:'接受交付物',exact:true});
     const start=page.getByRole('button',{name:'开始演示',exact:true});
@@ -1017,8 +1021,10 @@ for(const width of [1280,1440]) test('W1: two pending reviews of older revisions
     await page.getByLabel('任务状态',{exact:true}).selectOption('review');
     await expect(taskButton(page,alpha.goal)).toBeVisible();
     await expect(taskButton(page,beta.goal)).toBeVisible();
+    await expect(page.getByText('另有 1 项待审核',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:/查看待审核 Run · Beta frozen goal/}).press('Enter');
     await expect(page.getByTestId('run-id')).toHaveText(second.id);
+    await expect(page.getByText('另有 1 项待审核',{exact:true})).toBeVisible();
     await expect(accept).toBeEnabled();
     await expect(start).toBeDisabled();
     await page.screenshot({path:info.outputPath('waiting-pair.png')});

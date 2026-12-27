@@ -516,6 +516,7 @@ function App() {
   const executing = !!active || !!activeWorkId;
   const taskWaiting = !!task && pendingReviews.has(task.id);
   const otherReviews = waiting.filter(r => r.id !== run?.id);
+  const viewingReview = run?.state === 'waiting_review';
   const canStart = resourcesReady && !resourceLock && !executing && !taskWaiting && !busy && !saving && !dirty &&
     (mode !== 'real' || capabilities.real_execution);
   const selectedLoading=!loaded&&!!(selection.taskId||selection.runId);
@@ -615,8 +616,8 @@ function App() {
       {wrongOwner && <section className="warning"><strong>运行不属于当前任务</strong> <button type="button" onClick={() => navigate(selectedRun.task_id, selectedRun.id)}>打开 Run 所属任务</button></section>}
       {loaded && selection.taskId && !task && <p className="warning">所选任务不存在，请从任务列表重新选择。</p>}
       {active && run?.id !== active.id && <div className="active-strip">另有一次运行正在执行。<button type="button" className="link" onClick={() => openAttempt(active.task_id, active.id)}>查看活动运行</button></div>}
-      {otherReviews.length > 0 && <nav className="active-strip review-queue" aria-label="其他待审核结果">
-        <span>待审核 · {otherReviews.length}</span>
+      {otherReviews.length > 0 && <nav className="active-strip review-queue" aria-label={viewingReview ? '其他待审核结果' : '全部待审核结果'}>
+        <span>{viewingReview ? '另有' : '共'} {otherReviews.length} 项待审核</span>
         {otherReviews.map(item => <button key={item.id} type="button" className="link" title={item.id} onClick={() => openAttempt(item.task_id, item.id)}>
           查看待审核 Run · {item.input_snapshot.task.goal}
         </button>)}
