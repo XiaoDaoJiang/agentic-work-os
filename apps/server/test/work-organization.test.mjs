@@ -363,6 +363,70 @@ test('W2 W5 W6 W7 practices need a deliberate choice, a readable source and the 
   );
 });
 
+test('W4 W7 all references to the same version share one visibility decision per read', async (t) => {
+  const { start, create, request } = setup(t);
+  const { store } = await start();
+  const { work, current } = await create('活动预算');
+  const add = { workId: work.id, attemptId: current.id };
+  for (const name of ['邀请', '海报']) {
+    const from = await create(name);
+    await request('/works/' + from.work.id + '/organization', { revision: 0, add });
+  }
+  const { WorkOrganization } = await import('../dist/work-organization.js');
+  let restored = false;
+  const org = new WorkOrganization(store, {
+    async detail(id, runId) {
+      const detail = await request('/works/' + id + '?runId=' + runId);
+      if (restored) return detail;
+      restored = true;
+      return { ...detail, actions: [] };
+    },
+  });
+  assert.deepEqual((await org.inspect(work.id)).backlinks, []);
+  const next = (await org.inspect(work.id)).backlinks;
+  assert.deepEqual(
+    next.map((link) => link.version),
+    [1, 1],
+  );
+  assert.equal(new Set(next.map((link) => link.workId)).size, 2);
+  restored = false;
+  assert.deepEqual((await org.inspect(work.id)).backlinks, []);
+});
+
+test('W5 W7 practices agree on source visibility and retain their own versions and text', async (t) => {
+  const { start, create, request } = setup(t);
+  const { store } = await start();
+  const { work, current } = await create('周报');
+  const path = '/works/' + work.id;
+  const change = { runId: current.id, requestId: randomUUID(), packageHash: null };
+  await request(path + '/accept', change);
+  for (const text of ['带上出处', '分项说明']) {
+    await request(path + '/practices', { action: 'save', runId: current.id, text });
+  }
+  const second = await request(path + '/revise', { ...change, requestId: randomUUID(), instruction: '补充' });
+  for (let i = 0; i < 100 && (await request(path)).current.state === 'running'; i++) await delay(10);
+  await request(path + '/accept', { ...change, runId: second.current.id, requestId: randomUUID() });
+  await request(path + '/practices', { action: 'save', runId: second.current.id, text: '注明总数' });
+  const { WorkPractices } = await import('../dist/work-practices.js');
+  let restored = false;
+  const practices = new WorkPractices(store, { project: () => '' }, (_, runId) => {
+    if (runId === current.id && !restored) {
+      restored = true;
+      return undefined;
+    }
+    return { mode: 'demo', title: work.title, version: runId === current.id ? 1 : 2 };
+  });
+  const choices = () => practices.list(work.id).choices.map((item) => [item.version, item.text]);
+  assert.deepEqual(choices(), [[2, '注明总数']]);
+  assert.deepEqual(choices(), [
+    [2, '注明总数'],
+    [1, '分项说明'],
+    [1, '带上出处'],
+  ]);
+  restored = false;
+  assert.deepEqual(choices(), [[2, '注明总数']]);
+});
+
 test('W1 W2 new work can belong to several directories without granting access or mutating on retry', async (t) => {
   const { start, request } = setup(t);
   const first = await start();

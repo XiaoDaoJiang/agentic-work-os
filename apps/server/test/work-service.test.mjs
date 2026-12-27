@@ -480,12 +480,23 @@ test('W2 W3 a safely failed preflight can retry the same request and locked hist
       );
     },
   }));
+  const first = reopen().work;
+  const directories = ['C:/fixture/资料'];
+  const input = { mode: 'codex', instruction: '整理样例文件', requestId: randomUUID(), directories };
+  await assert.rejects(first.create(input), { code: 'REPOSITORY_UNAVAILABLE' });
+  assert.deepEqual(first.list().works, []);
+  assert.deepEqual(first.organization.list(), []);
   const { work, store } = reopen();
-  const input = { mode: 'codex', instruction: '整理样例文件', requestId: randomUUID() };
-  await assert.rejects(work.create(input), { code: 'REPOSITORY_UNAVAILABLE' });
-  assert.deepEqual(work.list().works, []);
+  assert.deepEqual(work.organization.list(), []);
   const started = await work.create(input);
   assert.equal((await work.create(input)).current.id, started.current.id);
+  assert.deepEqual(
+    work.organization.list().map((item) => item.directories),
+    [directories],
+  );
+  assert.deepEqual(work.organization.candidates(directories[0], new Set([started.work.id])), [
+    started.work.id,
+  ]);
   assert.equal(launches, 2);
   assert.equal(work.list().busy, true);
   assert.equal(work.list().activeWorkId, started.work.id);

@@ -90,7 +90,12 @@ export class WorkOrganization {
     return this.store.db;
   }
   list() {
-    return (this.db.prepare('SELECT * FROM work_organization').all() as unknown as Row[]).map(organization);
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM work_organization o WHERE EXISTS (SELECT 1 FROM runs r WHERE r.task_id=o.work_id)',
+      )
+      .all() as unknown as Row[];
+    return rows.map(organization);
   }
   get(workId: string): WorkOrganizationData {
     if (
@@ -135,12 +140,14 @@ export class WorkOrganization {
         WHERE r.${column}=?`)
       .all(id);
     const result: WorkReference[] = [];
+    const versions = new Map<string, number | undefined>();
     for (const row of rows) {
       const from = String(row.from_work_id),
         to = String(row.to_work_id),
         attemptId = String(row.to_run_id);
       if (row.src !== row.from_project || row.dst !== row.to_project) continue;
-      const version = await this.readable(to, attemptId);
+      if (!versions.has(attemptId)) versions.set(attemptId, await this.readable(to, attemptId));
+      const version = versions.get(attemptId);
       if (version) result.push({ workId: incoming ? from : to, attemptId, version });
     }
     return { result, unavailable: rows.length - result.length };
