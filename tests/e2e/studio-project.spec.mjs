@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createApplication } from '../../apps/server/dist/app.js';
 
-async function projectDraft(page) {
+async function projectDraft(page, firstDirectory = 'C:/fixture/calendar') {
   const dir = mkdtempSync(join(tmpdir(), 'workos-project-retry-'));
   const app = await createApplication({
     databasePath: join(dir, 'demo.sqlite'),
@@ -30,7 +30,7 @@ async function projectDraft(page) {
   const fill = async () => {
     await page.getByLabel('你想完成什么？', { exact: true }).fill('校对活动通知');
     await button('添加工作目录').click();
-    await folder.fill('C:/fixture/calendar');
+    if (firstDirectory) await folder.fill(firstDirectory);
     await toggle.check();
   };
   await page.goto(app.origin);
@@ -48,6 +48,39 @@ async function projectDraft(page) {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     },
   };
+}
+
+for (const method of ['fill', 'pressSequentially']) {
+  test('first directory keeps the criteria entered before the path via ' + method, async ({ page }) => {
+    const { app, button, folder, close } = await projectDraft(page, '');
+    try {
+      await page.locator('.project-input summary').click();
+      const criteria = page.getByLabel('完成标准（每行一条）');
+      const command = page.getByLabel('检查命令（仅保存）');
+      const timeout = page.getByLabel('检查超时（秒）');
+      const text = 'The sealed result can be replayed and downloaded';
+      await criteria.fill(text);
+      await command.fill('DO_NOT_RUN');
+      await timeout.fill('123');
+      await folder[method]('C:/fixture/first');
+      await folder.press('Tab');
+      await expect(criteria).toHaveValue(text);
+      await expect(command).toHaveValue('DO_NOT_RUN');
+      await expect(timeout).toHaveValue('123');
+      await button('保存草稿').click();
+      await expect(page).toHaveURL(/#task=/);
+      expect(app.store.listTasks()).toMatchObject([
+        {
+          repository_path: 'C:/fixture/first',
+          definition_of_done: [text],
+          verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 123 },
+        },
+      ]);
+      expect(app.store.listRuns()).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
 }
 
 test('retrying an unacknowledged project after reload saves once and a fresh identical project stays independent', async ({

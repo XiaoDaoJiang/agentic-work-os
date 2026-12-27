@@ -792,6 +792,7 @@ export function Composer({
   const folders = draft.directories ?? [];
   const selected = folders.map((path) => path.trim()).filter(Boolean);
   const [verify, setVerify] = useState(false);
+  const enteringFirstPath = useRef(false);
   function setFolders(next: string[]) {
     setIssue(undefined);
     setVerify(false);
@@ -799,7 +800,7 @@ export function Composer({
       ...draft,
       directories: next.length ? next : undefined,
       project:
-        next.length === 1 && next[0]?.trim() === folders[0]?.trim()
+        next.length === 1 && (enteringFirstPath.current || next[0]?.trim() === folders[0]?.trim())
           ? draft.project
           : next.length === 1 && project
             ? emptyProject
@@ -959,6 +960,12 @@ export function Composer({
                   autoComplete="off"
                   value={path}
                   aria-invalid={i === 0 && issue?.field === 'repository_path'}
+                  onFocus={() => {
+                    enteringFirstPath.current = !path.trim();
+                  }}
+                  onBlur={() => {
+                    enteringFirstPath.current = false;
+                  }}
                   onChange={(e) => setFolders(folders.map((v, n) => (n === i ? e.target.value : v)))}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing) return;
