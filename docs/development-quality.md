@@ -20,7 +20,7 @@
 
 | 场景 | 命令与范围 |
 | --- | --- |
-| 验证核心规则 | `node --test apps/server/test/work-domain.test.mjs` 直接用纯数据核对领域判断。`npm run spec` 同时覆盖服务和本机请求，不启动真实 Codex |
+| 验证核心规则 | `node --test apps/server/test/work-domain.test.mjs` 直接用纯数据核对领域判断。`npm run spec` 编译服务并执行 `apps/server/test/work-*.test.mjs`，包含服务、本机请求、交接、工作组织、提问、验收与做法评估，不启动真实 Codex |
 | 快速定位问题 | `npm run lint` 扫描应用源码、服务端测试、浏览器用例、开发工具和 Playwright 配置。警告也会使检查失败 |
 | 整理格式 | `npm run fmt:check` 检查普通工作、公共主题与质量工具的固定范围。`npm run fmt` 会写回这些文件。单独整理其他文件用 `npx oxfmt --write <文件>`，检查差异后再提交 |
 | 当前工作区 | `npm run check:changed` 比较 HEAD 和工作区，包含暂存、未暂存、新增和删除。已提交的分支用 `npm run check:changed -- --base <基线提交或分支>` |
