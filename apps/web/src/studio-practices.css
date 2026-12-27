@@ -36,6 +36,16 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+.practice-manage {
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 8px;
+}
+.practice-manage .practice-disable {
+  color: var(--danger);
+  padding: 5px 8px;
+  margin-left: auto;
+}
 .practice-entry {
   padding-top: 8px;
   margin-top: 7px;

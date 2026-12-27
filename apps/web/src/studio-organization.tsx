@@ -453,7 +453,7 @@ function Panel({ work, works, index, read, write, refresh, frozen, navigate, dra
               </label>
               {edited && edited.project.trim() !== row.project && (
                 <p className="org-move-note">
-                  切换项目会解除这项工作的所有引用与被引用关系。返回原项目后需要重新关联，已保存的成果和决定不变。
+                  切换项目会解除这项工作的所有引用与被引用关系，并停用由它保存的做法。返回原项目也不会自动恢复。已保存的成果和决定不变。
                 </p>
               )}
               <footer>

@@ -86,7 +86,7 @@ for (const width of [1280, 1440]) {
         await page.reload();
         await button('归属与关联').click();
         await dialog.getByLabel('所属项目').fill('秋季');
-        await expect(dialog.getByText(/切换项目会解除/)).toBeVisible();
+        await expect(dialog.getByText(/切换项目会解除.*停用.*做法/)).toBeVisible();
         await dialog.getByLabel('所属项目').fill('社区');
         await dialog.getByLabel('标签').fill('未保存的文案');
         await page.keyboard.press('Escape');

@@ -197,7 +197,7 @@ export function Practices({
               <small>{source(item)}</small>
               {mode === 'demo' && <p>演示只记录引用，不调用模型。</p>}
               {saveRun ? (
-                <div className="practice-bar">
+                <div className="practice-bar practice-manage">
                   {item.project && (
                     <button
                       type="button"
@@ -211,7 +211,7 @@ export function Practices({
                   <button
                     type="button"
                     disabled={blocked}
-                    className="plain-link"
+                    className="plain-link practice-disable"
                     onClick={() => update({ action: 'disable', practiceId: item.id })}
                   >
                     停用
@@ -272,6 +272,7 @@ export function PracticeFeedback({
       <strong>本次引用的做法</strong>
       <p>{practice.text}</p>
       <small>{source(practice)}</small>
+      {practice.mode === 'demo' && <p>演示只记录引用，不代表做法有效。</p>}
       {canRate ? (
         <>
           <div className="practice-bar">
