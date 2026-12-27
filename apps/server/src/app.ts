@@ -253,10 +253,9 @@ export async function createApplication(options: ApplicationOptions) {
       }
       send(res, 200, executor.cancel(run.id)); return;
     }
-    const page = url.searchParams.get('view') === 'code' ? 'index.html' : 'studio.html';
+    const page = 'index.html';
     const assets: Record<string, [string, string]> = {
       '/': [page, 'text/html; charset=utf-8'], '/index.html': [page, 'text/html; charset=utf-8'],
-      '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'],
       '/studio.js': ['studio.js', 'text/javascript; charset=utf-8'], '/studio.css': ['studio.css', 'text/css; charset=utf-8'],
     };
     const asset = assets[path];

@@ -104,7 +104,7 @@ export function parseTaskInput(value: unknown): TaskInput {
   const nested: Record<string, string> = Object.create(null);
   rejectUnknown(draft, ['command', 'timeout_seconds'], nested);
   for (const [key, error] of Object.entries(nested)) errors[`verification_draft.${key}`] = error;
-  const command = text(draft.command, 'verification_draft.command', 8000);
+  const command = draft.command === '' ? '' : text(draft.command, 'verification_draft.command', 8000);
   const timeout = draft.timeout_seconds;
   if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > 3600) {
     errors['verification_draft.timeout_seconds'] = '草稿超时应为 1–3600 的整数秒';

@@ -45,7 +45,7 @@ function loadLocalEvidence() {
 if (open && (await alreadyRunning())) {
   openPage();
 } else {
-  if (open || !existsSync(resolve(root, 'apps/web/dist/studio.html'))) {
+  if (open || !existsSync(resolve(root, 'apps/web/dist/index.html'))) {
     const build = spawnSync(process.execPath, ['--run', 'build'], {
       cwd: root,
       stdio: 'inherit',

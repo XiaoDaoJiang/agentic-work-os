@@ -203,6 +203,7 @@ export interface WorkInteractionsView {
 }
 
 export interface WorkInput {
+  directories?: string[];
   practiceId?: string;
   mode: WorkMode;
   instruction: string;

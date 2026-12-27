@@ -102,7 +102,7 @@ test('each of the eight examples can be opened, reviewed and saved from the actu
   }
 });
 
-test('the code entry keeps the home identity and puts the first input above empty filters', async ({
+test('adding a project keeps the goal and tucks optional checks away on narrow screens', async ({
   page,
 }) => {
   const service = await studio();
@@ -111,11 +111,14 @@ test('the code entry keeps the home identity and puts the first input above empt
     await page.goto(service.origin);
     const mark = page.locator('.brand-mark');
     const home = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
-    await page.getByRole('link', { name: '代码工作台' }).click();
-    await expect(page.getByRole('heading', { name: '代码工作台', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: '添加工作目录' }).click();
+    await expect(page.getByRole('heading', { name: '你想完成什么？', level: 1 })).toBeVisible();
     await expect(mark).toHaveCSS('background-color', home);
-    await expect(page.getByLabel('目标', { exact: true })).toBeInViewport();
+    await expect(page.getByLabel('工作目录 1', { exact: true })).toBeInViewport();
     await expect(page.getByLabel('仓库筛选')).toHaveCount(0);
+    await page.getByRole('checkbox',{name:'修改目录中的文件'}).check();
+    await expect(page.getByLabel('完成标准（每行一条）')).toBeHidden();
+    await page.getByText('完成标准与检查', {exact:false}).click();
     await expect(page.getByLabel('完成标准（每行一条）')).toBeVisible();
     await expect(page.getByLabel('检查命令（仅保存）')).toBeVisible();
     await expect(page.getByText('能力范围')).toHaveCount(0);
@@ -126,7 +129,7 @@ test('the code entry keeps the home identity and puts the first input above empt
   }
 });
 
-test('the code workspace links back to a running ordinary job instead of offering a dead control', async ({
+test('a project draft can go back to an active work that occupies the execution slot', async ({
   page,
 }) => {
   const service = await studio(5000);
@@ -135,8 +138,12 @@ test('the code workspace links back to a running ordinary job instead of offerin
     await page.getByRole('textbox', { name: '你想完成什么？' }).fill('写一封邀请');
     await page.getByRole('button', { name: '开始演示' }).click();
     await expect(page.getByRole('button', { name: '停止工作' })).toBeEnabled();
-    await page.getByRole('link', { name: '代码工作台' }).click();
-    await page.getByRole('link', { name: '查看进行中的工作' }).click({ timeout: 5000 });
+    await page.getByRole('link', { name: '新工作', exact:true }).click();
+    await page.getByRole('button', { name: '添加工作目录' }).click();
+    await page.getByLabel('工作目录 1',{exact:true}).fill('C:/fixture/a');
+    await page.getByLabel('你想完成什么？').fill('测试');
+    await expect(page.getByRole('button', { name: '开始演示' })).toBeDisabled();
+    await page.getByRole('link', { name: '查看当前工作' }).click({ timeout: 5000 });
     await expect(page.getByRole('heading', { name: '写一封邀请' })).toBeVisible();
     await page.getByRole('button', { name: '停止工作' }).click();
   } finally {
@@ -145,7 +152,7 @@ test('the code workspace links back to a running ordinary job instead of offerin
   }
 });
 
-test('stopping returns the user to a retryable work and keeps the code workspace separate', async ({
+test('stopping retains the work when a project is attached to another draft', async ({
   page,
 }) => {
   const server = await studio(2500);
@@ -156,10 +163,10 @@ test('stopping returns the user to a retryable work and keeps the code workspace
     await page.getByRole('button', { name: '停止工作' }).click();
     await expect(page.getByText('已停止', { exact: true }).last()).toBeVisible();
     await expect(page.getByRole('button', { name: '继续修改' })).toBeEnabled();
-    await page.getByRole('link', { name: '代码工作台' }).click();
-    await expect(page.getByRole('button', { name: '创建任务', exact: true })).toBeVisible();
-    await expect(page.getByText('做一张活动卡')).toHaveCount(0);
-    await page.getByRole('link', { name: '工作首页' }).click();
+    await page.getByRole('link', { name: '新工作', exact:true }).click();
+    await page.getByRole('button', { name: '添加工作目录' }).click();
+    await page.getByRole('checkbox',{name:'修改目录中的文件'}).check();
+    await expect(page.getByRole('button', { name: '保存草稿', exact:true })).toBeVisible();
     await expect(page.getByRole('link', { name: '做一张活动卡' })).toBeVisible();
   } finally {
     await page.close();

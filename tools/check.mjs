@@ -8,10 +8,15 @@ export function affectedChecks(files) {
   const needed = new Set();
   for (const file of files) {
     if (file.startsWith('apps/server/test/')) needed.add('server');
-    else if (/^(apps\/web\/(src\/)?studio[.-]|tests\/e2e\/studio-)/.test(file)) needed.add('studio');
-    else if (/^apps\/web\/(index\.html|src\/(main\.tsx|style\.css|workbench-navigation\.ts))$/.test(file)) {
+    else if (
+      /^apps\/web\/(index\.html|src\/(main\.tsx|style\.css|workbench-navigation\.ts|studio\.(tsx|css)|studio-view\.tsx|studio-(request|grouping)\.ts))$/.test(
+        file,
+      )
+    ) {
       needed.add('studio');
       needed.add('engineering');
+    } else if (/^(apps\/web\/src\/studio-|tests\/e2e\/studio-)/.test(file)) {
+      needed.add('studio');
     } else if (
       file === 'apps/web/src/run-evidence.tsx' ||
       /^tests\/e2e\/(fmvp-|workbench\.|session-readiness\.)/.test(file)

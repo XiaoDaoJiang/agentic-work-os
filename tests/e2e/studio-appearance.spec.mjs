@@ -34,23 +34,23 @@ for (const [width, height] of [
   [1440, 900],
   [320, 684],
 ]) {
-  test(`both workspaces follow the OS and remember explicit choices at ${width}px`, async ({
+  test(`the composer and project options follow the OS and remember explicit choices at ${width}px`, async ({
     page,
     origin,
   }, info) => {
     await page.setViewportSize({ width, height });
     const theme = appearance(page);
     const home = page.getByRole('textbox', { name: '你想完成什么？' });
-    const code = page.getByRole('textbox', { name: '目标', exact: true });
+    const code = page.getByLabel('工作目录 1', { exact: true });
     const capture = async (name) => page.screenshot({ path: info.outputPath(name + '.png') });
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto(origin);
     await expect(home).toBeInViewport();
     await expect(page.getByRole('button', { name: /海边换书会海报/ })).toBeVisible();
     await capture('home-light');
-    await page.getByRole('link', { name: '代码工作台', exact: true }).click();
+    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
     await expect(code).toBeInViewport();
-    await expect(page.getByText('还没有任务。', { exact: false })).toBeVisible();
+    await expect(home).toBeVisible();
     await capture('code-light');
     await expect(theme).toHaveValue('system');
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -60,7 +60,7 @@ for (const [width, height] of [
     await page.reload();
     await expect(theme).toHaveValue('light');
     await expectPalette(page, 'light');
-    await page.getByRole('link', { name: '工作首页' }).click();
+    await page.getByRole('button', { name: '移除工作目录 1' }).click();
     await expect(theme).toHaveValue('light');
     await expectPalette(page, 'light');
     await theme.selectOption({ label: '跟随系统' });
@@ -72,7 +72,7 @@ for (const [width, height] of [
     await page.reload();
     await expect(theme).toHaveValue('dark');
     await expectPalette(page, 'dark');
-    await page.getByRole('link', { name: '代码工作台', exact: true }).click();
+    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
     await expect(theme).toHaveValue('dark');
     await expectPalette(page, 'dark');
     await theme.selectOption({ label: '跟随系统' });
@@ -118,6 +118,8 @@ for (const colorScheme of ['light', 'dark']) {
     await expect(attach).toBeFocused();
     await expect(attach).toHaveCSS('outline-style', 'solid');
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: '添加工作目录' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: '演示', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(start).toBeFocused();
@@ -128,10 +130,11 @@ for (const colorScheme of ['light', 'dark']) {
     await expect(page.getByRole('button', { name: '确认演示' })).toBeVisible();
     expect(submissions).toHaveLength(1);
     await expectPalette(page, colorScheme);
-    await page.getByRole('link', { name: '代码工作台', exact: true }).click();
-    await expect(page.getByRole('link', { name: '返回刚才的工作' })).toBeInViewport();
-    await expect(page.getByRole('textbox', { name: '目标', exact: true })).toBeInViewport();
+    await page.getByRole('link', {name:'新工作',exact:true}).click();
+    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
+    await expect(page.getByLabel('工作目录 1', {exact:true})).toBeInViewport();
+    await expect(editor).toBeInViewport();
     await expectPalette(page, colorScheme);
-    await page.screenshot({ path: info.outputPath('code-return.png') });
+    await page.screenshot({ path: info.outputPath('project-options.png') });
   });
 }

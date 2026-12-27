@@ -1,3 +1,4 @@
+import type { CodeTask, CodeRun } from '../../server/src/contracts';
 import type {
   WorkOrganizationData,
   WorkOrganizationDetail,
@@ -27,17 +28,67 @@ export function pathOf(id: string, index: Organizing, titles: ReadonlyMap<string
     .join(' / ');
 }
 
-type Item = { work: WorkSummary; depth: number; branch: boolean };
+export type RecordSummary =
+  | WorkSummary
+  | {
+      id: string;
+      title: string;
+      directory: string;
+      latestRunId?: string;
+      distinction: string;
+      updatedAt: string;
+      mode: WorkSummary['mode'] | null;
+      state: WorkSummary['state'] | 'draft' | 'finished' | 'unverified';
+      archivedAt: null;
+      pendingRequests?: never;
+    };
+
+function projectState(task: CodeTask, run?: CodeRun): RecordSummary['state'] {
+  if (!run) return 'draft';
+  switch (run.state) {
+    case 'waiting_review':
+      return 'ready';
+    case 'completed':
+      return task.state === 'done' ? 'accepted' : 'finished';
+    case 'succeeded':
+      return run.execution_mode === 'mock' || run.input_snapshot.verification ? 'finished' : 'unverified';
+    default:
+      return run.state;
+  }
+}
+
+export function projectRecords(tasks: CodeTask[], runs: CodeRun[]): RecordSummary[] {
+  const latest = new Map<string, CodeRun>();
+  for (const run of runs) {
+    if (!latest.has(run.task_id)) latest.set(run.task_id, run);
+  }
+  return tasks.map((task) => {
+    const run = latest.get(task.id);
+    return {
+      id: task.id,
+      title: task.goal,
+      latestRunId: run?.id,
+      directory: task.repository_path,
+      distinction: task.repository_path.split(/[\\/]/).filter(Boolean).at(-1) || task.repository_path,
+      updatedAt: run?.created_at && run.created_at > task.updated_at ? run.created_at : task.updated_at,
+      mode: !run ? null : run.execution_mode === 'mock' ? 'demo' : 'codex',
+      state: projectState(task, run),
+      archivedAt: null,
+    };
+  });
+}
+
+type Item = { work: RecordSummary; depth: number; branch: boolean };
 export function arrange(
-  records: WorkSummary[],
+  records: RecordSummary[],
   index: Organizing,
   mode: Group,
   collapsed: ReadonlySet<string>,
-  state: (work: WorkSummary) => string,
+  state: (work: RecordSummary) => string,
 ) {
   const buckets = new Map<string, Item[]>();
-  const children = new Map<string, WorkSummary[]>();
-  const add = (label: string, work: WorkSummary, depth = 0, branch = false) => {
+  const children = new Map<string, RecordSummary[]>();
+  const add = (label: string, work: RecordSummary, depth = 0, branch = false) => {
     let items = buckets.get(label);
     if (!items) {
       items = [];
@@ -47,7 +98,7 @@ export function arrange(
   };
   if (mode === '工作树') {
     const visible = new Set(records.map((w) => w.id));
-    const roots: WorkSummary[] = [];
+    const roots: RecordSummary[] = [];
     for (const work of records) {
       const parent = index.get(work.id)?.parentId;
       if (!parent || !visible.has(parent)) roots.push(work);
@@ -74,10 +125,14 @@ export function arrange(
     for (const work of records) {
       const org = index.get(work.id);
       if (mode === '按状态') add(state(work), work);
-      if (mode === '按项目') add(org?.project || '未分项目', work);
+      if (mode === '按项目') add('directory' in work ? work.distinction : org?.project || '未分项目', work);
       if (mode === '按标签') for (const tag of org?.tags.length ? org.tags : ['未加标签']) add(tag, work);
       if (mode === '按目录')
-        for (const folder of org?.directories.length ? org.directories : ['未关联目录']) {
+        for (const folder of 'directory' in work
+          ? [work.directory]
+          : org?.directories.length
+            ? org.directories
+            : ['未关联目录']) {
           const key = folder.normalize().toLowerCase().replaceAll('\\', '/').replace(/\/+$/, '');
           if (!directoryNames.has(key)) directoryNames.set(key, folder);
           add(directoryNames.get(key)!, work);

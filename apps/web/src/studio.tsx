@@ -7,7 +7,7 @@ import {
   json,
   post,
 } from './studio-request';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   Handoff,
@@ -40,7 +40,10 @@ import {
   type Draft,
   type RevisionOptions,
 } from './studio-view';
-import { readRoute, workHref } from './work-location';
+import { workHref } from './work-location';
+import { useProjects } from './main';
+import { projectRecords } from './studio-grouping';
+import type { CodeTask, TaskInput } from '../../server/src/contracts';
 import { pollVisible } from './poll-visible';
 import { Organize, useOrganization, useOrganizationDrafts } from './studio-organization';
 import { validPracticeDrafts, type PracticeTools, type PracticeDrafts } from './studio-practices';
@@ -93,6 +96,15 @@ function draftShape(value: unknown): value is Draft {
   return (
     object(value) &&
     typeof value.instruction === 'string' &&
+    (value.directories === undefined ||
+      (Array.isArray(value.directories) && value.directories.every((p) => typeof p === 'string'))) &&
+    (value.project === undefined ||
+      (object(value.project) &&
+        Array.isArray(value.directories) &&
+        value.directories.length === 1 &&
+        typeof value.project.criteria === 'string' &&
+        typeof value.project.command === 'string' &&
+        typeof value.project.timeout === 'string')) &&
     (value.editedId === undefined || typeof value.editedId === 'string') &&
     (value.exampleId === undefined || typeof value.exampleId === 'string') &&
     (value.previous === undefined || typeof value.previous === 'string')
@@ -222,7 +234,6 @@ function App() {
     {},
     validPracticeDrafts,
   );
-  const [route, setRoute] = useState(readRoute);
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
@@ -260,7 +271,18 @@ function App() {
   const main = useRef<HTMLElement>(null);
   const actionFocus = useRef<Element | null>(null);
   const focusPage = useRef(false);
-  const { workId, runId, archive } = route;
+  const projects = useProjects(() => {
+    focusPage.current = true;
+    navigation.current++;
+    reading.current++;
+    setActionError('');
+    setFeedback('');
+    setDetailError('');
+  }, sessionRefresh);
+  const { route, visit: navigate } = projects.navigation;
+  const { workId, runId, archive, selection } = route;
+  const inProject = !!(selection.taskId || selection.runId);
+  const records = projectRecords(projects.tasks, projects.runs);
   const submissionKey = workId ? `revise:${workId}` : 'create';
   const scopedSubmissions = Object.values(submissions).filter((entry) => entry.scope === submissionKey);
   const current =
@@ -298,41 +320,20 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  const navigate = useCallback((href: string) => {
-    const url = new URL(href, window.location.href);
-    if (url.search === window.location.search) {
-      focusMain();
-      return;
-    }
-    focusPage.current = true;
-    navigation.current++;
-    reading.current++;
-    window.history.pushState(history.state, '', url);
-    setRoute(readRoute());
-    setActionError('');
-    setFeedback('');
-    setDetailError('');
-  }, []);
-
-  useEffect(() => {
-    function restoreRoute() {
-      focusPage.current = true;
-      navigation.current++;
-      reading.current++;
-      setRoute(readRoute());
-      setActionError('');
-      setFeedback('');
-      setDetailError('');
-    }
-    window.addEventListener('popstate', restoreRoute);
-    return () => window.removeEventListener('popstate', restoreRoute);
-  }, []);
-
   useEffect(() => {
     if (!focusPage.current) return;
-    focusMain();
+    if (inProject) {
+      if (!projects.task && !projects.resourcesReady) return;
+      if (!main.current?.contains(document.activeElement)) {
+        focusMain();
+        projects.editButton.current?.focus({ preventScroll: true });
+      }
+    } else {
+      focusMain();
+      if (!workId && !archive) document.getElementById('instruction')?.focus({ preventScroll: true });
+    }
     focusPage.current = false;
-  }, [route]);
+  }, [route, inProject, workId, archive, projects.task, projects.resourcesReady, projects.editButton]);
 
   useEffect(() => {
     if (
@@ -408,6 +409,31 @@ function App() {
     ).stop;
   }, [route, refresh]);
 
+  async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save', verify: boolean) {
+    if (inFlight.current) return;
+    const destination = navigation.current;
+    inFlight.current = true;
+    setPending('project');
+    setActionError('');
+    try {
+      const task = await post<CodeTask>('/api/tasks', data);
+      setDraft({ instruction: draft.previous ?? '' });
+      if (destination !== navigation.current || mode === 'save') {
+        projects.savedTask(task);
+        if (destination === navigation.current && projects.navigation.navigate(task.id))
+          setFeedback('草稿已保存');
+      } else {
+        await projects.startCreated(task, mode, verify);
+      }
+    } catch (error) {
+      if (destination === navigation.current) setActionError(message(error));
+      projects.refresh();
+    } finally {
+      inFlight.current = false;
+      setPending(undefined);
+    }
+  }
+
   async function write(
     path: string,
     data: WriteData,
@@ -415,6 +441,10 @@ function App() {
     choice?: DownloadChoice,
     retry?: Submission,
   ) {
+    if (choice?.kind === 'reuse' && draft.project) {
+      setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再引用成果。');
+      return;
+    }
     const stopping =
       action === 'cancel' && workId && 'runId' in data ? { workId, runId: data.runId } : undefined;
     if (inFlight.current || (stopping && currentStop && !currentStop.error)) return;
@@ -486,7 +516,7 @@ function App() {
             .filter(Boolean)
             .join('\n\n');
           if (added) setFileDrafts({ ...fileDrafts, create: [...existing, added] });
-          setDraft({ instruction, previous: draft.previous });
+          setDraft({ instruction, previous: draft.previous, directories: draft.directories });
           navigate('/');
           setFeedback('已加入新工作草稿，请核对内容后再开始。');
         } else await saveResult(result, choice);
@@ -500,6 +530,9 @@ function App() {
       if (
         matchesDraft &&
         'mode' in data &&
+        !draft.project &&
+        JSON.stringify(draft.directories?.map((d) => d.trim()).filter(Boolean) ?? []) ===
+          JSON.stringify(data.directories ?? []) &&
         draft.instruction.trim() === data.instruction &&
         ((data.mode === 'codex' && !retry) || data.exampleId === sampleFor(draft, list).selectedExample)
       ) {
@@ -633,6 +666,10 @@ function App() {
       setPracticeDrafts(next);
     },
     begin({ id, sourceWorkId, mode }) {
+      if (draft.project) {
+        setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再选用做法。');
+        return;
+      }
       setPracticeDrafts({ ...practiceDrafts, create: { id, sourceWorkId, mode } });
       navigate('/');
       setFeedback('已带入做法，请核对项目和要求后再开始。');
@@ -663,6 +700,8 @@ function App() {
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
                 </strong>
                 <p>{entry.data.instruction}</p>
+                {'directories' in entry.data &&
+                  entry.data.directories?.map((d) => <p key={d}>工作目录 · {d}</p>)}
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
                 {missing && <span>请重新选择同一份材料后重试。</span>}
                 {'runId' in entry.data && entry.data.requirements !== undefined && (
@@ -704,14 +743,47 @@ function App() {
     : actionError;
   return (
     <div className="studio-shell">
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault();
+          focusMain();
+        }}
+      >
         跳到主要内容
       </a>
-      <Sidebar list={list} route={route} navigate={navigate} organization={organization} />
+      <Sidebar
+        projects={records}
+        list={list}
+        route={route}
+        navigate={navigate}
+        organization={organization}
+        openFolder={
+          draft.project || pending || projects.busy
+            ? undefined
+            : (path) => {
+                if (!navigate('/')) return;
+                const paths = draft.directories?.filter((d) => d.trim()) ?? [];
+                setDraft({ ...draft, directories: [...new Set([...paths, path])] });
+              }
+        }
+      />
       <main className="studio-main" id="main" tabIndex={-1} ref={main}>
         <header className="topbar">
           <div className="breadcrumb">
-            {workId ? (
+            {inProject ? (
+              <>
+                <Icon name="work" />
+                <span>工作记录</span>
+                {projects.task && (
+                  <>
+                    <Icon name="chevron" />
+                    <span>{workTitle(projects.task.goal)}</span>
+                  </>
+                )}
+              </>
+            ) : workId ? (
               <>
                 <Icon name="work" />
                 <span>{current?.work.archivedAt ? '已归档' : '工作记录'}</span>
@@ -739,7 +811,7 @@ function App() {
             <span>{dataError ? '读取异常' : list ? '本地工作台' : '正在连接'}</span>
           </div>
         </header>
-        <div className={workId ? 'page page-work' : 'page'}>
+        <div className={inProject ? 'page page-project' : workId ? 'page page-work' : 'page'}>
           {(operationError || dataError) && (
             <div className="notice notice-error" role="alert">
               <Icon name="info" />
@@ -765,7 +837,10 @@ function App() {
           <div className="action-feedback" role="status">
             {!dataError && feedback}
           </div>
-          {workId ? (
+          {!workId && !archive && projects.alerts}
+          {inProject ? (
+            projects.detail
+          ) : workId ? (
             current ? (
               <WorkView
                 practice={practice}
@@ -807,6 +882,20 @@ function App() {
             <Composer
               practice={practice}
               list={list}
+              directories={[
+                ...new Set([
+                  ...projects.tasks.map((t) => t.repository_path),
+                  ...[...organization.index.values()].flatMap((o) => o.directories),
+                ]),
+              ]}
+              onProject={createProject}
+              projectReady={
+                projects.resourcesReady &&
+                !projects.busy &&
+                !projects.activity?.lock &&
+                !projects.runs.some((r) => r.state === 'running')
+              }
+              projectEnabled={!!session && projects.capabilities.real_execution}
               available={available}
               executionReady={!!session?.real_execution}
               onRecheck={() => {
@@ -843,9 +932,4 @@ function detailUrl(id: string, runId: string | null) {
   return runId ? `${base}?runId=${encodeURIComponent(runId)}` : base;
 }
 
-const engineeringSelection = new URLSearchParams(location.hash.slice(1));
-if (engineeringSelection.has('task') || engineeringSelection.has('run')) {
-  location.replace('/?view=code' + location.hash);
-} else {
-  createRoot(document.getElementById('root')!).render(<App />);
-}
+createRoot(document.getElementById('root')!).render(<App />);

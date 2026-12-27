@@ -25,7 +25,7 @@ const test = base.extend({
   },
 });
 
-test('the code workspace can take me back to the exact older attempt or the archive', async ({ page }) => {
+test('back from a project draft retains the exact older attempt or the archive', async ({ page }) => {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const link = (name) => page.getByRole('link', { name, exact: true });
   await page.setViewportSize({ width: 320, height: 684 });
@@ -39,17 +39,19 @@ test('the code workspace can take me back to the exact older attempt or the arch
   await page.getByRole('link', { name: /第 1 次/ }).click();
   await expect(link('查看最新版本')).toBeVisible();
   const earlier = page.url();
-  await link('代码工作台').click();
-  await expect(link('返回刚才的工作')).toBeVisible();
+  await link('新工作').click();
+  await button('添加工作目录').click();
+  await expect(page.getByLabel('工作目录 1',{exact:true})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.reload();
-  await link('返回刚才的工作').click();
+  await page.goBack();
   await expect(page).toHaveURL(earlier);
   await expect(link('查看最新版本')).toBeVisible();
   await expect(button('确认演示')).toHaveCount(0);
   await link('已归档').click();
-  await link('代码工作台').click();
-  await link('返回归档列表').click();
+  await link('新工作').click();
+  await expect(page.getByLabel('工作目录 1',{exact:true})).toBeVisible();
+  await page.goBack();
   await expect(page.getByRole('heading', { name: '已归档' })).toBeVisible();
 });
 

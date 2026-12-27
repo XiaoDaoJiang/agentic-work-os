@@ -10,8 +10,8 @@ import type {
   WorkMode,
   WorkResult,
   WorkState,
-  WorkSummary,
 } from '../../server/src/work-contract';
+import { ApiError, parseTaskInput, type TaskInput } from '../../server/src/contracts';
 import { Appearance, Brand } from './appearance';
 import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
@@ -20,15 +20,23 @@ import { useMaterials, type MaterialDraft } from './studio-materials';
 import { Practices, PracticeFeedback, type PracticeTools } from './studio-practices';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
-import { readRoute, returnToWork, workHref } from './work-location';
-import { ancestors, arrange, groups, pathOf, type Organizing, type Group } from './studio-grouping';
+import { readRoute, projectHref, workHref } from './work-location';
+import {
+  ancestors,
+  arrange,
+  groups,
+  pathOf,
+  type Organizing,
+  type Group,
+  type RecordSummary,
+} from './studio-grouping';
 import type { useOrganization } from './studio-organization';
 
 const paths = {
   compose: 'M5 12h14 M12 5v14',
   work: 'M4 7h16v13H4z M4 7V4h16v3 M9 12h6 M9 16h6',
   archive: 'M4 4h16v5H4z M6 9v10h12V9 M10 13h4',
-  terminal: 'm6 8 4 4-4 4 M13 16h5 M4 5h16v14H4z',
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
   arrow: 'M4 12h15 m-6-6 6 6-6 6',
   corner: 'M6 18 18 6 M8 6h10v10',
   chevron: 'm9 6 6 6-6 6',
@@ -125,7 +133,7 @@ export function workTitle(title: string) {
   return characters.slice(0, 21).join('') + '…' + characters.slice(-10).join('');
 }
 
-function namedRecords(works: WorkSummary[]) {
+function namedRecords<T extends RecordSummary>(works: T[]) {
   const counts = new Map<string, number>();
   const rows = works.map((work) => {
     const name = workTitle(work.title);
@@ -148,7 +156,7 @@ function RecordName({ title, name }: { title: string; name: string }) {
   );
 }
 
-function Distinction({ work }: { work: WorkSummary }) {
+function Distinction({ work }: { work: RecordSummary }) {
   return work.distinction && <span className="record-distinction">{work.distinction}</span>;
 }
 
@@ -204,22 +212,38 @@ function Link({
 const filters = ['全部', '进行中', '需处理', '已归档'] as const;
 type WorkFilter = (typeof filters)[number];
 
-function workGroup(work: WorkSummary) {
+function recordHref(work: RecordSummary) {
+  return 'directory' in work ? projectHref(work.id, work.latestRunId) : workHref(work.id);
+}
+
+function recordLabel(work: RecordSummary) {
+  if (work.state === 'draft') return '草稿';
+  if (work.state === 'finished') return work.mode === 'demo' ? '演示结束' : '已结束';
+  if (work.state === 'unverified') return '未检查';
+  return stateLabel(work.state, work.mode ?? 'demo');
+}
+
+function workGroup(work: RecordSummary) {
   if (work.archivedAt) return '已归档';
   if (work.state === 'running') return '进行中';
   if (['ready', 'failed', 'interrupted', 'rejected'].includes(work.state)) return '需处理';
   return '其他';
 }
 
-function pendingLabel(work: WorkSummary) {
+function pendingLabel(work: RecordSummary) {
   const counts = work.pendingRequests;
   if (!counts) return '';
   return [counts.questions && '等我回答', counts.permissions && '等我授权'].filter(Boolean).join(' · ');
 }
 
-function recordStatus(work: WorkSummary) {
+function recordStatus(work: RecordSummary) {
   const label = pendingLabel(work);
-  return label ? <span className="work-state state-ready">{label}</span> : status(work.state, work.mode);
+  return (
+    <span className={`work-state state-${label ? 'ready' : work.state}`}>
+      {!label && <i />}
+      {label || recordLabel(work)}
+    </span>
+  );
 }
 
 function FindWork({
@@ -229,7 +253,7 @@ function FindWork({
   index,
   titles,
 }: {
-  works?: WorkSummary[];
+  works?: RecordSummary[];
   current: string | null;
   navigate: Navigate;
   index: Organizing;
@@ -286,7 +310,7 @@ function FindWork({
   }, [term]);
   const hits = lookup?.term === term ? lookup?.hits : undefined;
   const words = term?.split(/\s+/);
-  const needsAttention = (work: WorkSummary) => workGroup(work) === '需处理' || !!work.pendingRequests;
+  const needsAttention = (work: RecordSummary) => workGroup(work) === '需处理' || !!work.pendingRequests;
   const attention = works?.filter(needsAttention).length ?? 0;
   const matches = words
     ? works?.filter((work) => {
@@ -301,10 +325,11 @@ function FindWork({
           ...(org?.directories ?? []),
           pathOf(work.id, index, titles),
           work.distinction,
-          stateLabel(work.state, work.mode),
+          'directory' in work ? work.directory : '',
+          recordLabel(work),
           pendingLabel(work),
-          work.state === 'ready' ? decisionPrompt(work.mode) : '',
-          work.mode === 'demo' ? '演示' : '本机 Codex',
+          work.state === 'ready' && work.mode ? decisionPrompt(work.mode) : '',
+          !work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex',
           work.archivedAt ? '已归档' : '',
         ]
           .join(' ')
@@ -338,7 +363,7 @@ function FindWork({
     if (e.target !== input.current || !matches?.length) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (active) select(workHref(active.id));
+      if (active) select(recordHref(active));
       return;
     }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -431,7 +456,7 @@ function FindWork({
           {matches?.map((work) => (
             <div key={work.id} role="row" id={'result-' + work.id} aria-selected={active === work}>
               <div role="gridcell">
-                <Link href={workHref(work.id)} navigate={select} selected={work.id === current}>
+                <Link href={recordHref(work)} navigate={select} selected={work.id === current}>
                   <Icon name={work.archivedAt ? 'archive' : 'work'} />
                   <span className="find-name">
                     <strong>
@@ -441,7 +466,8 @@ function FindWork({
                     <small>
                       {work.id === current && <b>当前 · </b>}
                       {work.archivedAt ? '已归档 · ' : ''}
-                      {work.mode === 'demo' ? '演示' : '本机 Codex'} · {dateLabel(work.updatedAt)}
+                      {!work.mode ? '项目' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
+                      {dateLabel(work.updatedAt)}
                       {index.get(work.id)?.project && ' · ' + index.get(work.id)?.project}
                       {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
@@ -459,41 +485,57 @@ function FindWork({
 
 export const Sidebar = memo(function Sidebar({
   list,
+  projects,
+  openFolder,
   route,
   navigate,
   organization,
 }: {
   list?: WorkList;
   route: ReturnType<typeof readRoute>;
+  projects: RecordSummary[];
+  openFolder?: (path: string) => void;
   navigate: Navigate;
   organization: ReturnType<typeof useOrganization>;
 }) {
+  const selectedId = route.selection.taskId || route.workId;
   const records = useRef<HTMLElement>(null);
   useEffect(() => {
     if (records.current) records.current.scrollTop = 0;
-  }, [route.workId]);
-  function rank(work: WorkSummary) {
-    if (work.id === route.workId) return 0;
+  }, [selectedId]);
+  function rank(work: RecordSummary) {
+    if (work.id === selectedId) return 0;
     const group = workGroup(work);
     return group === '进行中' ? 1 : group === '需处理' ? 2 : 3;
   }
-  const ordered = list?.works.slice().sort((a, b) => rank(a) - rank(b));
+  const ordered = (list || projects.length ? [...(list?.works ?? []), ...projects] : undefined)?.sort(
+    (a, b) => rank(a) - rank(b) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
+  );
   const works = ordered?.filter((work) => !work.archivedAt) ?? [];
-  const [group, setGroup] = useState<Group>('工作树');
-  const [folds, setFolds] = useState({ at: route.workId, ids: new Set<string>() });
+  const [choice, setGroup] = useState<Group>();
+  const [closedFolders, setClosedFolders] = useState(new Set<string>());
+  function toggleFolder(label: string) {
+    const next = new Set(closedFolders);
+    if (next.has(label)) next.delete(label);
+    else next.add(label);
+    setClosedFolders(next);
+  }
+  const hasTree = works.some((w) => organization.index.get(w.id)?.parentId);
+  const hasFolders = works.some((w) => 'directory' in w || organization.index.get(w.id)?.directories.length);
+  const group = choice ?? (!hasTree && hasFolders ? '按目录' : '工作树');
+  const [folds, setFolds] = useState({ at: selectedId, ids: new Set<string>() });
   const { index } = organization;
   const collapsed = new Set(folds.ids);
-  if (route.workId && folds.at !== route.workId) {
-    for (const id of ancestors(route.workId, index)) collapsed.delete(id);
+  if (selectedId && folds.at !== selectedId) {
+    for (const id of ancestors(selectedId, index)) collapsed.delete(id);
   }
   const titles = new Map((ordered ?? []).map((w) => [w.id, workTitle(w.title)]));
   const names = new Map(namedRecords(works).map(({ work, name }) => [work.id, name]));
-  const buckets = arrange(works, index, group, collapsed, (w) => stateLabel(w.state, w.mode));
+  const buckets = arrange(works, index, group, collapsed, (w) => recordLabel(w));
   useEffect(() => {
     records.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
-  }, [route.workId, index, group, folds]);
-  const newWork = !route.workId && !route.archive;
-  const source = returnToWork(route);
+  }, [selectedId, index, group, folds]);
+  const newWork = !selectedId && !route.archive;
   return (
     <aside className="studio-rail" aria-label="工作导航">
       <div className="rail-head">
@@ -514,13 +556,7 @@ export const Sidebar = memo(function Sidebar({
             <Icon name="archive" />
             已归档
           </Link>
-          <FindWork
-            works={ordered}
-            current={route.workId}
-            navigate={navigate}
-            index={index}
-            titles={titles}
-          />
+          <FindWork works={ordered} current={selectedId} navigate={navigate} index={index} titles={titles} />
         </nav>
       </div>
       <nav ref={records} className="rail-records" aria-label="工作记录">
@@ -547,48 +583,80 @@ export const Sidebar = memo(function Sidebar({
         {works.length === 0 && <p>{list ? '发起的工作会出现在这里。' : '正在读取…'}</p>}
         {buckets.map(({ label, items }) => (
           <div key={label}>
-            {label && <h3 className="org-bucket">{label}</h3>}
-            {items.map(({ work, depth, branch }) => (
-              <div key={work.id} className="org-trunk" style={{ paddingLeft: Math.min(64, depth * 12) }}>
-                {branch && (
+            {label &&
+              (group === '按目录' && label !== '未关联目录' ? (
+                <div className="directory-group">
                   <button
-                    className="toggle"
-                    aria-label={(collapsed.has(work.id) ? '展开' : '折叠') + titles.get(work.id)}
-                    aria-expanded={!collapsed.has(work.id)}
-                    onClick={() => {
-                      const next = new Set(collapsed);
-                      if (next.has(work.id)) next.delete(work.id);
-                      else next.add(work.id);
-                      setFolds({ at: route.workId, ids: next });
-                    }}
+                    type="button"
+                    className="directory-toggle"
+                    aria-expanded={!closedFolders.has(label)}
+                    title={label}
+                    onClick={() => toggleFolder(label)}
                   >
-                    {collapsed.has(work.id) ? '▸' : '▾'}
+                    <Icon name={closedFolders.has(label) ? 'chevron' : 'down'} />
+                    <Icon name="folder" />
+                    <span>{label}</span>
                   </button>
-                )}
-                <Link
-                  key={work.id}
-                  href={workHref(work.id)}
-                  navigate={navigate}
-                  selected={route.workId === work.id}
-                  className="record-item"
-                >
-                  <RecordName title={work.title} name={names.get(work.id) ?? work.title} />
-                  <Distinction work={work} />
-                  <span className="record-meta">
-                    {work.mode === 'codex' ? '本机 Codex' : work.state !== 'accepted' && '演示'}
-                    {recordStatus(work)}
-                  </span>
-                </Link>
-              </div>
-            ))}
+                  {openFolder && (
+                    <button
+                      type="button"
+                      className="plain-link"
+                      aria-label={'使用目录 ' + label + ' 新建工作'}
+                      title="带入新工作"
+                      onClick={() => openFolder(label)}
+                    >
+                      <Icon name="compose" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <h3 className="org-bucket">{label}</h3>
+              ))}
+            {!(group === '按目录' && closedFolders.has(label)) &&
+              items.map(({ work, depth, branch }) => (
+                <div key={work.id} className="org-trunk" style={{ paddingLeft: Math.min(64, depth * 12) }}>
+                  {branch && (
+                    <button
+                      className="toggle"
+                      aria-label={(collapsed.has(work.id) ? '展开' : '折叠') + titles.get(work.id)}
+                      aria-expanded={!collapsed.has(work.id)}
+                      onClick={() => {
+                        const next = new Set(collapsed);
+                        if (next.has(work.id)) next.delete(work.id);
+                        else next.add(work.id);
+                        setFolds({ at: selectedId, ids: next });
+                      }}
+                    >
+                      {collapsed.has(work.id) ? '▸' : '▾'}
+                    </button>
+                  )}
+                  <Link
+                    href={recordHref(work)}
+                    navigate={navigate}
+                    selected={selectedId === work.id}
+                    label={'directory' in work ? '查看工作 ' + work.title : undefined}
+                    className="record-item"
+                  >
+                    <RecordName title={work.title} name={names.get(work.id) ?? work.title} />
+                    {!('directory' in work) && <Distinction work={work} />}
+                    <span className="record-meta">
+                      {'directory' in work && group !== '按目录' && (
+                        <span className="directory-name" title={work.directory}>
+                          {work.distinction}
+                        </span>
+                      )}
+                      {work.mode === 'codex'
+                        ? '本机 Codex'
+                        : work.mode && work.state !== 'accepted' && work.state !== 'finished' && '演示'}
+                      {recordStatus(work)}
+                    </span>
+                  </Link>
+                </div>
+              ))}
           </div>
         ))}
       </nav>
       <div className="rail-tools">
-        <a href={source ? '/?view=code&' + source.href.slice(2) : '/?view=code'} className="rail-foot">
-          <Icon name="terminal" />
-          <span>代码工作台</span>
-        </a>
         <Appearance />
       </div>
     </aside>
@@ -617,7 +685,7 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
                     <Distinction work={work} />
                   </strong>
                   <small>
-                    {work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
+                    {!work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
                     {work.archivedAt && dateLabel(work.archivedAt)} 归档
                   </small>
                 </span>
@@ -642,7 +710,12 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   );
 }
 
-export type Draft = Pick<WorkInput, 'instruction' | 'exampleId'> & { previous?: string; editedId?: string };
+type ProjectDraft = { criteria: string; command: string; timeout: string };
+export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories'> & {
+  previous?: string;
+  editedId?: string;
+  project?: ProjectDraft;
+};
 
 export function sampleFor(draft: Draft, list?: WorkList) {
   const editedSample = list?.examples.find((item) => item.id === draft.editedId);
@@ -651,6 +724,10 @@ export function sampleFor(draft: Draft, list?: WorkList) {
 }
 
 export function Composer({
+  directories,
+  projectEnabled,
+  projectReady,
+  onProject,
   practice,
   list,
   available,
@@ -679,26 +756,87 @@ export function Composer({
   recovery: ReactNode;
   materials: MaterialDraft;
   navigate: Navigate;
+  directories: string[];
+  projectEnabled: boolean;
+  projectReady: boolean;
+  onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock', verify: boolean) => void;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const { instruction, exampleId, previous } = draft;
+  const { instruction, exampleId, previous, project } = draft;
+  const folders = draft.directories ?? [];
+  const selected = folders.map((path) => path.trim()).filter(Boolean);
+  const [verify, setVerify] = useState(false);
+  function setFolders(next: string[]) {
+    setIssue(undefined);
+    setVerify(false);
+    onDraft({
+      ...draft,
+      directories: next.length ? next : undefined,
+      project: next.length === 1 ? project : undefined,
+    });
+  }
+  const [issue, setIssue] = useState<{ field: string; message: string }>();
+  const enabled = project ? projectEnabled : available;
+  function changeProject(next?: ProjectDraft) {
+    setIssue(undefined);
+    setVerify(false);
+    onDraft({ ...draft, project: next });
+  }
+  function saveProject(saveOnly: boolean) {
+    if (!project || pending) return;
+    const criteria = project.criteria
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    try {
+      const data = parseTaskInput({
+        goal: instruction.trim(),
+        repository_path: selected[0] ?? '',
+        definition_of_done: criteria.length ? criteria : ['按工作目标核对改动。'],
+        verification_draft: { command: project.command.trim(), timeout_seconds: Number(project.timeout) },
+      });
+      setIssue(undefined);
+      onProject(
+        data,
+        saveOnly ? 'save' : mode === 'demo' ? 'mock' : 'real',
+        !saveOnly && mode === 'codex' && verify && !!data.verification_draft.command,
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      const messages: Record<string, string> = {
+        goal: instruction.trim() ? '修改已有项目的目标最多可写 4,000 字，请精简后再试。' : '请填写目标',
+        repository_path: '请填写本机项目目录的完整路径。',
+        definition_of_done: '完成标准最多 20 条，每条最多 2,000 字。',
+        'verification_draft.command': '检查命令最多可写 8,000 字。',
+        'verification_draft.timeout_seconds': '检查超时应为 1 至 3,600 的整数秒。',
+      };
+      const field = Object.keys(error.fields ?? {})[0] ?? 'goal';
+      setIssue({ field, message: messages[field] ?? error.message });
+      const target = document.getElementById(field === 'goal' ? 'instruction' : field);
+      target?.closest('details')?.setAttribute('open', '');
+      target?.focus();
+    }
+  }
   const { editedSample, edit, selectedExample } = sampleFor(draft, list);
   const [mode, setMode] = useState<WorkMode>('demo');
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
   const active = list?.works.find((work) => work.id === list.activeWorkId);
-  const selection = useMaterials(materials, mode, !!pending);
+  const selection = useMaterials(materials, mode, !!pending || !!project);
   const valid =
     !locked &&
     !selection.blocked &&
     validInstruction(instruction) &&
-    (mode === 'demo' || available) &&
+    (mode === 'demo' || enabled) &&
+    (!project || (projectReady && selected.length === 1 && !materials.files.length && !practice.selected)) &&
     (!practice.selected || practice.selected.mode === mode);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!valid) return;
+    if (project) return saveProject(false);
     onStart({
       instruction: instruction.trim(),
+      ...(selected.length ? { directories: selected } : {}),
       mode,
       ...(mode === 'demo' && selectedExample ? { exampleId: selectedExample } : {}),
     });
@@ -709,13 +847,13 @@ export function Composer({
         <h1>
           <label htmlFor="instruction">你想完成什么？</label>
         </h1>
-        {previous && (
+        {previous && !project && (
           <button
             className="plain-link"
             disabled={!!pending}
             type="button"
             onClick={() => {
-              onDraft({ instruction: previous });
+              onDraft({ instruction: previous, directories: draft.directories });
               input.current?.focus();
             }}
           >
@@ -723,62 +861,216 @@ export function Composer({
           </button>
         )}
       </div>
-      {list?.busy && (
+      {list?.busy && list.activeWorkId && (
         <div className="notice busy-note" role="status">
           <Icon name="info" />
           <p>
             {active?.state === 'interrupted'
               ? '上次工作已中断，尚未确认本机资源已释放。暂时不能开始新工作。'
-              : active
-                ? '已有工作在进行，结束后可以开始新工作。'
-                : '本机资源仍被占用，暂时不能开始新工作。请在代码工作台查看状态。'}
+              : '已有工作在进行，结束后可以开始新工作。'}
           </p>
-          {list.activeWorkId ? (
-            <Link href={workHref(list.activeWorkId)} navigate={navigate} className="plain-link">
-              查看当前工作
-            </Link>
-          ) : (
-            <a href="/?view=code" className="plain-link">
-              打开代码工作台
-            </a>
-          )}
+          <Link href={workHref(list.activeWorkId)} navigate={navigate} className="plain-link">
+            查看当前工作
+          </Link>
         </div>
       )}
-      <form onSubmit={submit} className="compose-form" {...selection.drag}>
+      <form onSubmit={submit} noValidate className="compose-form" {...selection.drag}>
         <textarea
           id="instruction"
           ref={input}
           rows={3}
           aria-keyshortcuts="Control+Enter Meta+Enter"
-          aria-invalid={instruction.length > instructionLimit}
+          aria-invalid={issue?.field === 'goal' || instruction.length > instructionLimit}
           aria-describedby="mode-note instruction-limit"
           placeholder="比如，写一封周末换书会邀请，附上雨天安排。"
           value={instruction}
           readOnly={!!pending}
           onChange={(event) => {
-            onDraft({ instruction: event.target.value, previous, editedId: exampleId ?? draft.editedId });
+            setIssue(undefined);
+            onDraft({
+              instruction: event.target.value,
+              previous,
+              editedId: exampleId ?? draft.editedId,
+              project,
+              directories: draft.directories,
+            });
           }}
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
-        <Practices tools={practice} mode={mode} disabled={!!pending} />
-        {selection.picker}
+        {!project && <Practices tools={practice} mode={mode} disabled={!!pending} />}
+        {!project && (
+          <div className="compose-inputs">
+            {selection.picker}
+            {!folders.length && (
+              <button
+                type="button"
+                className="plain-link folder-action"
+                disabled={!!pending}
+                onClick={() => setFolders([''])}
+              >
+                <Icon name="folder" /> 添加工作目录
+              </button>
+            )}
+          </div>
+        )}
+        {folders.length > 0 && (
+          <fieldset className="work-directories" disabled={!!pending}>
+            <legend className="sr-only">本次工作目录</legend>
+            {folders.map((path, i) => (
+              <div key={i} className="project-location">
+                <Icon name="folder" />
+                <input
+                  id={i === 0 ? 'repository_path' : undefined}
+                  aria-label={'工作目录 ' + (i + 1)}
+                  autoFocus={i === folders.length - 1}
+                  list="recent-paths"
+                  autoComplete="off"
+                  value={path}
+                  aria-invalid={i === 0 && issue?.field === 'repository_path'}
+                  onChange={(e) => setFolders(folders.map((v, n) => (n === i ? e.target.value : v)))}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      input.current?.focus();
+                    }
+                    if (e.key === 'Escape' && !path) {
+                      setFolders(folders.filter((_, n) => n !== i));
+                      input.current?.focus();
+                    }
+                  }}
+                  placeholder="输入完整路径，或选择最近的目录"
+                />
+                <button
+                  type="button"
+                  className="plain-link remove-path"
+                  aria-label={'移除工作目录 ' + (i + 1)}
+                  onClick={() => {
+                    setFolders(folders.filter((_, n) => n !== i));
+                    input.current?.focus();
+                  }}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+            <datalist id="recent-paths">
+              {directories.map((path) => (
+                <option key={path} value={path} />
+              ))}
+            </datalist>
+            <div className="directory-actions">
+              {!project && (
+                <button
+                  type="button"
+                  className="plain-link"
+                  disabled={!folders.at(-1)?.trim()}
+                  onClick={() => setFolders([...folders, ''])}
+                >
+                  再加一个目录
+                </button>
+              )}
+              {folders.length === 1 &&
+                !practice.selected &&
+                !materials.files.length &&
+                !selection.blocked && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!project}
+                      onChange={(e) =>
+                        changeProject(
+                          e.target.checked ? { criteria: '', command: '', timeout: '60' } : undefined,
+                        )
+                      }
+                    />{' '}
+                    修改目录中的文件
+                  </label>
+                )}
+            </div>
+            {!project && (
+              <small>
+                目录用于归类和查找，不会自动读取文件。{folders.length > 1 ? '修改文件时请只选一个目录。' : ''}
+              </small>
+            )}
+          </fieldset>
+        )}
+        {project && (
+          <fieldset className="project-input" disabled={!!pending}>
+            <details>
+              <summary>完成标准与检查{project.command.trim() ? ' · 已填命令' : '（可选）'}</summary>
+              <label>
+                完成标准（每行一条）
+                <textarea
+                  id="definition_of_done"
+                  rows={2}
+                  placeholder="按工作目标核对改动。"
+                  value={project.criteria}
+                  onChange={(e) => changeProject({ ...project, criteria: e.target.value })}
+                />
+              </label>
+              <label>
+                检查命令（仅保存）
+                <textarea
+                  id="verification_draft.command"
+                  rows={1}
+                  value={project.command}
+                  spellCheck={false}
+                  placeholder="例如 npm test"
+                  onChange={(e) => changeProject({ ...project, command: e.target.value })}
+                />
+              </label>
+              <label>
+                检查超时（秒）
+                <input
+                  id="verification_draft.timeout_seconds"
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={project.timeout}
+                  onChange={(e) => changeProject({ ...project, timeout: e.target.value })}
+                />
+              </label>
+            </details>
+            {mode === 'codex' &&
+              (project.command.trim() ? (
+                <label className="project-verify">
+                  <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
+                  本次执行验证 · {project.command.trim()}（{project.timeout} 秒）
+                </label>
+              ) : (
+                <p>未设置检查命令，本次只能查看过程，不能验收改动。</p>
+              ))}
+            {issue && (
+              <p className="field-error" role="alert">
+                请修正输入。{issue.message}
+              </p>
+            )}
+            <button type="button" className="plain-link project-save" onClick={() => saveProject(true)}>
+              {pending === 'project' ? '保存中…' : '保存草稿'}
+            </button>
+          </fieldset>
+        )}
         <div className="compose-actions">
           <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
             <button
               type="button"
               aria-pressed={mode === 'demo'}
               disabled={!!pending}
-              onClick={() => setMode('demo')}
+              onClick={() => {
+                setVerify(false);
+                setMode('demo');
+              }}
             >
               演示
             </button>
             <button
               type="button"
               aria-pressed={mode === 'codex'}
-              disabled={!available || !!pending}
+              disabled={!enabled || !!pending}
               title={
-                !sessionReady ? '正在检查本机能力' : available ? '使用本机登录的 Codex' : '本机尚未开启 Codex'
+                !sessionReady ? '正在检查本机能力' : enabled ? '使用本机登录的 Codex' : '本机尚未开启 Codex'
               }
               onClick={() => setMode('codex')}
             >
@@ -804,7 +1096,13 @@ export function Composer({
       </form>
       <p className="mode-note" id="mode-note" role="status">
         <Icon name="info" />
-        {mode === 'codex' ? (
+        {project ? (
+          mode === 'demo' ? (
+            '演示只模拟处理过程，不读取项目或执行命令。'
+          ) : (
+            '仅限可信的本机项目。独立副本不提供沙箱隔离，保留 Codex 原生权限限制。验收后不会自动改写原目录。'
+          )
+        ) : mode === 'codex' ? (
           available ? (
             'Codex 会在本机独立目录中工作并核对生成的文件。请只提交可信内容。'
           ) : (
@@ -825,7 +1123,7 @@ export function Composer({
           </span>
         )}
       </p>
-      {mode === 'demo' && editedSample && !exampleId && instruction && (
+      {!project && mode === 'demo' && editedSample && !exampleId && instruction && (
         <p className="mode-note">
           {!edit && '其他改写仅生成待填写的行动卡。'}
           <button
@@ -834,6 +1132,7 @@ export function Composer({
             disabled={!!pending}
             onClick={() => {
               onDraft({
+                directories: draft.directories,
                 instruction: editedSample.instruction,
                 exampleId: editedSample.id,
                 previous: previous ?? instruction,
@@ -845,11 +1144,11 @@ export function Composer({
           </button>
         </p>
       )}
-      {!available && sessionReady && !unavailable && (
+      {!enabled && sessionReady && !unavailable && (
         <details className="codex-help">
           <summary>为什么用不了本机 Codex？</summary>
           <p>
-            {executionReady ? '执行可用，交付检查未通过。' : '本机执行尚未通过检查。'}请确认已安装 Git、已登录
+            {executionReady ? '执行可用，交付检查未通过。' : '本机执行尚未通过检查。'}请确认已登录
             Codex，并使用与当前版本匹配的本机检查记录。更新记录后请重启工作台。
           </p>
           <button className="plain-link" type="button" disabled={!!pending} onClick={onRecheck}>
@@ -858,42 +1157,47 @@ export function Composer({
         </details>
       )}
       {recovery}
-      <section className="examples" aria-label="示例">
-        <div className="section-heading">
-          <h2>试试这些示例</h2>
-          <span>点击填入，可编辑</span>
-        </div>
-        <div className="example-grid">
-          {list?.examples.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className="example"
-              aria-current={exampleId === item.id ? 'true' : undefined}
-              disabled={!!pending}
-              onClick={() => {
-                onDraft({
-                  instruction: item.instruction,
-                  exampleId: item.id,
-                  previous: previous ?? (!exampleId && instruction ? instruction : undefined),
-                });
-                input.current?.focus();
-              }}
-            >
-              <span className="example-icon">
-                <Icon name={categoryIcons[item.category] ?? 'file'} />
-              </span>
-              <span className="example-text">
-                <small>{item.category}</small>
-                <strong>{item.title}</strong>
-              </span>
-              <Icon name={exampleId === item.id ? 'check' : 'corner'} />
-            </button>
-          ))}
-        </div>
-        {!list && <p className="loading-note">正在读取示例…</p>}
-      </section>
-      <TryQuestions />
+      {!project && (
+        <>
+          <section className="examples" aria-label="示例">
+            <div className="section-heading">
+              <h2>试试这些示例</h2>
+              <span>点击填入，可编辑</span>
+            </div>
+            <div className="example-grid">
+              {list?.examples.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className="example"
+                  aria-current={exampleId === item.id ? 'true' : undefined}
+                  disabled={!!pending}
+                  onClick={() => {
+                    onDraft({
+                      directories: draft.directories,
+                      instruction: item.instruction,
+                      exampleId: item.id,
+                      previous: previous ?? (!exampleId && instruction ? instruction : undefined),
+                    });
+                    input.current?.focus();
+                  }}
+                >
+                  <span className="example-icon">
+                    <Icon name={categoryIcons[item.category] ?? 'file'} />
+                  </span>
+                  <span className="example-text">
+                    <small>{item.category}</small>
+                    <strong>{item.title}</strong>
+                  </span>
+                  <Icon name={exampleId === item.id ? 'check' : 'corner'} />
+                </button>
+              ))}
+            </div>
+            {!list && <p className="loading-note">正在读取示例…</p>}
+          </section>
+          <TryQuestions />
+        </>
+      )}
     </section>
   );
 }

@@ -19,6 +19,10 @@ function entries(raw: unknown, directory = false) {
   return [...values.values()];
 }
 
+export function workDirectories(raw: unknown) {
+  return entries(raw, true);
+}
+
 function parse(raw: unknown) {
   if (!raw || typeof raw !== 'object') throw invalid();
   const v = raw as Record<string, unknown>;
@@ -55,7 +59,7 @@ function parse(raw: unknown) {
       parentId: v.parentId,
       project: v.project.trim(),
       tags: entries(v.tags),
-      directories: entries(v.directories, true),
+      directories: workDirectories(v.directories),
     },
   };
 }

@@ -35,7 +35,7 @@ const failureReasons: Partial<Record<string, {title: string; stage?: ExecutionSt
   agent_not_successful: {title: 'Agent 执行未成功', stage: 'agent'},
   agent_nonzero: {title: 'Agent 返回非零退出码', stage: 'agent'},
   agent_timeout: {title: 'Agent 执行超时', stage: 'agent'},
-  workspace_drift: {title: '工作副本或源仓库基线检查未通过'},
+  workspace_drift: {title: '项目或执行副本已发生变化，请核对后再试'},
   package_check_failed: {title: '封包重放检查未通过'},
   initial_capture_error: {title: '验证前版本捕获失败', stage: 'capture-before'},
   final_capture_error: {title: '验证后版本捕获失败', stage: 'capture-after'},
@@ -80,7 +80,7 @@ export function Captures({evidence}: {evidence: RunEvidence | null}) {
   return <>{evidence.captures.map(({point, version}) => {
     const label = point === 'before' ? '验证前' : '验证后';
     return <details className="capture" key={point}>
-      <summary>{label}捕获 · {label} Diff · {version.entries.length} 个变更</summary>
+      <summary>{label}捕获 · {label}文件改动 · {version.entries.length} 个变更</summary>
       <dl className="evidence-fields">
         <dt>基线版本</dt><dd><code>{version.baseRevision}</code></dd>
         <dt>HEAD</dt><dd><code>{version.headRevision}</code></dd>
@@ -92,7 +92,7 @@ export function Captures({evidence}: {evidence: RunEvidence | null}) {
         <div><h4>捕获文件</h4>{version.entries.length ? <ul className="capture-files">{version.entries.map(entry =>
           <li key={entry.path}><small>{entry.op === 'delete' ? '删除' : '写入'}</small> <code>{entry.path}</code></li>
         )}</ul> : <p>文件清单为空</p>}</div>
-        <DiffViewer diff={version.diff} label={`${label} Diff`}/>
+        <DiffViewer diff={version.diff} label={`${label}文件改动`}/>
       </div>
     </details>;
   })}</>;
@@ -133,7 +133,7 @@ export function UnreviewedPackage({run, context, unavailable}: {
   return <>
     <p>{run.terminal_reason === 'package_check_failed'
       ? '变更包已封存，重放检查未通过，未进入人工审核。' : '变更包已封存，未进入人工审核。'}</p>
-    <PackageIdentity context={context}/>
+    <details><summary>交付记录</summary><PackageIdentity context={context}/></details>
   </>;
 }
 
@@ -154,7 +154,7 @@ export function StageInspection({phase, run, evidence, stale, context, reviewUna
     <h3>{phaseLabels[phase]} · 阶段检查</h3>
     {phase === 'prepare' && <>
       <p>{task.goal}</p><ul>{task.definition_of_done.map((item, i) => <li key={i}>{item}</li>)}</ul>
-      <p className="evidence-input">冻结仓库 <code>{task.repository_path}</code> · 输入版本 v{task.revision}</p>
+      <p className="evidence-input">本次项目目录 <code>{task.repository_path}</code> · 第 {task.revision} 版要求</p>
       {execution?.base_revision && <p className="evidence-input">基线 <code>{execution.base_revision}</code></p>}
     </>}
     {phase === 'agent' && <>

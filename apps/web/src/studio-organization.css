@@ -48,6 +48,10 @@
 .rail-records:has(.toggle) .org-trunk > .record-item:only-child {
   margin-left: 20px;
 }
+.org-entry > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 .org-entry .org-parents {
   overflow: hidden;
   max-width: min(26rem, 100%);

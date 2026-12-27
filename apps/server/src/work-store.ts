@@ -133,14 +133,14 @@ export class WorkStore {
       ) as unknown as WorkRequest;
   }
 
-  create(id: string, work: WorkContext, input: string) {
+  create(id: string, work: WorkContext, input: string, directories: string[] = []) {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
       this.store.insertTask(taskId, { goal: work.instruction, work });
-      if (work.practice?.project)
+      if (work.practice?.project || directories.length)
         this.store.db
-          .prepare("INSERT INTO work_organization VALUES (?,NULL,?,'[]','[]',1)")
-          .run(taskId, work.practice.project);
+          .prepare("INSERT INTO work_organization VALUES (?,NULL,?,'[]',?,1)")
+          .run(taskId, work.practice?.project ?? '', JSON.stringify(directories));
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }

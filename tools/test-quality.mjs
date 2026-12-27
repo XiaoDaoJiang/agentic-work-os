@@ -6,10 +6,20 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { affectedChecks } from './check.mjs';
 
-test('a shared or unclassified runtime change runs both UIs, independent edits stay focused', () => {
-  assert.deepEqual(affectedChecks(['apps/web/src/studio-view.tsx']), ['studio']);
+test('the shared workbench runs both browser suites, independent edits stay focused', () => {
+  assert.deepEqual(affectedChecks(['apps/web/src/studio-handoff.tsx']), ['studio']);
   assert.deepEqual(affectedChecks(['apps/web/src/run-evidence.tsx']), ['engineering']);
-  for (const entry of ['index.html', 'src/main.tsx', 'src/style.css', 'src/workbench-navigation.ts']) {
+  for (const entry of [
+    'index.html',
+    'src/studio.tsx',
+    'src/studio-view.tsx',
+    'src/studio.css',
+    'src/studio-request.ts',
+    'src/studio-grouping.ts',
+    'src/main.tsx',
+    'src/style.css',
+    'src/workbench-navigation.ts',
+  ]) {
     assert.deepEqual(affectedChecks(['apps/web/' + entry]), ['studio', 'engineering'], entry);
   }
   assert.deepEqual(affectedChecks(['apps/server/test/store.test.mjs']), ['server']);

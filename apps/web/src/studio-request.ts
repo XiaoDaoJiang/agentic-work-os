@@ -1,5 +1,6 @@
 export interface Session {
   session_token: string;
+  codex_profile: { reason: string };
   real_execution: boolean;
   accept: boolean;
   accepted_delivery: boolean;

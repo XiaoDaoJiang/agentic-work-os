@@ -3,7 +3,7 @@ import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
 import { projectHandoff } from './work-handoff.js';
 import type { Store } from './store.js';
-import { WorkOrganization } from './work-organization.js';
+import { WorkOrganization, workDirectories } from './work-organization.js';
 import { WorkPractices } from './work-practices.js';
 import type {
   WorkAction,
@@ -303,7 +303,15 @@ export class WorkService {
   }
 
   async create(raw: unknown): Promise<WorkDetail> {
-    const value = fields(raw, ['mode', 'instruction', 'requestId', 'exampleId', 'materials', 'practiceId']);
+    const value = fields(raw, [
+      'mode',
+      'instruction',
+      'requestId',
+      'exampleId',
+      'materials',
+      'practiceId',
+      'directories',
+    ]);
     if (value.mode !== 'demo' && value.mode !== 'codex') throw invalid('请选择一种运行模式');
     if (value.exampleId !== undefined && typeof value.exampleId !== 'string') throw invalid('示例不合法');
     const text = instruction(value.instruction);
@@ -312,7 +320,9 @@ export class WorkService {
         item.id === value.exampleId &&
         (item.instruction.trim() === text || (value.mode === 'demo' && exampleEdit(item, text))),
     );
+    const directories = value.directories === undefined ? [] : workDirectories(value.directories);
     const input: WorkInput = {
+      ...(directories.length ? { directories } : {}),
       mode: value.mode,
       instruction: text,
       requestId: requestId(value.requestId),
@@ -332,8 +342,13 @@ export class WorkService {
       const practice = input.practiceId ? this.practices.resolve(input.practiceId, input.mode) : undefined;
       this.execution.assertStart(input.mode);
       if (!request) {
-        const { requestId, materials: _materials, practiceId: _practiceId, ...work } = input;
-        request = this.records.create(requestId, { ...work, ...(practice ? { practice } : {}) }, payload);
+        const { requestId, directories, materials: _materials, practiceId: _practiceId, ...work } = input;
+        request = this.records.create(
+          requestId,
+          { ...work, ...(practice ? { practice } : {}) },
+          payload,
+          directories,
+        );
       }
       const started = await this.execution.start(this.store.getTask(request.task_id), request);
       return this.detail(started.task_id, started.id);

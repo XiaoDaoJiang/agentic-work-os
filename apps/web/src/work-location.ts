@@ -1,15 +1,27 @@
-export function readRoute() {
-  const params = new URLSearchParams(window.location.search);
-  return { workId: params.get('work'), runId: params.get('runId'), archive: params.get('archive') === '1' };
+export function readRoute(url = new URL(location.href)) {
+  const hash = new URLSearchParams(url.hash.slice(1));
+  const taskId = hash.get('task') ?? '';
+  const runId = hash.get('run') ?? '';
+  const project = !!(taskId || runId);
+  const params = url.searchParams;
+  const workId = project ? null : params.get('work');
+  return {
+    workId,
+    runId: workId ? params.get('runId') : null,
+    archive: !project && !workId && params.get('archive') === '1',
+    selection: { taskId, runId },
+  };
+}
+
+export function projectHref(taskId: string, runId?: string) {
+  if (!taskId && !runId) return '/';
+  const params = new URLSearchParams({ task: taskId });
+  if (runId) params.set('run', runId);
+  return '/#' + params;
 }
 
 export function workHref(id: string, runId?: string | null) {
   const params = new URLSearchParams({ work: id });
   if (runId) params.set('runId', runId);
   return '/?' + params;
-}
-
-export function returnToWork({ workId, runId, archive }: ReturnType<typeof readRoute>) {
-  if (workId) return { href: workHref(workId, runId), label: '返回刚才的工作' };
-  if (archive) return { href: '/?archive=1', label: '返回归档列表' };
 }

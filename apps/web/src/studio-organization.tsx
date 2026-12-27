@@ -504,6 +504,11 @@ export function Organize(props: Controls) {
         归属与关联
       </button>
       {current?.project && <span>{current.project}</span>}
+      {current?.directories.map((path) => (
+        <span key={path} title={path}>
+          {path}
+        </span>
+      ))}
       {current?.parentId && parents && (
         <button
           type="button"

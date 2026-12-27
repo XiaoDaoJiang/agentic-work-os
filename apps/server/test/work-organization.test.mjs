@@ -362,3 +362,31 @@ test('W2 W5 W6 W7 practices need a deliberate choice, a readable source and the 
     409,
   );
 });
+
+test('W1 W2 new work can belong to several directories without granting access or mutating on retry', async (t) => {
+  const { start, request } = setup(t);
+  const first = await start();
+  const input = {
+    mode: 'demo',
+    instruction: '整理活动安排',
+    requestId: randomUUID(),
+    directories: ['  C:/fixture/notes ', 'C:/fixture/site', 'c:\\fixture\\NOTES\\'],
+  };
+  const { work, current } = await request('/works', input, 201);
+  const path = '/works/' + work.id + '/organization';
+  const original = await request(path);
+  assert.deepEqual(original.directories, ['C:/fixture/notes', 'C:/fixture/site']);
+  assert.equal(original.revision, 1);
+  assert.equal(first.store.getTask(work.id).work.directories, undefined);
+  await request('/works', { ...input, directories: ['C:/different'] }, 409);
+  await request(path, { ...original, directories: ['C:/fixture/renamed'] });
+  await first.close();
+  await start();
+  const replay = await request('/works', input, 201);
+  assert.equal(replay.current.id, current.id);
+  assert.deepEqual((await request(path)).directories, ['C:/fixture/renamed']);
+  for (const directories of [null, 'folder', [''], [12], ['bad\0path']]) {
+    await request('/works', { ...input, requestId: randomUUID(), directories }, 400);
+  }
+  assert.equal((await request('/works')).works.length, 1);
+});

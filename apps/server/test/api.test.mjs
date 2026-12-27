@@ -212,3 +212,14 @@ test('product sources retain the no-process-launch and no-credential-access barr
   const adapter = readFileSync(new URL('../src/real-executor.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(adapter, /auth\.json|OPENAI_API_KEY|dangerously-bypass/);
 });
+
+test('project drafts need no verification command and never invent one', async t => {
+  const { request } = await setup(t);
+  const draft = { ...valid, verification_draft: { command: '', timeout_seconds: 60 } };
+  const result = await request('/api/tasks', 'POST', draft);
+  assert.equal(result.status, 201);
+  assert.deepEqual(result.data.verification_draft, draft.verification_draft);
+  for (const command of [null, 42, ' ', '\0', 'a'.repeat(8001)]) {
+    assert.throws(() => parseTaskInput({...valid, verification_draft:{command, timeout_seconds:60}}));
+  }
+});

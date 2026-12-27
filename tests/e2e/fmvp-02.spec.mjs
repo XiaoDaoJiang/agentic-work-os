@@ -32,15 +32,18 @@ setInterval(() => {}, 1000);
     context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
     context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
     let page = await context.newPage();
-    await page.goto(service.origin + '/?view=code');
-    await expect(page.getByText('本机 Codex 可用', { exact: true })).toBeVisible();
+    await page.goto(service.origin + '/');
+
     async function createAndStart(goal) {
-      await page.getByLabel('目标', { exact: true }).fill(goal);
+      await page.getByRole('button',{name:'添加工作目录'}).click();
+    await page.getByRole('checkbox',{name:'修改目录中的文件'}).check();
+    await page.getByText('完成标准与检查',{exact:false}).click();
+    await page.getByLabel('你想完成什么？',{exact:true}).fill(goal);
       await page.getByLabel('完成标准（每行一条）').fill('The fixture result can be inspected; no delivery is accepted');
-      await page.getByLabel('仓库绝对路径').fill(source);
+      await page.getByLabel('工作目录 1',{exact:true}).fill(source);
       await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_EXECUTE');
-      await page.getByRole('button', { name: '创建任务', exact: true }).click();
-      await expect(page.getByText('任务已保存', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+      await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible();
       await page.getByLabel('执行方式').selectOption('real');
       const startedResponse = page.waitForResponse(response => response.request().method() === 'POST'
         && /\/api\/tasks\/[^/]+\/runs$/.test(new URL(response.url()).pathname), { timeout: 60000 });
@@ -48,7 +51,7 @@ setInterval(() => {}, 1000);
       const response = await startedResponse;
       expect([200, 201]).toContain(response.status());
       expect((await response.json()).run.execution_mode).toBe('real');
-      await expect(page.getByTestId('run-id')).toBeVisible();
+      await expect(page.getByTestId('run-id')).toHaveText(/.+/);
       const id = await page.getByTestId('run-id').textContent();
       const run = await (await context.request.get(`${service.origin}/api/runs/${id}`)).json();
       expect(run.execution_mode).toBe('real');
@@ -66,7 +69,7 @@ setInterval(() => {}, 1000);
     await page.locator('summary').filter({ hasText: /^执行日志/ }).click();
     await expect(page.getByRole('log')).toContainText('turn.completed');
     await expect(page.getByTestId('snapshot')).toContainText(base);
-    await expect(page.getByText('ready · 待执行', { exact: true })).toBeVisible();
+    await expect(page.getByText('可以再做一版', { exact: true })).toBeVisible();
     await expect(page.getByTestId('frozen-goal')).toHaveText(normal.input_snapshot.task.goal);
     await expect(page.getByRole('region',{name:'本次冻结目标'})).toContainText(normal.input_snapshot.task.definition_of_done[0]);
     await expect(page.getByTestId('current-phase')).toContainText('当前阶段 · 执行');
@@ -85,7 +88,7 @@ setInterval(() => {}, 1000);
     await expect(page.getByTestId('run-state')).toHaveText('Agent 已退出 · 尚未验证');
     expect(await (await context.request.get(`${service.origin}/api/runs/${normal.id}/logs`)).json()).toEqual(saved);
 
-    await page.getByRole('button', { name: '＋ 新建任务', exact: true }).click();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
     const cancelled = await createAndStart('Run node long-task.cjs using the shell tool in this repository and wait for it. Do not access other directories.');
     await expect.poll(() => existsSync(join(cancelled.input_snapshot.execution.workspace_path, 'tool-started.json')),
       { timeout: 90000 }).toBe(true);
@@ -100,7 +103,7 @@ setInterval(() => {}, 1000);
     await expect(page.getByTestId('next-step')).toContainText('显式发起下一次尝试');
     await page.screenshot({ path: info.outputPath('codex-cancelled.png'), fullPage: true });
 
-    await page.getByRole('button', { name: '＋ 新建任务', exact: true }).click();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
     const interrupted = await createAndStart('Run node long-task.cjs using the shell tool in this repository and wait for it. Do not access other directories.');
     await expect.poll(() => existsSync(join(interrupted.input_snapshot.execution.workspace_path, 'tool-started.json')),
       { timeout: 90000 }).toBe(true);
