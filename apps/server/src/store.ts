@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { migrate } from './migrations.js';
-import { ApiError, parseTaskInput, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
+import { ApiError, parseTaskInput, parseTaskCreation, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
 type Row = Record<string, SQLOutputValue>;
 type ActiveRun = Pick<Run, 'id' | 'task_id' | 'state' | 'phase'>;
@@ -38,9 +38,18 @@ export class Store {
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在'); return this.task(row);
   }
   createTask(value: unknown): Task {
-    const taskId = `task_${randomUUID()}`;
-    this.insertTask(taskId, parseTaskInput(value));
-    return this.getTask(taskId);
+    const { requestId, input } = parseTaskCreation(value);
+    const taskId = `task_${requestId ?? randomUUID()}`;
+    return this.transaction(() => {
+      const existing = requestId && this.db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId);
+      if (existing) {
+        if (existing.revision !== 1 || existing.input_json !== JSON.stringify(input))
+          throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '已保存的工作与这次要求不同，请在工作记录中核对。');
+        return this.task(existing);
+      }
+      this.insertTask(taskId, input);
+      return this.getTask(taskId);
+    });
   }
   insertTask(id: string, input: TaskData) {
     const at = now();

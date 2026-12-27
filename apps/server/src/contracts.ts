@@ -112,6 +112,14 @@ export function parseTaskInput(value: unknown): TaskInput {
   if (Object.keys(errors).length) throw new ApiError(400, 'INVALID_INPUT', '请修正必填输入或不支持的字段', errors);
   return { goal, definition_of_done, repository_path, verification_draft: { command, timeout_seconds: timeout as number } };
 }
+export function parseTaskCreation(value: unknown) {
+  const { request_id: requestId, ...fields } = object(value);
+  if (requestId !== undefined && (typeof requestId !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId))) {
+    throw new ApiError(400, 'INVALID_INPUT', '请检查新建工作的请求编号');
+  }
+  return { requestId, input: parseTaskInput(fields) };
+}
 export function parseStartInput(value: unknown): StartInput {
   const v = object(value); const errors: Record<string, string> = Object.create(null);
   if (v.execution_mode !== 'mock') throw new ApiError(403, 'CAPABILITY_DISABLED', '真实执行未开放；execution_mode 必须为 mock');

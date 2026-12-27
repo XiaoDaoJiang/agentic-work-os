@@ -84,6 +84,31 @@ test('all required input fields and invalid payload shapes are rejected explicit
   assert.throws(() => parseStartInput({ execution_mode: 'mock', scenario: ['success'], request_id: 'valid-request' }));
 });
 
+test('project creation retries preserve one draft without replacing edits or merging new intent', async t => {
+  const { app, request, create } = await setup(t);
+  const input = { ...valid, request_id: randomUUID() };
+  const save = (value) => request('/api/tasks', 'POST', value);
+  const initial = await save(input);
+  assert.equal(initial.status, 201);
+  const task = initial.data;
+  assert.ok(!('request_id' in task));
+  const retried = await save({ ...input, goal: '  ' + valid.goal });
+  assert.deepEqual(retried.data, task);
+  assert.equal((await save({ ...input, repository_path: '/tmp/other' })).status, 409);
+  assert.equal((await save({ ...input, verification_draft: { ...valid.verification_draft, command: 'other' } })).status, 409);
+  assert.equal((await save({ ...input, request_id: 'not-a-uuid' })).status, 400);
+  assert.equal((await request('/api/tasks/' + task.id, 'PATCH', input)).status, 400);
+  assert.equal((await request('/api/tasks', 'GET')).data.length, 1);
+  const changed = await request('/api/tasks/' + task.id, 'PATCH', { ...valid, goal: 'Revised task' });
+  assert.equal(changed.status, 200);
+  assert.equal((await save(input)).status, 409);
+  assert.deepEqual(app.store.getTask(task.id), changed.data);
+  const next = await create({ ...valid, request_id: randomUUID() });
+  assert.notEqual(task.id, next.id);
+  assert.notEqual(next.id, (await create()).id);
+  assert.equal((await request('/api/tasks')).data.length, 3);
+});
+
 test('server returns field errors; Task edit is persisted without mutating Run input', async t => {
   const { create, start, request } = await setup(t, 500);
   const invalid = await request('/api/tasks', 'POST', {});
