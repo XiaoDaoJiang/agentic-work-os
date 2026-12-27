@@ -8,6 +8,7 @@ import { affectedChecks } from './check.mjs';
 
 test('the shared workbench runs both browser suites, independent edits stay focused', () => {
   assert.deepEqual(affectedChecks(['apps/web/src/studio-handoff.tsx']), ['studio']);
+  assert.deepEqual(affectedChecks(['apps/web/src/studio-handoff.css']), ['studio']);
   assert.deepEqual(affectedChecks(['apps/web/src/run-evidence.tsx']), ['engineering']);
   for (const entry of [
     'index.html',
@@ -16,6 +17,8 @@ test('the shared workbench runs both browser suites, independent edits stay focu
     'src/studio.css',
     'src/studio-request.ts',
     'src/studio-grouping.ts',
+    'src/studio-organization.tsx',
+    'src/studio-organization.css',
     'src/main.tsx',
     'src/style.css',
     'src/workbench-navigation.ts',

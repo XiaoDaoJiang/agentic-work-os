@@ -9,7 +9,7 @@ export function affectedChecks(files) {
   for (const file of files) {
     if (file.startsWith('apps/server/test/')) needed.add('server');
     else if (
-      /^apps\/web\/(index\.html|src\/(main\.tsx|style\.css|workbench-navigation\.ts|studio\.(tsx|css)|studio-view\.tsx|studio-(request|grouping)\.ts))$/.test(
+      /^apps\/web\/(index\.html|src\/(main\.tsx|style\.css|workbench-navigation\.ts|studio(-organization)?\.(tsx|css)|studio-view\.tsx|studio-(request|grouping)\.ts))$/.test(
         file,
       )
     ) {
