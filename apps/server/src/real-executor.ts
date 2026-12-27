@@ -94,13 +94,13 @@ export class RealExecutor {
     private checkChild?:ChildProcessWithoutNullStreams;
     private preparationDone: Promise<void> = Promise.resolve();
     constructor(private store: Store, private directory: string, private profile: ExecutionProfile|null, private diagnosticRoot?: string, private reviewGate:()=>string|null=()=>null) { }
-    async start(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}) {
+    async start(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number) {
         if(!this.profile)throw new ApiError(403,'CAPABILITY_DISABLED','真实执行未开放');
         if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId))
             throw new ApiError(400, 'INVALID_INPUT', '需要 8–100 位幂等请求 ID');
         if (this.closing)
             throw new ApiError(503, 'CLOSING', '执行器正在关闭');
-        const replay = this.store.replayRealRun(taskId, requestId, selection);
+        const replay = this.store.replayRealRun(taskId, requestId, selection, seenRevision);
         if (replay)
             return { run: replay, replay: true };
         this.store.assertResourcesAvailable();
@@ -129,7 +129,7 @@ export class RealExecutor {
         }
         let reserved = false;
         try {
-            const task = this.store.reservePreparation(taskId, requestId);
+            const task = this.store.reservePreparation(taskId, requestId, seenRevision);
             reserved = true;
             if (selection.verify && task.revision !== selection.expected_task_revision) throw new ApiError(409, "TASK_CHANGED", "所见 Task 版本已变化，请重新查看验证命令后启动");
             const executionInput = task.work ? {

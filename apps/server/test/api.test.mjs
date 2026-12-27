@@ -109,6 +109,48 @@ test('project creation retries preserve one draft without replacing edits or mer
   assert.equal((await request('/api/tasks')).data.length, 3);
 });
 
+test('a stale form cannot overwrite a newer project path or goal', async t => {
+  const { request, create } = await setup(t);
+  const task = await create();
+  const path = '/api/tasks/' + task.id;
+  const save = (data, revision) => request(path, 'PATCH', data, { 'X-WorkOS-Task-Revision': revision });
+  const saved = await save({ ...valid, goal: 'Other', repository_path: '/tmp/other' }, '1');
+  assert.equal(saved.status, 200);
+  assert.equal((await save({ ...valid, goal: 'First' }, '1')).status, 409);
+  assert.equal((await save(valid, 'bad')).status, 400);
+  assert.deepEqual((await request(path)).data, saved.data);
+  assert.equal((await save(valid, '2')).status, 200);
+});
+
+test('stale project starts fail for new and previously saved drafts while accepted requests replay', async t => {
+  const { app, request, create } = await setup(t, 500);
+  const start = (id, request_id, version) => request('/api/tasks/' + id + '/runs', 'POST',
+    { execution_mode: 'mock', scenario: 'success', request_id }, { 'X-WorkOS-Task-Revision': version });
+  const requestId = randomUUID();
+  const task = await create({ ...valid, request_id: requestId });
+  const edit = goal => request('/api/tasks/' + task.id, 'PATCH', { ...valid, goal });
+  await edit('new target');
+  for (const key of [requestId, randomUUID()]) {
+    const stale = await start(task.id, key, '1');
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.code, 'TASK_CHANGED');
+  }
+  for (const bad of ['0', 'NaN', '1.5', '9007199254740992']) {
+    assert.equal((await start(task.id, randomUUID(), bad)).status, 400);
+  }
+  assert.equal(app.store.listRuns().length, 0);
+  const fresh = randomUUID();
+  const started = await start(task.id, fresh, '2');
+  assert.equal(started.status, 201);
+  await edit('changed after accepting start');
+  const replay = await start(task.id, fresh, '2');
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.run.id, started.data.run.id);
+  assert.equal(replay.data.run.input_snapshot.task.goal, 'new target');
+  assert.equal((await start(task.id, fresh, '3')).status, 409);
+  assert.equal(app.store.listRuns().length, 1);
+});
+
 test('server returns field errors; Task edit is persisted without mutating Run input', async t => {
   const { create, start, request } = await setup(t, 500);
   const invalid = await request('/api/tasks', 'POST', {});

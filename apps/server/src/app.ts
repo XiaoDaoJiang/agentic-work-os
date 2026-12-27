@@ -16,6 +16,14 @@ import { workInstance } from './work-instance.js';
 import { parseHandoffQuery } from './work-handoff.js';
 import { demoResult, demoSteps, examples } from './work-examples.js';
 
+function taskRevision(req: IncomingMessage) {
+  const text = req.headers['x-workos-task-revision'];
+  if (text === undefined) return;
+  if (typeof text !== 'string' || !/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text)))
+    throw new ApiError(400, 'INVALID_INPUT', '请核对工作版本。');
+  return Number(text);
+}
+
 const maxBodyBytes = 32 * 1024;
 function readJson(req: IncomingMessage, limit = maxBodyBytes): Promise<unknown> {
   if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
@@ -208,18 +216,18 @@ export async function createApplication(options: ApplicationOptions) {
     if (path === '/api/tasks' && method === 'POST') { send(res, 201, store.createTask(await readJson(req))); return; }
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
     if (taskMatch && method === 'GET') { send(res, 200, store.getTask(taskMatch[1]!)); return; }
-    if (taskMatch && method === 'PATCH') { send(res, 200, store.updateTask(taskMatch[1]!, await readJson(req))); return; }
+    if (taskMatch && method === 'PATCH') { send(res, 200, store.updateTask(taskMatch[1]!, await readJson(req), taskRevision(req))); return; }
     const startMatch = /^\/api\/tasks\/([^/]+)\/runs$/.exec(path);
     if (startMatch && method === 'POST') {
       const input = await readJson(req);
       if (input && typeof input === 'object' && 'execution_mode' in input && input.execution_mode === 'real') {
         if (!profile || (!options.diagnostic && !readLocalAccess(options.g1EvidencePath, undefined, profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
         if (Object.keys(input).some(key => !['execution_mode', 'request_id', 'verify', 'expected_task_revision'].includes(key)) || !('request_id' in input) || typeof input.request_id !== 'string') throw new ApiError(400, 'INVALID_INPUT', '真实执行输入字段不合法');
-        const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>));
+        const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>), taskRevision(req));
         send(res, result.replay ? 200 : 201, result); return;
       }
       executor.assertHealthy();
-      const result = store.startRun(startMatch[1]!, input);
+      const result = store.startRun(startMatch[1]!, input, taskRevision(req));
       if (!result.replay) executor.start(result.run);
       send(res, result.replay ? 200 : 201, result); return;
     }

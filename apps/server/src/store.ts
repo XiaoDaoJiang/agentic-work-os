@@ -33,9 +33,12 @@ export class Store {
     return { ...metadata, input_snapshot: JSON.parse(String(input_snapshot)) } as Run;
   }
   listTasks(): Task[] { return this.db.prepare('SELECT * FROM tasks ORDER BY created_at DESC,id').all().map(r => this.task(r)); }
-  getTask(id: string): Task {
+  getTask(id: string, seenRevision?: number): Task {
     const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
-    if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在'); return this.task(row);
+    if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在');
+    if (seenRevision !== undefined && row.revision !== seenRevision)
+      throw new ApiError(409, 'TASK_CHANGED', '工作已在其他页面修改，请核对最新目标和目录。');
+    return this.task(row);
   }
   createTask(value: unknown): Task {
     const { requestId, input } = parseTaskCreation(value);
@@ -55,10 +58,10 @@ export class Store {
     const at = now();
     this.db.prepare("INSERT INTO tasks VALUES (?,1,'mock','ready',?,?,?)").run(id, JSON.stringify(input), at, at);
   }
-  updateTask(id: string, value: unknown): Task {
+  updateTask(id: string, value: unknown, seenRevision?: number): Task {
     const input = parseTaskInput(value);
     return this.transaction(() => {
-      this.getTask(id);
+      this.getTask(id, seenRevision);
       this.db.prepare("UPDATE tasks SET revision=revision+1,state=CASE WHEN state='blocked' THEN 'blocked' ELSE 'ready' END,input_json=?,updated_at=? WHERE id=?").run(JSON.stringify(input), now(), id);
       return this.getTask(id);
     });
@@ -92,7 +95,13 @@ export class Store {
     const owner = active?.task_id ?? (lock?.run_id ? this.getRun(lock.run_id).task_id : lock?.task_id);
     return {busy: !!(active || lock), lock, activeWorkId: owner?.startsWith('work_') ? owner : null};
   }
-  startRun(taskId: string, value: unknown): { run: Run; replay: boolean } {
+  private replay(row: Row, seenRevision?: number) {
+    const run = this.run(row);
+    if (seenRevision !== undefined && run.input_snapshot.task.revision !== seenRevision)
+      throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '这次提交已用于其他版本，请核对工作记录。');
+    return run;
+  }
+  startRun(taskId: string, value: unknown, seenRevision?: number): { run: Run; replay: boolean } {
     const input = parseStartInput(value);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM runs WHERE request_id=?').get(input.request_id);
@@ -100,9 +109,9 @@ export class Store {
         if (existing.task_id !== taskId || existing.scenario !== input.scenario || existing.execution_mode !== 'mock') {
           throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key 已用于不同的 Task 或模拟场景');
         }
-        return { run: this.run(existing), replay: true };
+        return { run: this.replay(existing, seenRevision), replay: true };
       }
-      const task = this.getTask(taskId);
+      const task = this.getTask(taskId, seenRevision);
       this.assertResourcesAvailable();
       this.assertIdle(taskId);
       const id = `run_${randomUUID()}`;
@@ -156,11 +165,11 @@ export class Store {
     const previous=current?.run_id===id?current.facts as Record<string,unknown>:{};
     this.db.prepare('UPDATE resource_lock SET facts_json=? WHERE run_id=?').run(JSON.stringify({...previous,...facts}), id);
   }
-  reservePreparation(taskId: string, requestId: string): Task {
+  reservePreparation(taskId: string, requestId: string, seenRevision?: number): Task {
     return this.transaction(() => {
       this.assertResourcesAvailable();
       this.assertIdle(taskId);
-      const task = this.getTask(taskId);
+      const task = this.getTask(taskId, seenRevision);
       this.db.prepare('INSERT INTO resource_lock VALUES (1,NULL,?,?,?)').run(taskId, requestId, JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'before_git_preflight'}));
       return task;
     });
@@ -169,11 +178,11 @@ export class Store {
     if (resourcesConfirmed) this.db.prepare('DELETE FROM resource_lock WHERE run_id IS NULL AND request_id=?').run(requestId);
     else this.db.prepare('UPDATE resource_lock SET facts_json=? WHERE run_id IS NULL AND request_id=?').run(JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'git_preflight_unconfirmed_no_agent_spawned'}),requestId);
   }
-  replayRealRun(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}): Run | null {
+  replayRealRun(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number): Run | null {
     const row = this.db.prepare('SELECT * FROM runs WHERE request_id=?').get(requestId);
     if (!row) return null;
     if (row.task_id !== taskId || row.execution_mode !== 'real') throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '请求 ID 已用于其他执行');
-    const run = this.run(row);
+    const run = this.replay(row, seenRevision);
     const previous = run.input_snapshot.verification_selection ?? {verify:false};
     if (previous.verify !== selection.verify || previous.expected_task_revision !== selection.expected_task_revision) throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "请求 ID 已用于不同的验证选择或 Task 版本");
     return run;
