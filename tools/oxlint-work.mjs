@@ -7,6 +7,7 @@ const runtimeBoundary = {
     const web = /(^|\/)apps\/web\/src\//.test(file);
     const contract = /\/(work-contract|contracts)\.ts$/.test(file);
     const service = file.endsWith('/work-service.ts');
+    const domain = file.endsWith('/work-domain.ts');
     const host = file.endsWith('/real-executor.ts');
     function check(node) {
       const name = node?.value;
@@ -16,6 +17,7 @@ const runtimeBoundary = {
         .replace(/\.[cm]?[jt]sx?$/, '');
       const engine = /^(ai|ai-sdk-provider-codex-cli)(\/|$)/.test(name);
       const reason =
+        (domain && '工作规则只接收输入事实。请用 import type 引用契约，把运行时依赖留在服务或执行层。') ||
         (contract && !path.endsWith('/server/src/work-contract') && '共享输入和结果类型不得依赖运行环境。') ||
         (web &&
           (engine ||
@@ -29,12 +31,18 @@ const runtimeBoundary = {
         (!host && /^(node:)?child_process$/.test(name) && '应用进程由受控执行器启动。');
       if (reason) context.report({ node, message: reason });
     }
+    function declaration(node) {
+      const kind = node.type === 'ImportDeclaration' ? 'importKind' : 'exportKind';
+      if (domain || (service && kind === 'importKind')) {
+        if (node[kind] === 'type') return;
+        if (node.specifiers?.length && node.specifiers.every((item) => item[kind] === 'type')) return;
+      }
+      check(node.source);
+    }
     return {
-      ImportDeclaration(node) {
-        if (!service || node.importKind !== 'type') check(node.source);
-      },
-      ExportNamedDeclaration: (node) => check(node.source),
-      ExportAllDeclaration: (node) => check(node.source),
+      ImportDeclaration: declaration,
+      ExportNamedDeclaration: declaration,
+      ExportAllDeclaration: declaration,
       ImportExpression: (node) => check(node.source),
       CallExpression(node) {
         if (node.callee.name === 'require') check(node.arguments[0]);
@@ -45,15 +53,26 @@ const runtimeBoundary = {
 
 const noPermissionFromCopy = {
   create(context) {
+    const name = (node) => node.property?.name ?? node.property?.value ?? node.name;
+    const isCopy = (node) => typeof node.value === 'string' && node.value.trim().length > 0;
+    const report = (node) =>
+      context.report({ node, message: '提示文案只用于展示。按钮是否可用请读取服务端返回的 actions。' });
     return {
       MemberExpression(node) {
-        const source = node.object.property ?? node.object;
-        if ((source.name ?? source.value) !== 'blockers') return;
+        const source = name(node.object);
+        if (source !== 'blockers' && source !== 'notice') return;
         if (
-          ['some', 'every', 'includes', 'find', 'indexOf'].includes(node.property.name ?? node.property.value)
-        ) {
-          context.report({ node, message: '提示文案只用于展示。按钮是否可用请读取服务端返回的 actions。' });
-        }
+          ['some', 'every', 'includes', 'find', 'indexOf', 'startsWith', 'endsWith', 'match'].includes(
+            name(node),
+          )
+        )
+          report(node);
+      },
+      BinaryExpression(node) {
+        if (!['==', '===', '!=', '!=='].includes(node.operator)) return;
+        const { left, right } = node;
+        if ((name(left) === 'notice' && isCopy(right)) || (name(right) === 'notice' && isCopy(left)))
+          report(node);
       },
     };
   },

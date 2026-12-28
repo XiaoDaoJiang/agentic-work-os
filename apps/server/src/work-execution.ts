@@ -16,7 +16,7 @@ import type { WorkStore, WorkRequest, WorkRun } from './work-store.js';
 
 export interface WorkOptions {
   canRun: () => boolean;
-  canReview?: (run: Run) => boolean;
+  canReview: (run: Run) => boolean;
   examples: WorkExample[];
   demoResult: (original: string, revisions: string[], exampleId?: string) => WorkResult;
   demoSteps: (exampleId?: string) => string[];
@@ -53,7 +53,7 @@ export class WorkExecution {
   ) {}
 
   canRead(run: Run) {
-    return run.execution_mode === 'mock' || (this.options.canReview?.(run) ?? true);
+    return run.execution_mode === 'mock' || this.options.canReview?.(run) === true;
   }
 
   canAct(run: Run, requiresAccess: boolean) {

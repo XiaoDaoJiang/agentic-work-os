@@ -1,7 +1,5 @@
 # Spike 1 Windows Job Object Runner Candidate Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Implement the smallest Windows-only Job Object runner candidate that can create a target process suspended, assign it to a Runner-owned Job before user code runs, resume it, observe active Job membership, and terminate the Job on Cancel while feeding the already-frozen boundary/resource contracts.
 
 **Architecture:** Keep the Windows-native mechanism isolated in `scripts/windows-job-runner.ps1` with an embedded C# P/Invoke helper. The helper launches the requested executable with `CreateProcessW(CREATE_SUSPENDED)`, creates/configures a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns the process, resumes the primary thread, writes structured control JSONL to a disposable control file, polls Job accounting until no active process remains, and watches a disposable cancel file to invoke `TerminateJobObject`. Child stdout/stderr inherit the helper's stdout/stderr handles so the Node wrapper can capture them as separate byte streams without mixing protocol frames into user output. Node only owns argument encoding, stream capture, cancel-file creation and post-run control-log validation.

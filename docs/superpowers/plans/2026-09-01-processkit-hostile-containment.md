@@ -1,7 +1,5 @@
 # ProcessKit Hostile Containment Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Produce auditable three-platform evidence for the physical ProcessKit containment/drain parts of Milestone 0 Spike 1 without starting Codex or duplicating the Node business-state machine.
 
 **Architecture:** Keep the existing Node hostile fixture as the adversarial child tree and add one experiment-only Rust `hostile-probe` binary under `native-runner`. The Rust probe owns a real `processkit::ProcessGroup`, spawns the fixture into it, captures both output pipes, records actual group membership plus independent PID liveness from the fixture control log, performs teardown, observes the stopped system for a frozen window, and emits a machine-readable result. Node remains the owner of Run/phase/state/CAS contracts; this probe supplies physical resource facts only.

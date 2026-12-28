@@ -67,6 +67,14 @@ test('the project lint rules reject cross-layer shortcuts and allow contract con
   );
   write('apps/web/src/button.ts', 'export const canAccept = data => data.actions.includes("accept");');
   write(
+    'apps/web/src/notice.ts',
+    'export const display = ({notice}) => notice === "" ? null : notice.trim();',
+  );
+  write(
+    'apps/server/src/work-domain.ts',
+    "import { type WorkState } from './work-contract.js'; export type State = WorkState;",
+  );
+  write(
     'apps/server/src/work-service.ts',
     "import { WorkStore } from './work-store.js'; export const storage = WorkStore;",
   );
@@ -79,6 +87,9 @@ test('the project lint rules reject cross-layer shortcuts and allow contract con
     'apps/web/src/copy.ts':
       "export const locked = data => data.blockers.some(reason => reason.includes('G2'));",
     'apps/web/src/message.ts': 'export const blocked = ({blockers}) => blockers.includes("禁止操作");',
+    'apps/web/src/notice.ts': 'export const blocked = ({notice}) => notice?.includes("不能验收");',
+    'apps/web/src/label.ts': 'export const canApprove = data => data.notice === "可以验收";',
+    'apps/server/src/work-domain.ts': "import { Store } from './store.js'; export const db = Store;",
     'apps/web/src/umbrella.ts': "export { Store } from '@workos/server';",
     'apps/server/src/cycle-a.ts': "import './cycle-b';",
     'apps/server/src/cycle-b.ts': "import './cycle-a';",

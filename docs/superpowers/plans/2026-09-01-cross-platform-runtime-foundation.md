@@ -1,7 +1,5 @@
 # Cross-platform Runtime Foundation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Establish the first executable cross-platform Technical Validation foundation: amendment-aware evidence manifests, `repo-marker-v1`, a strict `local-runner-jsonl-v0` contract, a Rust native-runner `doctor`, and a pinned Windows/Linux/macOS CI matrix.
 
 **Architecture:** Keep Project/Task/Run semantics in the existing Node harness. Add a platform-neutral JSONL boundary and a small Rust binary that reports the actual host containment mechanism through `processkit`; no child process is started in this increment. Repository identity moves to an atomic UUID marker under Git common-dir while the Windows `FILE_ID_INFO` implementation remains a reference candidate.

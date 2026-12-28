@@ -1,7 +1,5 @@
 # Spike 4 Artifact Durability Foundation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build the smallest real filesystem + SQLite Artifact seal/reconciliation prototype needed to exercise F-01..F-17 without freezing production schema or claiming the full Spike 4 verdict.
 
 **Architecture:** Keep staging and finalized objects under the same experiment store root. Sealing requires producer stop + drain, writes/syncs/closes a run-scoped temp file, hashes it, atomically publishes it to a content-addressed object path with a same-volume no-overwrite hard-link + staging unlink, then commits Artifact row + `artifact.created` Event + optional dependent phase/state change in one SQLite transaction. Reconciliation independently re-hashes objects, classifies temp/orphan/missing/corrupt facts, and computes Review readiness. A separate pure read model computes accepted Package `delivery_integrity` without rewriting historical decisions or terminal state. Startup/terminal recovery contracts remain separate from Artifact storage and feed process/resource reconciliation rather than inventing Artifact states.

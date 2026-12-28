@@ -96,9 +96,3 @@
 参考入口包括 [Agentic Work OS 收藏列表](https://github.com/stars/XiaoDaoJiang/lists/agentic-work-os)、[Huly platform](https://github.com/hcengineering/platform)、[Plane](https://github.com/makeplane/plane)和 [Multica](https://github.com/multica-ai/multica)。收藏和星数用于发现候选，具体采用依据当前问题与实际验证。记录具体仓库和版本后再归纳工程结论，避免仅凭同名项目推断实现。
 
 有实质影响的借鉴，在相应实施说明中简记参考来源、要解决的问题、本项目的调整和实际效果即可。复制或引入代码前核对适用许可证。当前只建立借鉴方向，暂不展开新一轮竞品研究。
-
-## 后续开发如何使用本约定
-
-进行产品取舍、界面设计、工程抽象或开源实践借鉴时，先读取本约定，再按当前 MVP 范围选择能完成本切片的方案。新的长期想法作为后续候选保留，范围改变按现有规则处理。
-
-本约定是方向与取舍的共同依据，不是新增 Gate、长期公共 Schema 或功能完成证明。[最初项目上下文](pm/00-project-context.md)和既有研究记录继续保留，历史判断不因本约定被改写。

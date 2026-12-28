@@ -551,23 +551,6 @@ Evidence        → Git / Issue / Docs / Logs / Agent Trace / Artifact
 
 ---
 
-## 16. PM Skills 使用约束
-
-执行任何 PM Skill 时必须遵守：
-
-1. 本文中的“强共识”作为当前工作约束，但仍允许 Red Team 用证据挑战。
-2. “关键假设”和“开放决策”不得被写成已验证事实。
-3. 不要因为模板完整而增加市场、定价、GTM、多租户等非 MVP 内容。
-4. 不要重新扩展竞品列表，除非某个待决策点确实缺少事实依据。
-5. 输出必须围绕第一条黄金场景收敛。
-6. 每项需求都应说明 Why、What、Acceptance，并能由 Coding Agent 理解。
-7. 技术实现建议与产品需求分开记录。
-8. 所有无法判断的内容应进入 Open Questions，不得虚构用户研究或数据。
-9. PRD 完成后只允许经过一次 Red Team 修订，然后进入 WWA 拆解。
-10. 当 WWA Backlog 达到进入开发门槛后，停止需求扩张。
-
----
-
 ## 17. 研究素材索引
 
 本上下文来自以下已有研究主题的综合，而非一次临时头脑风暴：
@@ -577,5 +560,3 @@ Evidence        → Git / Issue / Docs / Logs / Agent Trace / Artifact
 - 项目知识复用：Current State、Wiki、Episode、Procedure、Evidence、Context Compiler；
 - GitHub 开源项目探索：Multica、Buzz、AutoGPT、OpenHands、Orca、DSH、Pi、AgentScope、OpenSandbox 等；
 - 产品定义与构建路线：Project-native、Task-executable、Human-governed、垂直切片、Executable Task。
-
-如 Skill 需要更深证据，应优先回到这些主题的研究文档，而不是无边界扩展搜索。

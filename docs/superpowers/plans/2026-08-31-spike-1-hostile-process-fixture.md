@@ -1,7 +1,5 @@
 # Spike 1 Hostile Process Fixture Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build a deterministic, experiment-only hostile process fixture that can exercise Spike 1 process containment, streaming, stdin, descendant, hang, and late-write cases without implementing the Runner or claiming containment evidence.
 
 **Architecture:** A single Node fixture executable runs in `parent`, `child`, or `grandchild` roles. A JSON scenario controls timing and behavior; every role writes append-only structured fixture events to a dedicated control JSONL file while stdout/stderr remain raw streams for Runner capture. Descendants re-exec the same fixture with an explicit role, and marker writes are confined to a supplied disposable fixture root.

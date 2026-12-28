@@ -1,7 +1,5 @@
 # Spike 1 Process Boundary Contracts Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Freeze and test the platform-neutral state/evidence contracts that a future Windows Job Object helper and independent observer must satisfy before collecting Spike 1 containment evidence.
 
 **Architecture:** Keep OS control out of this increment. A strict boundary-event reducer consumes structured helper facts and rejects impossible ordering; a resource-reconciliation reducer maps machine facts to `safe | blocked` without changing business terminal state; an independent post-stop observer samples separately supplied process/marker/output probes for the full frozen observation window. Windows-native code will later plug into these interfaces and is not implemented or claimed here.

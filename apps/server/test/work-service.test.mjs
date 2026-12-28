@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ApiError } from '../dist/contracts.js';
 import { MockExecutor } from '../dist/mock-executor.js';
 import { Store } from '../dist/store.js';
-import { deliveryState } from '../dist/work-execution.js';
+import { deliveryState, WorkExecution } from '../dist/work-execution.js';
 import { WorkService } from '../dist/work-service.js';
 import { WorkStore } from '../dist/work-store.js';
 import { workPrompt } from '../dist/work-output.js';
@@ -17,7 +17,7 @@ function fixture(t, options = {}, executor = () => ({})) {
   const directory = mkdtempSync(join(tmpdir(), 'work-service-'));
   let store;
   let mock;
-  function reopen() {
+  function reopen(policy = options) {
     mock?.close();
     store?.close();
     store = new Store(join(directory, 'db.sqlite'));
@@ -33,7 +33,7 @@ function fixture(t, options = {}, executor = () => ({})) {
           outputs: [],
         }),
         demoSteps: () => ['准备演示', '生成演示', '演示就绪'],
-        ...options,
+        ...policy,
       }),
     };
   }
@@ -617,6 +617,19 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   assert.equal(first.current.state, 'ready');
   assert.equal('repository_path' in store.getTask(id), false);
   assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task, false);
+  ({ work, store } = reopen({ canRun: () => true }));
+  assert.deepEqual((await work.detail(id)).actions, []);
+  await assert.rejects(work.handoff(id, first.current.id), { code: 'WORK_ACTION_UNAVAILABLE' });
+  for (const action of ['accept', 'revise']) {
+    const request = change(first.current, {
+      packageHash: first.packageHash,
+      ...(action === 'revise' ? { instruction: '再整理一次' } : {}),
+    });
+    await assert.rejects(work.change(id, action, request), { code: 'WORK_ACTION_UNAVAILABLE' });
+  }
+  assert.equal(store.getReviewDecision(first.current.id), null);
+  assert.equal(starts, 1);
+  ({ work, store } = reopen());
   const projected = await work.handoff(id, first.current.id);
   assert.deepEqual(
     projected.trace.map((event) => event.kind),
@@ -793,6 +806,34 @@ test('W1 W2 work materials reach only the selected attempt, without leaking into
     code: 'IDEMPOTENCY_CONFLICT',
   });
   assert.equal(received.length, 1);
+});
+
+test('missing review policy denies real reads and protected actions without disabling demo or stop', () => {
+  const real = { execution_mode: 'real', state: 'completed' };
+  const demo = { ...real, execution_mode: 'mock' };
+  const options = { canRun: () => assert.fail('check review access before execution access') };
+  const execution = new WorkExecution(null, null, null, null, options);
+  assert.equal(execution.canRead(real), false);
+  assert.equal(execution.canAct(real, true), false);
+  assert.equal(execution.canAct({ ...real, state: 'running' }, false), true);
+  assert.equal(execution.canRead(demo), true);
+  assert.equal(execution.canAct(demo, true), true);
+});
+
+test('a prior review grant cannot authorize a later read or a different attempt', () => {
+  const run = { id: 'first', execution_mode: 'real', state: 'completed' };
+  let granted = run.id;
+  const canRun = () => true;
+  const execution = new WorkExecution(null, null, null, null, {
+    canRun,
+    canReview: (attempt) => attempt.id === granted,
+  });
+  for (let turn = 0; turn < 150; turn++) {
+    granted = turn % 3 === 0 ? run.id : 'other';
+    assert.equal(execution.canRead(run), granted === run.id);
+    assert.equal(execution.canAct(run, true), granted === run.id);
+    assert.equal(execution.canRead({ ...run, id: 'never' }), false);
+  }
 });
 
 test('W6 only the exact decided package is eligible for reading and delivery', () => {
