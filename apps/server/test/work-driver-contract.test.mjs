@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { codexDriver as codex } from '../dist/codex-adapter.js';
 import { runnerSupported, sha256File } from '../dist/execution-profile.js';
 import { RealExecutor } from '../dist/real-executor.js';
+import { workAnswer } from '../dist/work-output.js';
 import { Store } from '../dist/store.js';
 import { WorkService } from '../dist/work-service.js';
 import { fixturePipelineBudget, waitForFixture } from '../../../tools/verify-verification.mjs';
@@ -87,21 +88,34 @@ function protocol(workspace, driver, runId) {
     const turns = calls.filter((c) => c.method === 'turn/start');
     assert.equal(turns.length, 1);
     assert.match(JSON.stringify(turns[0].params.input), /合成行程/);
-    return calls
-      .filter((c) => c.result)
-      .map(
-        ({ result }) => result.decision ?? Object.values(result.answers).flatMap((answer) => answer.answers),
-      );
+    return calls.filter((c) => c.result).map(({ id, result }) => [id, result]);
   }
   assert.equal(calls.filter((c) => c.prompt).length, 1);
   assert.match(calls[0].prompt, /合成行程/);
-  return calls.slice(1).map((reply) => {
-    assert.equal(reply.runId, runId);
-    return reply.decision ?? reply.answers;
+  return calls.slice(1).map(({ id, runId: replyRun, ...reply }) => {
+    assert.equal(replyRun, runId);
+    return [id, reply];
   });
 }
 
-async function answer(executor, detail, disconnect) {
+function checkReplies(replies, driver) {
+  const expected =
+    driver === codex
+      ? [
+          [2, { answers: { short: { answers: ['100'] } } }],
+          ['approve', { decision: 'decline' }],
+          ['site', { answers: { where: { answers: ['室内'] }, when: { answers: ['19:00'] } } }],
+        ]
+      : [
+          ['count', { answers: ['100'] }],
+          ['permission', { decision: 'decline' }],
+          ['site', { answers: ['室内', '19:00'] }],
+        ];
+  assert.equal(replies.length, expected.length);
+  assert.deepEqual(new Map(replies), new Map(expected));
+}
+
+async function answer(t, { executor, store, work }, detail, scenario) {
   const { interactions } = executor;
   const runId = detail.current.id;
   const workId = detail.work.id;
@@ -126,7 +140,7 @@ async function answer(executor, detail, disconnect) {
   const send = (data) => interactions.respond(workId, data);
   assert.throws(() => send({ ...reply, runId: 'another-run' }), { code: 'INTERACTION_CLOSED' });
   assert.throws(() => send({ runId, id: permit.id, decision: 'allow' }), { code: 'INVALID_INPUT' });
-  if (disconnect) {
+  if (scenario === 'disconnect') {
     interactions.close(runId);
     assert.throws(() => send(reply), { code: 'INTERACTION_CLOSED' });
     return;
@@ -135,14 +149,39 @@ async function answer(executor, detail, disconnect) {
   send(reply);
   assert.throws(() => send({ ...reply, answers: ['200'] }), { code: 'INTERACTION_CLOSED' });
   send({ runId, id: permit.id, decision: 'decline' });
-  send({ runId, id: site.id, answers: ['室内', '19:00'] });
+  const last = { runId, id: site.id, answers: ['室内', '19:00'] };
+  if (scenario !== 'late-cancel') return send(last);
+
+  const socket = interactions.active.socket;
+  socket.cork();
+  try {
+    send(last);
+    const stop = t.mock.method(executor.active.child.stdin, 'write', () => true, { times: 1 });
+    t.mock.method(interactions, 'close', () => {}, { times: 1 });
+    await work.change(workId, 'cancel', { runId, requestId: randomUUID(), packageHash: null });
+    assert.equal(stop.mock.calls[0].arguments[0], 'cancel\n');
+    assert.equal(store.resourceLock().run_id, runId);
+    assert.equal(workAnswer(store.getRunEvidence(runId).output), '');
+  } finally {
+    socket.uncork();
+  }
 }
 
 for (const driver of [codex, neutral]) {
-  for (const scenario of ['fragments', 'file', 'empty', 'questions', 'disconnect', 'cancel', 'close-error']) {
+  for (const scenario of [
+    'fragments',
+    'file',
+    'empty',
+    'questions',
+    'disconnect',
+    'cancel',
+    'late-cancel',
+    'close-error',
+  ]) {
     hostTest(driver.name + ' ordinary work: ' + scenario, async (t) => {
-      const model = scenario === 'disconnect' ? 'questions' : scenario;
-      const { store, runs, work, executor, settle } = fixture(t, driver, model);
+      const model = ['disconnect', 'late-cancel'].includes(scenario) ? 'questions' : scenario;
+      const host = fixture(t, driver, model);
+      const { store, runs, work, executor, settle } = host;
       const stages = t.mock.method(executor, 'executeBoundary');
       const input = { mode: 'codex', instruction: '合成行程', requestId: randomUUID() };
       if (scenario === 'cancel') {
@@ -163,12 +202,17 @@ for (const driver of [codex, neutral]) {
       const execution = store.getRun(runId).input_snapshot.execution;
       assert.equal(execution.profile_id, driver.id);
       assert.equal((await work.create(input)).current.id, runId);
-      if (model === 'questions') await answer(executor, first, scenario === 'disconnect');
+      if (model === 'questions') await answer(t, host, first, scenario);
       const run = await settle(runId);
       const view = await work.detail(id);
       const state =
-        { empty: 'failed', disconnect: 'failed', cancel: 'cancelled', 'close-error': 'failed' }[scenario] ??
-        'ready';
+        {
+          empty: 'failed',
+          disconnect: 'failed',
+          cancel: 'cancelled',
+          'late-cancel': 'cancelled',
+          'close-error': 'failed',
+        }[scenario] ?? 'ready';
       assert.equal(view.current.state, state, run.terminal_reason);
       assert.equal((await work.create(input)).current.id, runId);
       assert.equal(store.listRuns().length, 1);
@@ -187,6 +231,11 @@ for (const driver of [codex, neutral]) {
         );
       }
       if (state !== 'ready') {
+        if (scenario === 'late-cancel') {
+          assert.equal(workAnswer(store.getRunEvidence(runId).output), 'hello');
+          assert.deepEqual(store.artifacts(runId), []);
+          checkReplies(protocol(execution.workspace_path, driver, runId), driver);
+        }
         if (driver === neutral) assert.doesNotMatch(view.notice ?? '', /Codex/);
         assert.equal(view.result, null);
         assert.equal(view.packageHash, null);
@@ -206,7 +255,8 @@ for (const driver of [codex, neutral]) {
       assert.ok(view.progress.some((step) => step.label.includes(driver.name)));
       if (scenario === 'fragments') assert.ok(view.progress.some((step) => step.label === '整理行程'));
       const replies = protocol(execution.workspace_path, driver, runId);
-      assert.deepEqual(replies, scenario === 'questions' ? [['100'], 'decline', ['室内', '19:00']] : []);
+      if (scenario === 'questions') checkReplies(replies, driver);
+      else assert.deepEqual(replies, []);
       if (scenario === 'file') {
         const change = { runId, packageHash: view.packageHash, requestId: randomUUID() };
         const accepted = await work.change(id, 'accept', change);
