@@ -1,10 +1,14 @@
 # 工作台
 
-[使用说明](../../README.md) · [核心类型](../../GLOSSARY.md) · [可执行规格](work-spec.md) · [开发检查](../development-quality.md) · [能力开放范围](00-founder-mvp-scope.md)
+[使用说明](../../README.md) · [工作台术语](../../GLOSSARY.md) · [可执行规格](work-spec.md) · [开发检查](../development-quality.md) · [能力开放范围](00-founder-mvp-scope.md)
 
 [实施与验收](../plans/2026-12-26-workbench-v2/implementation.md) · [工作台复核](../plans/2026-12-27-mvp2-review.md)
 
 [2.0 验收优化 · Local 与 Worktree](../plans/2026-12-28-local-worktree.md) 支持在新工作里选择文件夹与执行位置。标注入口只演示流程，真实启动和交付按本机构建的验证记录开放。
+
+## 3.1 设计与计划
+
+[工作依据与协作边界](work-model.md) · [3.1 计划与验收](../plans/2026-12-29-mvp31.md) · [3.0 已验证范围](../plans/2026-12-29-mvp3-review.md)
 
 ## 原始切片验收快照
 

@@ -16,3 +16,7 @@
 | 归属、提问与做法 | [组织](../../apps/server/test/work-organization.test.mjs) · [交互](../../apps/server/test/work-interactions.test.mjs) · [评估](../../apps/server/test/work-evaluation.test.mjs) |
 | 主目录、Local 和 Worktree | [执行位置与工作树](../../apps/server/test/real-preflight.test.mjs) · [单一输入、目录与草稿](../../tests/e2e/studio-placement.spec.mjs) · [目录分组与重试](../../tests/e2e/studio-project.spec.mjs) |
 | 页面、键盘与跨页冲突 | [浏览器用例](../../tests/e2e/) |
+
+## 开发定位
+
+[工作、尝试、成果与决定](../../apps/server/src/work-contract.ts) · [状态与操作](../../apps/server/src/work-domain.ts) · [交接与轨迹](../../apps/server/src/work-handoff.ts) · [归属与引用](../../apps/server/src/work-organization.ts) · [提问与授权](../../apps/server/src/work-interactions.ts) · [做法](../../apps/server/src/work-practices.ts)
