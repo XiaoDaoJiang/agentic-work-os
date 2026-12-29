@@ -109,18 +109,23 @@ export function workFiles(entries: Entry[]): WorkResult['outputs'] {
   );
 }
 
-export function workProgress(run: Run, frames: Frames): WorkStep[] {
+export function workProgress(run: Run, frames: Frames, driverName?: string): WorkStep[] {
   const steps: WorkStep[] = [{ label: '已收到要求', status: 'complete' }];
   for (const { type, text } of messages(frames)) {
     if (type === 'activity' && text) steps.push({ label: text.slice(0, 180), status: 'complete' });
-    if (type === 'answer' && text) steps.push({ label: '已收到 Codex 的最终回答', status: 'complete' });
+    if (type === 'answer' && text)
+      steps.push({
+        label: driverName ? `已收到 ${driverName} 的最终回答` : '已收到最终回答',
+        status: 'complete',
+      });
   }
   if (run.state === 'running') {
+    const processing = driverName ? `${driverName} 正在处理` : '正在处理';
     const label =
       run.phase === 'prepare'
         ? '准备独立工作目录'
         : run.phase === 'agent'
-          ? 'Codex 正在处理'
+          ? processing
           : '核对文件并保存成果';
     steps.push({ label, status: 'active' });
   } else if (run.state === 'waiting_review' || run.state === 'completed') {

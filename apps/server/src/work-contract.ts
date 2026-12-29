@@ -85,6 +85,7 @@ export interface WorkStep {
 }
 
 export interface WorkOutput {
+  driverName?: string;
   result: WorkResult | null;
   progress: WorkStep[];
   pkg?: { id: string; sha256: string };

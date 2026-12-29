@@ -11,12 +11,12 @@ import { replayChangePackage } from '../runtime/change-package-replay.mjs';
 import { sealUniqueChangePackage } from '../runtime/change-package-seal.mjs';
 import { computeDeliveryIntegrity } from '../runtime/delivery-integrity.mjs';
 import { ensureRepositoryMarker } from '../runtime/repository-marker.mjs';
-import { ApiError, agentTimeoutMs, type Run, type RealSnapshot, type ExecutionStage, type VerificationSelection, type VerificationResult, type CapturedVersion, type Artifact, type ReviewRequest, type ResourceCheck, type ReviewContext } from './contracts.js';
+import { ApiError, agentTimeoutMs, type CodeTask, type Run, type RealSnapshot, type ExecutionStage, type VerificationSelection, type VerificationResult, type CapturedVersion, type Artifact, type ReviewRequest, type ResourceCheck, type ReviewContext } from './contracts.js';
 import { Store } from './store.js';
 import { WorkInteractions } from './work-interactions.js';
 import { validMaterialName } from './work-contract.js';
 import { WorkStore } from './work-store.js';
-import { codexInvocation, codexProfile } from './codex-adapter.js';
+import { codexDriver } from './codex-adapter.js';
 import type { WorkspaceDirectories } from './directory-picker.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationEnvironment } from './verification.js';
@@ -25,6 +25,12 @@ import type { WorkOutput } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
 type CaptureEntry=CapturedVersion['entries'][number]&{bytes?:Buffer};
+interface ExecutionDriver {
+    readonly id: string;
+    readonly name: string;
+    invoke(cwd: string, prompt: string, model: string, executable: string, via: 'inline' | 'file', interactionId?: string):
+        { program: string; argv: string[]; inheritNames: string[] };
+}
 function git(cwd: string, args: string[]) {
     return execFileSync('git', ['-c', 'core.hooksPath=' + gitNull, '-c', 'core.fsmonitor=false', '-C', cwd, ...args], { encoding: 'utf8', env: gitEnvironment(), windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }).trim();
 }
@@ -93,7 +99,15 @@ export class RealExecutor {
     private operation?:Promise<unknown>;
     private checkChild?:ChildProcessWithoutNullStreams;
     private preparationDone: Promise<void> = Promise.resolve();
-    constructor(private store: Store, private directory: string, private profile: ExecutionProfile|null, private diagnosticRoot?: string, private reviewGate:()=>string|null=()=>null, private directories?: WorkspaceDirectories) { }
+    constructor(
+        private store: Store,
+        private directory: string,
+        private profile: ExecutionProfile|null,
+        private diagnosticRoot?: string,
+        private reviewGate: () => string|null = () => null,
+        private directories?: WorkspaceDirectories,
+        private readonly driver: ExecutionDriver = codexDriver,
+    ) { }
     async start(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number) {
         if(!this.profile)throw new ApiError(403,'CAPABILITY_DISABLED','真实执行未开放');
         if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId))
@@ -171,7 +185,7 @@ export class RealExecutor {
             const directory = join(this.directory, randomUUID());
             mkdirSync(directory, { recursive: true });
             const reviewIdentity = verification && this.reviewGate();
-            const execution: RealSnapshot = { profile_id: codexProfile.id, model: this.profile!.model, base_revision: source.head,
+            const execution: RealSnapshot = { profile_id: this.driver.id, model: this.profile!.model, base_revision: source.head,
                 repository_identity: repository.repositoryIdentity, source_path: source.canonical, workspace_path: local ? canonical : join(directory, 'workspace'),
                 receipt_path: join(directory, 'receipt.json'), runtime_id: randomUUID(), spawn_nonce: randomUUID(), timeout_ms: task.work ? 60 * 60_000 : agentTimeoutMs,
                 executable: this.profile!.executable, codex_version: this.profile!.codex_version, helper_revision: this.profile!.helper_revision, ...(reviewIdentity ? { review_identity:reviewIdentity } : {}) };
@@ -196,9 +210,12 @@ export class RealExecutor {
                 mkdirSync(inputs);
                 for (const file of materials) writeFileSync(join(inputs, file.name), file.base64, {flag:'wx', encoding:'base64'});
             }
-            const prompt = task.work ? workPrompt(task, previous?.summary, materials.map(file => file.name)) : this.prompt(task, materials.map(file=>join(directory,'materials',file.name)));
+            const prompt = task.work ? workPrompt(task, previous?.summary, materials.map(file => file.name)) : this.projectPrompt(task, materials.map(file=>join(directory,'materials',file.name)));
             if (task.work) writeFileSync(join(directory,'instruction.txt'),prompt,{flag:'wx'});
-            const invocation = codexInvocation(execution.workspace_path, prompt, execution.model, this.profile!.executable,task.work?'file':'inline',task.work?execution.runtime_id:undefined);
+            const invocation = this.driver.invoke(
+                execution.workspace_path, prompt, execution.model, this.profile!.executable,
+                task.work ? 'file' : 'inline', task.work ? execution.runtime_id : undefined,
+            );
             if (Buffer.byteLength(JSON.stringify(invocation.argv)) > 50000)
                 throw new ApiError(400, 'INPUT_TOO_LARGE', '当前执行输入超出原生请求大小限制');
             execution.driver_program = invocation.program;
@@ -241,8 +258,7 @@ export class RealExecutor {
             prepared();
         }
     }
-    private prompt(task: Run['input_snapshot']['task'], materials: string[] = []) {
-        if (task.work) return workPrompt(task);
+    private projectPrompt(task: CodeTask, materials: string[]) {
         const location = task.workspace_mode === 'local'
             ? "Work in the user's current directory. Preserve unrelated and uncommitted changes. Do not reset or clean."
             : "Work only in this trusted-local disposable working copy. Do not modify the source repository.";
@@ -262,14 +278,12 @@ export class RealExecutor {
     }
     private async execute(run: Run, previous?: Buffer) {
         const x=run.input_snapshot.execution!;
+        if (!x.driver_program || !x.argv || !x.environment_names) throw new Error('Missing frozen driver invocation');
         if (previous) await replayChangePackage({bytes:previous,checkout:x.workspace_path});
-        const agent=x.driver_program && x.argv && x.environment_names
-            ? {program:x.driver_program, argv:x.argv, inheritNames:x.environment_names}
-            : codexInvocation(x.workspace_path,this.prompt(run.input_snapshot.task),x.model,x.executable ?? this.profile!.executable);
         let last:BoundaryResult;
         try {
             if(run.input_snapshot.task.work)await this.interactions.open(run.task_id,run.id,x.runtime_id);
-            last=await this.executeBoundary(run,{stage:'agent',program:agent.program,argv:agent.argv,timeout:x.timeout_ms,names:agent.inheritNames});
+            last=await this.executeBoundary(run,{stage:'agent',program:x.driver_program,argv:x.argv,timeout:x.timeout_ms,names:x.environment_names});
         } finally {
             this.interactions.close(run.id);
         }
@@ -391,8 +405,9 @@ export class RealExecutor {
     }
     inspectWork(run: Run): WorkOutput {
         const evidence=this.store.getRunEvidence(run.id);
-        const progress=workProgress(run, evidence.output);
-        if (run.state!=='waiting_review' && run.state!=='completed') return {progress,result:null};
+        const driverName = run.input_snapshot.execution?.profile_id === this.driver.id ? this.driver.name : undefined;
+        const status = { driverName, progress: workProgress(run, evidence.output, driverName) };
+        if (run.state!=='waiting_review' && run.state!=='completed') return {...status,result:null};
         const rows=this.store.artifacts(run.id);
         const pkg=rows.find(row=>row.type==='change_package');
         const checked=evidence.verification;
@@ -401,13 +416,13 @@ export class RealExecutor {
         try {
             const {summary, manifest}=this.sealed(run,evidence,rows);
             return {
-                progress,pkg,cleaned,
+                ...status,pkg,cleaned,
                 check: checked?.version_match!=='match'?'changed':checked.outcome==='passed'?'passed':'failed',
                 result:{summary:summary || '文件已生成，请查看本次成果。', outputs:workFiles(manifest.entries)}
             };
         } catch(error) {
             if (!(error instanceof ApiError)) throw error;
-            return {progress, result:null, pkg:error.code==='EVIDENCE_INVALID'?pkg:undefined};
+            return {...status, result:null, pkg:error.code==='EVIDENCE_INVALID'?pkg:undefined};
         }
     }
     async reviewContext(id:string):Promise<ReviewContext> {

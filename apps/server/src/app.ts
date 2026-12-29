@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
 import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
-import { codexProfile } from './codex-adapter.js';
+import { codexDriver, codexProfile } from './codex-adapter.js';
 import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
 import { WorkspaceDirectories, workspaceRoots, workspaceRootsId } from './directory-picker.js';
 import { RealExecutor } from './real-executor.js';
@@ -85,7 +85,9 @@ export async function createApplication(options: ApplicationOptions) {
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
   const dataDir = dirname(resolve(options.databasePath));
   const directories = new WorkspaceDirectories(roots, realpathSync(dataDir));
-  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate, directories);
+  const realExecutor = new RealExecutor(
+    store, join(dataDir, 'runs'), profile ?? null, options.diagnostic?.fixtureRoot, reviewGate, directories, codexDriver,
+  );
   const initialReview = options.diagnostic ? reviewGate() : initial?.review;
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),

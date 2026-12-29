@@ -98,6 +98,7 @@ export class WorkExecution {
       });
     };
     return {
+      driverName: output.driverName,
       progress: output.progress,
       result: output.result,
       check: output.check,

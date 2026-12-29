@@ -283,7 +283,9 @@ export class WorkService {
       notice =
         run.terminal_reason === 'agent_timeout'
           ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
-          : '这次未能完成。请检查本机 Codex 的连接和登录状态，或调整要求后再试。';
+          : view.driverName
+            ? `这次未能完成。请检查本机 ${view.driverName} 的连接和登录状态，或调整要求后再试。`
+            : '这次未能完成。请检查本机执行环境，或调整要求后再试。';
     }
     return {
       work: this.summary(work.task, latest),

@@ -1,14 +1,20 @@
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
-import { appendFileSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 const send = (value, callback) => process.stdout.write(JSON.stringify(value) + '\n', callback);
 const record = value => appendFileSync('rpc.jsonl', JSON.stringify(value) + '\n');
 record({ argv: process.argv.slice(2), pid: process.pid });
 let model;
+let contract = false;
 let worker;
 let workerClosed;
 let replies = 0;
 async function closeAfterEof() {
+  if (contract) {
+    renameSync('rpc.jsonl', '../rpc.jsonl');
+    if (model === 'close-error') process.exitCode = 7;
+    return;
+  }
   if (model === 'eof-worker') {
     worker.send('stop');
     const exitCode = await workerClosed;
@@ -29,6 +35,13 @@ async function closeAfterEof() {
 const turn = status => ({ id: 'turn-fixture', status, items: [], error: null });
 const command = status => ({ id: 'command', type: 'commandExecution', command: 'fixture-only', cwd: process.cwd(), processId: null, status, commandActions: [], aggregatedOutput: '', exitCode: null, durationMs: null });
 const finish = () => {
+  if (model === 'file') writeFileSync('trip.txt', 'day one');
+  if (model === 'empty') return send({ method:'turn/completed', params:{ threadId:'thread-fixture', turn:turn('completed') } });
+  if (model === 'fragments') {
+    for (const [phase, text] of [['commentary','整理行程'], ['partial_answer','第一段'], ['final_answer','第二段']])
+      send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase, id:phase, text } } });
+    return send({ method:'turn/completed', params:{ threadId:'thread-fixture', turn:turn('completed') } });
+  }
   if (model === 'late-crash') {
     send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'message', delta: 'x'.repeat(512 * 1024) } });
     return send({ method: 'turn/completed', params: { threadId: 'thread-fixture', turn: turn('completed') } }, () => {
@@ -58,6 +71,8 @@ readline.createInterface({ input: process.stdin }).on('close', () => { closeAfte
   if (message.method === 'config/read') send({ id: message.id, result: { config: existsSync('invalid-config') ? null : { approval_policy: 'never', sandbox_mode: 'workspace-write', model_provider: 'openai', windows: { sandbox: 'elevated' }, features: { apps: false, hooks: false, plugins: false, unified_exec: false }, notify: [], mcp_servers: { 'personal.server': { command: 'must-not-start' }, disabled: { enabled: false } } } } });
   if (message.method === 'thread/start') {
     model = message.params.model;
+    contract = model.startsWith('contract-');
+    if (contract) model = model.slice('contract-'.length);
     if (model === 'close-timeout') setInterval(() => {}, 1000);
     if (model === 'eof-worker') {
       worker = spawn(process.execPath, ['-e', "const fs=require('node:fs'); const timer=setInterval(()=>{},1000); process.on('message',message=>{if(message==='stop'){clearInterval(timer);fs.writeFileSync('worker-stopped.txt','stop-requested-after-eof');process.disconnect();}});"], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
