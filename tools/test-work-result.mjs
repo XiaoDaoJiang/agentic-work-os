@@ -12,7 +12,7 @@ import { fixturePipelineBudget, waitForFixture } from './verify-verification.mjs
 
 function fixture(t, program) {
   const root = mkdtempSync(join(tmpdir(), 'workos-g1-work-'));
-  const helper = resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
+  const helper = resolve('tools/node-runner.mjs');
   const store = new Store(join(root, 'work.sqlite'));
   const profile = {
     model: 'fixture',
@@ -82,7 +82,11 @@ test('input materials stay outside the delivered files and reach the actual work
       'console.log(JSON.stringify({type:"answer",text:"完成"}))',
     ].join('');
   });
-  const work = new WorkService(store, {}, executor, { canRun: () => true, examples: [] });
+  const work = new WorkService(store, {}, executor, {
+    canRun: () => true,
+    canReview: (run) => run.input_snapshot.execution?.review_identity === 'local-only',
+    examples: [],
+  });
   const input = {
     mode: 'codex',
     requestId: randomUUID(),
@@ -117,7 +121,11 @@ test('separate tasks can wait for review together but cannot run during each oth
       JSON.stringify(run.input_snapshot.task.goal) +
       '}))',
   );
-  const work = new WorkService(store, {}, executor, { canRun: () => true, examples: [] });
+  const work = new WorkService(store, {}, executor, {
+    canRun: () => true,
+    canReview: (run) => run.input_snapshot.execution?.review_identity === 'local-only',
+    examples: [],
+  });
   const start = (instruction) => work.create({ mode: 'codex', instruction, requestId: randomUUID() });
   const ready = async ({ current, work: summary }) => {
     await waitForFixture(

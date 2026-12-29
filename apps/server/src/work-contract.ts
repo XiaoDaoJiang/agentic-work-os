@@ -48,6 +48,7 @@ export interface WorkSummary {
   distinction?: string;
   mode: WorkMode;
   state: WorkState;
+  createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
   latestRunId: string;

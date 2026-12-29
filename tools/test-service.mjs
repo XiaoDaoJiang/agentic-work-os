@@ -3,9 +3,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
-export async function startTestService(directory, port = 0, entry = 'apps/server/dist/main.js') {
-  const child = spawn(process.execPath, [entry], {
-    cwd: root, env: { ...process.env, WORKOS_DATA_DIR: directory, WORKOS_PORT: String(port) },
+export async function startTestService(directory, port = 0, entry = 'apps/server/dist/main.js', args = [], workspaceRoot) {
+  const child = spawn(process.execPath, [entry, ...args], {
+    cwd: root, env: { ...process.env, ...(workspaceRoot && { WORKOS_WORKSPACE_ROOTS: workspaceRoot }), WORKOS_DATA_DIR: directory, WORKOS_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let output = ''; let errors = '';

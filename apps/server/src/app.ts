@@ -8,9 +8,10 @@ import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexProfile } from './codex-adapter.js';
 import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
+import { WorkspaceDirectories, workspaceRoots, workspaceRootsId } from './directory-picker.js';
 import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
-import { WorkService } from './work-service.js';
+import { WorkService, readMaterials } from './work-service.js';
 import { WorkLinks } from './work-links.js';
 import { workInstance } from './work-instance.js';
 import { parseHandoffQuery } from './work-handoff.js';
@@ -50,6 +51,8 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body));
 }
 export interface ApplicationOptions {
+  workspaceRoots?: string[];
+  annotate?: boolean;
   databasePath: string; port?: number; intervalMs?: number; staticDir?: string; g1EvidencePath?: string; g2EvidencePath?:string;
   diagnostic?: { fixtureRoot: string; profile: ExecutionProfile; review?:boolean };
 }
@@ -58,6 +61,8 @@ export async function createApplication(options: ApplicationOptions) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be an integer from 0 through 65535');
   const interval = options.intervalMs ?? 650;
   if (!Number.isFinite(interval) || interval < 1 || interval > 60000) throw new Error('Invalid mock interval');
+  const roots = options.workspaceRoots ?? workspaceRoots();
+  const rootsId = workspaceRootsId(roots);
   const release = acquireDatabaseMutex(resolve(options.databasePath));
   let store: Store;
   try { store = new Store(resolve(options.databasePath)); } catch (error) { release(); throw error; }
@@ -79,7 +84,8 @@ export async function createApplication(options: ApplicationOptions) {
   const profile = initial?.profile ?? options.diagnostic?.profile;
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
   const dataDir = dirname(resolve(options.databasePath));
-  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate);
+  const directories = new WorkspaceDirectories(roots, realpathSync(dataDir));
+  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate, directories);
   const initialReview = options.diagnostic ? reviewGate() : initial?.review;
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
@@ -93,16 +99,18 @@ export async function createApplication(options: ApplicationOptions) {
       ? { profile: options.diagnostic.profile, review: reviewGate() }
       : profile && readLocalAccess(options.g1EvidencePath, options.g2EvidencePath, profile);
     const current = access?.profile, review = !!access?.review;
-    return {execution_mode:'mock',real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
+    return {execution_mode:'mock',workspace_modes:options.diagnostic ? ['local','worktree'] : current?.workspace_modes ?? [],real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
       g1:options.diagnostic?'diagnostic_not_passed':current?'passed_current_profile':'closed',g2:options.diagnostic?.review?'diagnostic_not_passed':review?'passed_current_profile':'closed',
-      codex_profile:current?{...codexProfile,available:true,reason:options.diagnostic?'一次性仓库诊断，尚未开放产品能力。':review?'当前 Windows profile 已通过本机 G1 / G2；可显式验证、审核和下载封存交付物。':'当前 Windows profile 已通过本机 G1；可显式选择本次验证，Review / Delivery 仍关闭。',model:current.model,version:current.codex_version}:codexProfile};
+      codex_profile:current?{...codexProfile,available:true,reason:options.diagnostic?'一次性仓库诊断，尚未开放产品能力。':review?'当前执行环境已通过本机 G1 / G2；可显式验证、审核和下载封存交付物。':'当前执行环境已通过本机 G1；可显式选择本次验证，Review / Delivery 仍关闭。',model:current.model,version:current.codex_version}:codexProfile};
   };
   const token = randomBytes(32).toString('base64url');
   let closing = false; let closePromise: Promise<void> | undefined;
+  const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    + (options.annotate ? "; style-src-elem 'self' 'unsafe-inline'" : '');
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 16384 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    res.setHeader('Content-Security-Policy', policy);
     void handle(req, res).catch(error => {
       if (res.destroyed || res.writableEnded) return;
       if (error instanceof ApiError) {
@@ -140,11 +148,15 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (method === 'POST' && path === '/api/work-directory') {
+      send(res, 200, await directories.browse(await readJson(req)));
+      return;
+    }
     if (method === 'GET' && path === '/api/session') { send(res, 200, { session_token: token, ...capabilities() }); return; }
     if (method === 'GET' && path === '/api/capabilities') { send(res, 200, capabilities()); return; }
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
     if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
-    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion(), instance }); return; }
+    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion(), instance, workspace_roots_id: rootsId, annotate: !!options.annotate }); return; }
     if (path === '/api/works' && method === 'GET') {
       const list = works.list();
       const current = list.works.find(w => w.id === list.activeWorkId);
@@ -213,7 +225,15 @@ export async function createApplication(options: ApplicationOptions) {
       throw new ApiError(404, 'NOT_FOUND', '请在我的工作中打开。');
     }
     if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks().filter(task=>!task.work)); return; }
-    if (path === '/api/tasks' && method === 'POST') { send(res, 201, store.createTask(await readJson(req))); return; }
+    if (path === '/api/tasks' && method === 'POST') {
+      const body = await readJson(req, workBodyLimit);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400,'INVALID_INPUT','请提交工作要求');
+      const {materials, ...task} = body as Record<string,unknown>;
+      if (Buffer.byteLength(JSON.stringify(task)) > maxBodyBytes)
+        throw new ApiError(413,'BODY_TOO_LARGE','工作要求超过 32 KiB');
+      send(res, 201, store.createTask(task, readMaterials(materials).materials));
+      return;
+    }
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
     if (taskMatch && method === 'GET') { send(res, 200, store.getTask(taskMatch[1]!)); return; }
     if (taskMatch && method === 'PATCH') { send(res, 200, store.updateTask(taskMatch[1]!, await readJson(req), taskRevision(req))); return; }

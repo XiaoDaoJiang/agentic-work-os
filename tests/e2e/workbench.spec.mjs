@@ -110,8 +110,7 @@ async function startRequestFixture(page, failFirst = false) {
     const run = makeRun(`fixture-start-${requests.length}`, task, task.goal);
     run.execution_mode = 'real';
     run.input_snapshot.task = {...task};
-    if (body.verify) run.input_snapshot.verification = {requested_command: task.verification_draft.command};
-    run.terminal_reason = body.verify ? 'verification_command_exit' : 'agent_exited_unverified';
+    run.terminal_reason = 'agent_exited_unverified';
     f.state.runs.unshift(run);
     return route.fulfill({status: 201, json: {run, replay: false}});
   });
@@ -121,79 +120,71 @@ async function startRequestFixture(page, failFirst = false) {
     start: page.getByRole('button', {name: '启动 Codex', exact: true})};
 }
 
-test('V1: two successful starts only verify the explicitly selected attempt', async ({page}) => {
+test('V1: two successful starts send only execution mode and request id', async ({page}) => {
   const f = await startRequestFixture(page);
   try {
-    await f.choice.check();
+    await expect(f.choice).toHaveCount(0);
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
-    const checkedAfterStart = await f.choice.isChecked();
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-2');
     const [first, second] = f.requests;
-    expect(first).toEqual({execution_mode: 'real', request_id: expect.any(String), verify: true, expected_task_revision: 2});
+    expect(first).toEqual({execution_mode: 'real', request_id: expect.any(String)});
     expect(second.verify ?? false).toBe(false);
     expect(second).not.toHaveProperty('expected_task_revision');
     expect(second.request_id).not.toBe(first.request_id);
-    expect(checkedAfterStart).toBe(false);
     expect(f.requests).toHaveLength(2);
   } finally {await f.close();}
 });
 
-test('V1: returning to another task cannot reuse its earlier unsubmitted verification choice', async ({page}) => {
+test('V1: returning to another task cannot reuse a saved command', async ({page}) => {
   const f = await startRequestFixture(page);
   try {
-    await f.choice.check();
+    await expect(f.choice).toHaveCount(0);
     await taskLink(page, beta.goal).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await taskLink(page, alpha.goal).click();
     await expect(page.getByTestId('run-id')).toHaveText('alpha-new');
     await page.getByLabel('执行方式', {exact: true}).selectOption('real');
-    const checkedAfterReturn = await f.choice.isChecked();
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
     expect(f.requests[0].verify ?? false).toBe(false);
     expect(f.requests[0]).not.toHaveProperty('expected_task_revision');
-    expect(checkedAfterReturn).toBe(false);
     expect(f.requests).toHaveLength(1);
   } finally {await f.close();}
 });
 
-test('V1: saving a new task revision invalidates the old command choice and reselects the new revision', async ({page}) => {
+test('V1: editing the goal never reactivates a saved command', async ({page}) => {
   const f = await startRequestFixture(page);
   try {
-    await f.choice.check();
     await page.getByRole('button', {name: '编辑输入', exact: true}).click();
-    await page.getByLabel('检查命令（仅保存）', {exact: true}).fill('FIXTURE_ONLY_NEW_COMMAND');
+    await expect(page.getByLabel(/检查命令|完成标准|检查超时/)).toHaveCount(0);
+    await page.getByLabel('目标',{exact:true}).fill('Review this goal, then decide which checks apply');
     await page.getByRole('button', {name: '保存修改', exact: true}).click();
     await expect(page.getByText('修改已保存', {exact: true})).toBeVisible();
-    const checkedAfterSave = await f.choice.isChecked();
-    await f.choice.check();
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-1');
-    expect(f.requests[0]).toMatchObject({verify: true, expected_task_revision: 3});
-    expect(checkedAfterSave).toBe(false);
-    expect(f.requests).toHaveLength(1);
+    expect(f.requests).toEqual([{execution_mode:'real',request_id:expect.any(String)}]);
   } finally {await f.close();}
 });
 
-test('V1: an ambiguous start retries explicitly with the original request id and frozen verification payload', async ({page}) => {
+test('V1: an ambiguous start retries explicitly with the original request id without adding a command', async ({page}) => {
   const f = await startRequestFixture(page, true);
   try {
-    await f.choice.check();
+    await expect(f.choice).toHaveCount(0);
     await f.start.click();
     await expect(page.getByRole('alert').filter({hasText: 'fixture start response unavailable'})).toBeVisible();
-    await expect(f.choice).toBeChecked();
-    await expect(f.choice).toBeDisabled();
+    await expect(f.choice).toHaveCount(0);
+    await expect(page.getByLabel('执行方式',{exact:true})).toBeDisabled();
     const reads = f.state.reads;
     await expect.poll(() => f.state.reads).toBeGreaterThan(reads + 1);
     expect(f.requests).toHaveLength(1);
-    expect(f.requests[0]).toEqual({execution_mode: 'real', request_id: expect.any(String), verify: true, expected_task_revision: 2});
+    expect(f.requests[0]).toEqual({execution_mode: 'real', request_id: expect.any(String)});
     await taskLink(page, beta.goal).click();
     await expect(page.getByTestId('run-id')).toHaveText('beta-old');
     await taskLink(page, alpha.goal).click();
-    await expect(f.choice).toBeChecked();
-    await expect(f.choice).toBeDisabled();
+    await expect(f.choice).toHaveCount(0);
+    await expect(page.getByLabel('执行方式',{exact:true})).toBeDisabled();
     // A rejected session on retry still leaves the first write's outcome unknown.
     let rejectedBody;
     await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
@@ -203,7 +194,7 @@ test('V1: an ambiguous start retries explicitly with the original request id and
     await f.start.click();
     await expect(page.getByRole('alert').filter({hasText: 'fixture session expired'})).toBeVisible();
     expect(rejectedBody).toEqual(f.requests[0]);
-    await expect(f.choice).toBeDisabled();
+    await expect(page.getByLabel('执行方式',{exact:true})).toBeDisabled();
     await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
       rejectedBody = route.request().postDataJSON();
       await route.fulfill({status: 409, json: {code: 'RESOURCE_HELD', message: 'fixture owner unknown'}});
@@ -211,7 +202,7 @@ test('V1: an ambiguous start retries explicitly with the original request id and
     await f.start.click();
     await expect(page.getByRole('alert').filter({hasText: '还不能确认上次工作已停止'})).toBeVisible();
     expect(rejectedBody).toEqual(f.requests[0]);
-    await expect(f.choice).toBeDisabled();
+    await expect(page.getByLabel('执行方式',{exact:true})).toBeDisabled();
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText('fixture-start-2');
     expect(f.requests).toHaveLength(2);
@@ -223,23 +214,16 @@ for (const [scenario, afterUnknownStart, status, code] of [
   ['first start rejected by session', false, 403, 'LOCAL_SESSION_REQUIRED'],
   ['retry rejected by repository preflight', true, 400, 'REPOSITORY_UNAVAILABLE'],
   ['retry rejected because the project has no first commit', true, 400, 'REPOSITORY_HEAD_REQUIRED'],
-  ['retry rejected by the frozen verification command size limit', true, 400, 'INVALID_INPUT'],
-]) test(`V1: ${scenario} releases the mode and verification choice`, async ({page}) => {
+  ['retry rejected by the execution input size limit', true, 400, 'INPUT_TOO_LARGE'],
+]) test(`V1: ${scenario} releases the mode without a command toggle`, async ({page}) => {
   const f = await startRequestFixture(page, afterUnknownStart);
   const mode = page.getByLabel('执行方式', {exact: true});
   try {
-    if (code === 'INVALID_INPUT') {
-      // The Task accepts 6,000 characters; the frozen command exceeds the 16,000-byte limit.
-      await page.getByRole('button', {name: '编辑输入', exact: true}).click();
-      await page.getByLabel('检查命令（仅保存）', {exact: true}).fill('验'.repeat(6000));
-      await page.getByRole('button', {name: '保存修改', exact: true}).click();
-      await expect(page.getByText('修改已保存', {exact: true})).toBeVisible();
-    }
-    await f.choice.check();
+    await expect(f.choice).toHaveCount(0);
     if (afterUnknownStart) {
       await f.start.click();
       await expect(page.getByRole('alert').filter({hasText: 'fixture start response unavailable'})).toBeVisible();
-      await expect(f.choice).toBeDisabled();
+      await expect(page.getByLabel('执行方式',{exact:true})).toBeDisabled();
     }
     let rejectedBody;
     await page.route(`**/api/tasks/${alpha.id}/runs`, async route => {
@@ -255,7 +239,7 @@ for (const [scenario, afterUnknownStart, status, code] of [
     await mode.selectOption('mock');
     await expect(page.getByRole('button', {name: '开始演示', exact: true})).toBeEnabled();
     await mode.selectOption('real');
-    await expect(f.choice).not.toBeChecked();
+    await expect(f.choice).toHaveCount(0);
     await f.start.click();
     await expect(page.getByTestId('run-id')).toHaveText(afterUnknownStart ? 'fixture-start-2' : 'fixture-start-1');
     const nextBody = f.requests.at(-1);

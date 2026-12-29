@@ -1,3 +1,4 @@
+import { chooseFolder } from './choose-folder.mjs';
 import { test as base, expect } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -165,8 +166,8 @@ test('back from a project draft retains the exact older attempt or the archive',
   await expect(link('查看最新版本')).toBeVisible();
   const earlier = page.url();
   await link('新工作').click();
-  await button('添加工作目录').click();
-  await expect(page.getByLabel('工作目录 1', { exact: true })).toBeVisible();
+  await chooseFolder(page, 'C:/fixture/a');
+  await expect(page.getByLabel('执行位置')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.reload();
   await page.goBack();
@@ -175,7 +176,7 @@ test('back from a project draft retains the exact older attempt or the archive',
   await expect(button('确认演示')).toHaveCount(0);
   await link('已归档').click();
   await link('新工作').click();
-  await expect(page.getByLabel('工作目录 1', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('执行位置')).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { name: '已归档' })).toBeVisible();
 });
@@ -241,7 +242,7 @@ test('quick find opens archived work by title and status without reading every r
   await expect(page.getByRole('heading', { name: '准备社区春季郊游' })).toBeVisible();
 });
 
-test('active and actionable work stay in view and arrow navigation keeps the query editable', async ({
+test('sidebar stays in creation order while search prioritizes active work and keeps the query editable', async ({
   page,
 }, info) => {
   const works = Array.from({ length: 20 }, (_, i) => ({
@@ -249,6 +250,7 @@ test('active and actionable work stay in view and arrow navigation keeps the que
     latestRunId: 'run-' + i,
     title: '导览手册 ' + (i + 1),
     state: i === 13 ? 'running' : i === 15 ? 'ready' : i === 17 ? 'failed' : 'accepted',
+    createdAt: new Date(Date.UTC(2026,0,1,0,0,20-i)).toISOString(),
     updatedAt: '2026-01-01T01:00:00Z',
     mode: 'demo',
     archivedAt: i === 19 ? '2026-01-01T02:00:00Z' : null,
@@ -268,8 +270,9 @@ test('active and actionable work stay in view and arrow navigation keeps the que
   await page.reload();
   const records = page.getByRole('navigation', { name: '工作记录' });
   for (const state of ['进行中', '未确认', '执行失败']) {
-    await expect(records.getByText(state)).toBeInViewport();
+    await expect(records.getByText(state)).toBeVisible();
   }
+  await expect(records.getByRole('link').first()).toContainText('导览手册 1');
   await expect(records.getByRole('link', { name: /导览手册 16/ })).toContainText('未确认');
   await expect(records.getByRole('link', { name: /东馆 👩‍💻/ })).toBeInViewport();
   await expect(records.getByRole('link', { name: /西馆 👩‍💻/ })).toBeInViewport();

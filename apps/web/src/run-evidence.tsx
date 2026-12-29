@@ -63,6 +63,11 @@ export function VerificationSummary({run, evidence, stale, main}: {
   const frozen = run.input_snapshot.verification;
   if (!frozen) return <p className="hint">{run.execution_mode === 'mock' ? '演示没有真实验证结果。' : '本次未选择验证。'}</p>;
   const result = evidence?.verification;
+  if (run.input_snapshot.task.workspace_mode === 'worktree' && !run.input_snapshot.verification_selection?.verify)
+    return <p className="hint" data-testid={main ? 'verification-result' : undefined}>
+      {stale ? '暂时无法核对文件版本。' : !result ? '正在核对交付文件。' : result.outcome !== 'passed' ? '文件清单核对未完成。' : result.version_match === 'match' ? '交付文件版本一致。' : '交付文件版本不一致。'}
+      任务检查情况请查看执行输出。
+    </p>;
   return <>
     <p className="evidence-input">本次命令 <code>{frozen.requested_command}</code></p>
     {stale && <p className="warning">验证证据暂不可更新，当前结果无法确认。</p>}
@@ -153,7 +158,7 @@ export function StageInspection({phase, run, evidence, stale, context, reviewUna
   return <section aria-label="阶段检查" className="stage-inspection">
     <h3>{phaseLabels[phase]} · 阶段检查</h3>
     {phase === 'prepare' && <>
-      <p>{task.goal}</p><ul>{task.definition_of_done.map((item, i) => <li key={i}>{item}</li>)}</ul>
+      <p>{task.goal}</p><ul>{task.definition_of_done?.map((item, i) => <li key={i}>{item}</li>)}</ul>
       <p className="evidence-input">本次项目目录 <code>{task.repository_path}</code> · 第 {task.revision} 版要求</p>
       {execution?.base_revision && <p className="evidence-input">基线 <code>{execution.base_revision}</code></p>}
     </>}

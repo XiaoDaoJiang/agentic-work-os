@@ -28,7 +28,11 @@ export class MockExecutor implements MockExecution {
             run.scenario === 'failure' ? 'mock_failure' : 'mock_scenario_cancel');
           this.stop(run.id); return;
         }
-        if (step === 4) this.store.appendProgress(run.id, 'test', 'test：Verification 草稿只保存、不执行；没有验证结果。');
+        if (step === 4 && !run.input_snapshot.task.work && run.input_snapshot.task.workspace_mode === 'local') {
+          this.store.finishRun(run.id, 'succeeded', 'agent', 'mock_success');
+          this.stop(run.id); return;
+        }
+        if (step === 4) this.store.appendProgress(run.id, 'test', 'test：演示未运行实际检查。');
         if (step === 5) this.store.appendProgress(run.id, 'review', 'review：真实 Accept / Delivery 关闭；未生成 Diff 或 Change Package。');
         if (step === 6) {
           this.store.finishRun(run.id, 'succeeded', 'complete', 'mock_success'); this.stop(run.id); return;

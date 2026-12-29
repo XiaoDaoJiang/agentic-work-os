@@ -188,7 +188,8 @@ ul {
 .find-trigger span:nth-of-type(2) {
   display: none;
 }
-.work-finder {
+.work-finder,
+.folder-dialog {
   width: min(540px, calc(100% - 24px));
   max-width: none;
   padding: 0;
@@ -490,6 +491,9 @@ kbd {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.mode-note[hidden] {
+  display: none;
 }
 .mode-note {
   display: flex;
@@ -1862,8 +1866,34 @@ kbd {
   color: var(--muted);
 }
 .compose-inputs .material-picker {
-  margin: 0;
+  display: contents;
 }
+.material-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.compose-inputs .material-list {
+  order: -1;
+  flex-basis: 100%;
+  margin-bottom: 4px;
+}
+.compose-inputs .material-status,
+.compose-inputs [role='alert'] {
+  order: 2;
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.compose-inputs .material-status:empty {
+  display: none;
+}
+.compose-inputs .material-picker [role='alert'] {
+  color: var(--warning);
+}
+
 .folder-action {
   min-height: 32px;
   display: inline-flex;
@@ -1877,118 +1907,155 @@ kbd {
 .compose-inputs small {
   font-size: 12px;
 }
-.project-input {
-  min-width: 0;
-  border: 0;
-  margin: 5px 12px;
-  background: var(--rail);
-  border-radius: 10px;
-  padding: 12px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 10px;
-  color: var(--soft-ink);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.project-location,
-.project-input p,
-.project-verify,
-.project-input details[open] {
-  grid-column: 1 / -1;
-}
-.project-location {
-  display: grid;
+.workspace-choice {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-.project-location input,
-.project-input :is(input:not([type='checkbox']), textarea) {
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--field-line);
-  border-radius: 6px;
-  padding: 8px 10px;
-  width: 100%;
-  min-width: 0;
-}
-.project-input details label {
-  display: grid;
   gap: 4px;
-  margin-top: 12px;
-}
-.project-input textarea {
-  resize: vertical;
-}
-.project-input details,
-.project-verify {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.project-input .field-error {
-  color: var(--danger);
-}
-.project-save {
-  grid-column: 2;
-  justify-self: end;
-}
-@media (max-width: 560px) {
-  .project-input {
-    margin-inline: 8px;
-    padding: 10px;
-  }
-  .project-input summary,
-  .project-input button {
-    min-height: 32px;
-  }
-  .project-input details {
-    grid-column: 1 / -1;
-  }
-  .project-input:not(:has(details[open])) .project-save {
-    grid-row: 2;
-  }
-  .project-input:not(:has(details[open])) details {
-    grid-column: 1;
-  }
-}
-
-.work-directories {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  border: 0;
-  border-top: 1px solid var(--line);
-  padding: 12px 0 4px;
-  margin: 6px 18px;
-  gap: 7px;
-  min-width: 0;
-  color: var(--soft-ink);
-  font-size: 13px;
-}
-.work-directories small {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.directory-actions {
-  display: flex;
-  gap: 6px 18px;
-  align-items: center;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
-.directory-actions label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+.workspace-choice select {
+  width: auto;
+  max-width: 100%;
+  padding: 5px 8px;
+  font-size: 13px;
+  min-height: 32px;
+  color: var(--soft-ink);
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 8px;
   cursor: pointer;
 }
-.directory-actions input {
-  margin: 0;
+.workspace-choice select:hover {
+  border-color: var(--accent);
 }
-.directory-actions button,
-.remove-path {
+.quick-save {
+  margin-left: auto;
   min-height: 32px;
+  font-size: 13px;
+}
+.folder-action {
+  max-width: min(250px, 75%);
+  min-width: 0;
+}
+.folder-action:only-child {
+  max-width: 100%;
+}
+.folder-action span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-action svg {
+  flex: none;
+}
+.folder-dialog {
+  margin: auto;
+  max-height: calc(100dvh - 24px);
+  padding: clamp(12px, 4vw, 20px);
+}
+.folder-dialog header,
+.folder-dialog form,
+.folder-dialog footer,
+.folder-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.folder-dialog header {
+  justify-content: space-between;
+  min-height: 32px;
+  margin-bottom: 12px;
+}
+.folder-dialog h2 {
+  font-size: 17px;
+}
+.folder-dialog select {
+  width: 116px;
+  border: none;
+  background: var(--paper);
+  color: var(--accent);
+  padding: 6px;
+}
+.folder-dialog input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  border-radius: 7px;
+  border: 1px solid var(--field-line);
+  padding: 6px 10px;
+  background: var(--page);
+}
+.folder-list {
+  height: clamp(120px, 38dvh, 300px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 14px 0;
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+}
+.folder-list p,
+.folder-list [role='alert'] {
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  padding: 12px 0;
+}
+.folder-list [role='alert'] p {
+  color: var(--danger);
+}
+.folder-entry {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.folder-entry:hover,
+.folder-entry:focus-visible {
+  background: var(--accent-tint);
+  outline-offset: -2px;
+}
+.folder-entry .symbol {
+  color: var(--accent);
+}
+.folder-entry::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-top: 1px solid var(--muted);
+  border-right: 1px solid var(--muted);
+  transform: rotate(45deg);
+  margin-left: auto;
+}
+.folder-dialog footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.folder-dialog footer span {
+  flex: 1 1 120px;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--soft-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 400px) {
+  .folder-dialog footer span {
+    flex-basis: 100%;
+    min-height: 1.5em;
+  }
+}
+.workspace-choice .remove-path {
+  font-size: 18px;
+  padding: 4px 8px;
+  color: var(--muted);
 }
 
 .directory-group {

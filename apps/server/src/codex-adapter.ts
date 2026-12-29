@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const codexProfile = {
-  id: 'windows-processkit-codex-app-server',
+  id: 'node-process-codex-app-server',
   available: false,
   reason: 'G1 尚未完成。仅允许在一次性仓库中运行诊断；真实任务启动保持关闭。',
 } as const;

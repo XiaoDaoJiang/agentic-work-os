@@ -35,7 +35,6 @@ import {
   Icon,
   Sidebar,
   WorkView,
-  activeProject,
   sampleFor,
   workTitle,
   type Draft,
@@ -103,11 +102,8 @@ function draftShape(value: unknown): value is Draft {
       (object(value.project) &&
         Array.isArray(value.directories) &&
         value.directories.length === 1 &&
-        typeof value.project.criteria === 'string' &&
-        typeof value.project.command === 'string' &&
-        (value.project.paused === undefined || value.project.paused === true) &&
-        (value.project.requestId === undefined || typeof value.project.requestId === 'string') &&
-        typeof value.project.timeout === 'string')) &&
+        (value.project.location === 'local' || value.project.location === 'worktree') &&
+        (value.project.requestId === undefined || typeof value.project.requestId === 'string'))) &&
     (value.editedId === undefined || typeof value.editedId === 'string') &&
     (value.exampleId === undefined || typeof value.exampleId === 'string') &&
     (value.previous === undefined || typeof value.previous === 'string')
@@ -238,7 +234,7 @@ function App() {
     validPracticeDrafts,
   );
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
-  const project = activeProject(draft);
+  const project = draft.project;
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
   const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
@@ -301,6 +297,12 @@ function App() {
       if (files.length) next[materialKey] = files;
       else delete next[materialKey];
       setFileDrafts(next);
+      if (
+        materialKey === 'create' &&
+        project?.requestId &&
+        JSON.stringify(files) !== JSON.stringify(fileDrafts.create)
+      )
+        setDraft({ ...draft, project: { location: project.location } });
     },
   };
   const listed = list?.works.find((work) => work.id === workId);
@@ -413,7 +415,7 @@ function App() {
     ).stop;
   }, [route, refresh]);
 
-  async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save', verify: boolean) {
+  async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save') {
     if (inFlight.current || !project) return;
     const requestId = project.requestId ?? crypto.randomUUID();
     setDraft({ ...draft, project: { ...project, requestId } });
@@ -422,14 +424,20 @@ function App() {
     setPending('project');
     setActionError('');
     try {
-      const task = await post<CodeTask>('/api/tasks', { ...data, request_id: requestId });
+      const files = fileDrafts.create;
+      const task = await post<CodeTask>('/api/tasks', {
+        ...data,
+        request_id: requestId,
+        materials: materialPayload(files),
+      });
+      if (files) materials.select([]);
       setDraft({ instruction: draft.previous ?? '' });
       if (destination !== navigation.current || mode === 'save') {
         projects.savedTask(task);
         if (destination === navigation.current && projects.navigation.navigate(task.id))
           setFeedback('草稿已保存');
       } else {
-        await projects.startCreated(task, mode, verify, requestId);
+        await projects.startCreated(task, mode, requestId);
       }
     } catch (error) {
       if (destination === navigation.current)
@@ -775,8 +783,7 @@ function App() {
             ? undefined
             : (path) => {
                 if (!navigate('/')) return;
-                const paths = draft.directories?.filter((d) => d.trim()) ?? [];
-                setDraft({ ...draft, directories: [...new Set([...paths, path])], project: undefined });
+                setDraft({ ...draft, directories: [path], project: undefined });
               }
         }
       />
@@ -893,12 +900,6 @@ function App() {
             <Composer
               practice={practice}
               list={list}
-              directories={[
-                ...new Set([
-                  ...projects.tasks.map((t) => t.repository_path),
-                  ...[...organization.index.values()].flatMap((o) => o.directories),
-                ]),
-              ]}
               onProject={createProject}
               projectReady={
                 projects.resourcesReady &&
@@ -906,7 +907,12 @@ function App() {
                 !projects.activity?.lock &&
                 !projects.runs.some((r) => r.state === 'running')
               }
-              projectEnabled={!!session && projects.capabilities.real_execution}
+              projectEnabled={
+                !!session &&
+                projects.capabilities.real_execution &&
+                !!project?.location &&
+                !!projects.capabilities.workspace_modes?.includes(project.location)
+              }
               available={available}
               executionReady={!!session?.real_execution}
               onRecheck={() => {

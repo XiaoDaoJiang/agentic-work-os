@@ -243,6 +243,11 @@ CREATE TABLE work_practice_feedback(
   run_id TEXT PRIMARY KEY REFERENCES runs(id),
   rating TEXT NOT NULL CHECK(rating IN ('helpful','neutral','harmful'))
 ) STRICT;
+` }, {version:12,name:'project_materials',sql:`
+CREATE TABLE project_materials(
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  files_json TEXT NOT NULL
+) STRICT;
 ` }];
 
 export function migrate(db: DatabaseSync): void {

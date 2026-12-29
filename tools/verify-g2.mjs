@@ -9,7 +9,7 @@ import {setupVerificationFixture,waitForFixture as wait,boundedFixture as bounde
 import {Store} from '../apps/server/dist/store.js';
 import {RealExecutor} from '../apps/server/dist/real-executor.js';
 import {createApplication} from '../apps/server/dist/app.js';
-import {executionIdentity,readExecutionProfile,sha256File,verificationShell,g2Cases} from '../apps/server/dist/execution-profile.js';
+import {executionIdentity,readExecutionProfile,sha256File,verificationProgram,g2Cases} from '../apps/server/dist/execution-profile.js';
 
 const identity=()=>createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex');
 const profile=helper=>({executable:process.execPath,helper,helper_revision:sha256File(helper),model:'fixture',codex_version:'native-fixture',evidence_path:'',source_identity:identity()});
@@ -17,11 +17,23 @@ const counts=(store,id)=>Object.fromEntries(['artifacts','run_logs','stage_outpu
 const request=(context,decision='accept')=>({request_id:randomUUID(),decision,package_id:context.package.id,package_sha256:context.package.sha256,note:'fixture decision'});
 
 export async function verifyG2({helper,evidence,g1EvidencePath}) {
- assert.equal(process.platform,'win32');const initialIdentity=identity();
+ const initialIdentity=identity();
  const root=mkdtempSync(join(tmpdir(),'workos-g1-review-'));mkdirSync(evidence,{recursive:true});writeFileSync(join(root,'.g1-disposable-fixture'),'diagnostic-only\n');
  const cases={};const pass=name=>{cases[name]='passed';writeFileSync(join(evidence,'progress.json'),JSON.stringify({root,cases},null,2));console.log(`PASS G2 ${name}`);};
- const setup=async(name,command="[Console]::WriteLine('verified')",options={})=>setupVerificationFixture(join(root,name),helper,command,{review:true,...options});
- const f=await setup('normal',"[Console]::WriteLine('sealed stdout'); [Console]::Error.WriteLine('sealed stderr')");
+ const setup=async(name,command=`node -e "console.log('verified')"`,options={})=>setupVerificationFixture(join(root,name),helper,command,{review:true,...options});
+ const linked = await setup('linked', undefined, {managedWorkspace:true,worktree:true});
+ try {
+  linked.executor.launch(linked.run);
+  await wait(()=>linked.store.getRun(linked.run.id).state!=='running',linked.pipelineBudget,'Worktree delivery');
+  assert.equal(linked.store.getRun(linked.run.id).state,'waiting_review');
+  const context=await linked.executor.reviewContext(linked.run.id);
+  await linked.executor.review(linked.run.id,request(context));
+  const delivered=await linked.executor.delivery(linked.run.id,true);
+  assert.equal(delivered.package.sha256,context.package.sha256);
+  assert.ok(existsSync(join(linked.workspace+'.recovery','agent-result.txt')));
+  pass('worktree-delivery');
+ } finally {await linked.executor.close();linked.store.close();}
+ const f=await setup('normal',`node -e "console.log('sealed stdout'); console.error('sealed stderr')"`);
  try {
   f.executor.launch(f.run);await wait(()=>f.store.getRun(f.run.id).state!=='running',f.pipelineBudget,'G2 normal pipeline');assert.equal(f.store.getRun(f.run.id).state,'waiting_review');
   const context=await f.executor.reviewContext(f.run.id);assert.deepEqual(context.blockers,[]);assert.equal(context.artifacts.length,4);
@@ -37,7 +49,7 @@ export async function verifyG2({helper,evidence,g1EvidencePath}) {
   writeFileSync(join(evidence,'accepted.json'),JSON.stringify({run:f.store.getRun(f.run.id),review:await f.executor.reviewContext(f.run.id),business_counts:before},null,2));
  }finally{await f.executor.close();f.store.close();}
  for(const scenario of ['nonzero','timeout','drift','restart','gate-off','cancel']) {
-  const command=scenario==='nonzero'?"node -e \"process.exit(7)\"":scenario==='timeout'?"node -e \"setInterval(()=>{},1000)\"":scenario==='drift'?"[System.IO.File]::WriteAllText('changed-by-test.txt','changed')":"[Console]::WriteLine('verified')";
+  const command=scenario==='nonzero'?"node -e \"process.exit(7)\"":scenario==='timeout'?"node -e \"setInterval(()=>{},1000)\"":scenario==='drift'?`node -e "require('node:fs').writeFileSync('changed-by-test.txt','changed')"`:`node -e "console.log('verified')"`;
   const next=await setup(scenario,command,{review:scenario!=='gate-off',timeout:scenario==='timeout'?1:10});
   try {
    if(scenario==='cancel'){const seal=next.executor.sealReview.bind(next.executor);next.executor.sealReview=(...args)=>{next.executor.cancel(next.run.id);return seal(...args);};}
@@ -70,7 +82,7 @@ export async function verifyG2({helper,evidence,g1EvidencePath}) {
   await wait(()=>{try{process.kill(worker.pid,0);return false;}catch(error){if(error.code==='ESRCH')return true;throw error;}},fixtureLimits.processClose,'review worker stop');
   const store=new Store(join(root,'owner','state.sqlite'));try{assert.equal(store.recoverInterrupted(),0);assert.equal(store.getRun(details.id).state,'waiting_review');assert.ok(store.resourceLock());assert.throws(()=>store.reservePreparation(details.task,'blocked-owner'),/资源/);const executor=new RealExecutor(store,join(root,'owner','runs'),profile(helper),undefined,identity);const context=await executor.reviewContext(details.id);await executor.review(details.id,request(context,'reject'));assert.equal(store.getTask(details.task).state,'blocked');assert.ok(store.resourceLock());await executor.close();writeFileSync(join(evidence,'owner-loss.json'),JSON.stringify({run:store.getRun(details.id),lock:store.resourceLock(),worker_stopped:true},null,2));}finally{store.close();}pass('check-owner-loss');
  }finally{if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await bounded(new Promise(resolveClose=>child.once('close',resolveClose)),fixtureLimits.processClose,'owned fixture cleanup');}}
- for(const [name,files] of [['decision-atomicity',['apps/server/test/review-store.test.mjs']],['artifact-crash-recovery',['experiments/milestone-0/test/artifact-crash-worker.test.mjs']],['ignored-tracked-package',['experiments/milestone-0/test/ignored-tracked-package.test.mjs']],['delivery-recovery',['tools/test-review-recovery.mjs']],['review-boundary-failures',['tools/test-review-boundaries.mjs']]]) {
+ for(const [name,files] of [['decision-atomicity',['apps/server/test/review-store.test.mjs']],['artifact-crash-recovery',['apps/server/test/artifact-crash-worker.test.mjs']],['ignored-tracked-package',['apps/server/test/ignored-tracked-package.test.mjs']],['delivery-recovery',['tools/test-review-recovery.mjs']],['review-boundary-failures',['tools/test-review-boundaries.mjs']]]) {
   const timeout=name==='delivery-recovery'?fixtureSuiteBudget({pipelines:1,checks:4}):name==='review-boundary-failures'?fixtureSuiteBudget({pipelines:2,checks:4}):120000;
   const result=spawnSync(process.execPath,['--test',...files],{encoding:'utf8',windowsHide:true,timeout});writeFileSync(join(evidence,`${name}.txt`),`Parent budget: ${timeout}ms\n`+result.stdout+'\n'+result.stderr+(result.error?'\n'+result.error.stack:''));assert.equal(result.status,0,result.error?.message??result.stderr);pass(name);
  }
@@ -79,14 +91,14 @@ export async function verifyG2({helper,evidence,g1EvidencePath}) {
  const metadata=g1?JSON.parse(readFileSync(g1.evidence_path,'utf8')):{};
  const gitVersion=spawnSync('git',['--version'],{encoding:'utf8',windowsHide:true,timeout:5000});assert.equal(gitVersion.status,0);
  const code=spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true,timeout:5000});assert.equal(code.status,0);
- const manifest={code_sha:code.stdout.trim(),git_version:gitVersion.stdout.trim(),codex_version:g1?.codex_version??'fixture',g1_evidence_path:g1?.evidence_path??null,g1_code_sha:metadata.code_sha??null,schema:'fmvp-g2-v1',activation:g1?'passed':'diagnostic_only',source_identity:initialIdentity,platform:'win32/x64',node:process.version,node_executable:realpathSync(process.execPath),node_executable_sha256:sha256File(process.execPath),os_release:release(),model:g1?.model??'fixture',executable_sha256:g1?sha256File(g1.executable):null,helper_sha256:sha256File(helper),verification_shell_sha256:sha256File(verificationShell()),cases,root};
+ const manifest={code_sha:code.stdout.trim(),git_version:gitVersion.stdout.trim(),codex_version:g1?.codex_version??'fixture',g1_evidence_path:g1?.evidence_path??null,g1_code_sha:metadata.code_sha??null,schema:'fmvp-g2-v1',activation:g1?'passed':'diagnostic_only',source_identity:initialIdentity,platform:`${process.platform}/${process.arch}`,node:process.version,node_executable:realpathSync(process.execPath),node_executable_sha256:sha256File(process.execPath),os_release:release(),model:g1?.model??'fixture',executable_sha256:g1?sha256File(g1.executable):null,helper_sha256:sha256File(helper),verification_program:verificationProgram(),verification_program_sha256:sha256File(verificationProgram()),cases,root};
  writeFileSync(join(evidence,'g2.json'),JSON.stringify(manifest,null,2));return manifest;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+if(process.argv[1] && existsSync(process.argv[1]) && import.meta.url===pathToFileURL(realpathSync(process.argv[1])).href) {
 if(process.argv[2]==='--review-owner') {
- const root=process.argv[3],helper=process.argv[4],f=await setupVerificationFixture(root,helper,"[Console]::WriteLine('verified')",{review:true});f.executor.launch(f.run);await wait(()=>f.store.getRun(f.run.id).state==='waiting_review',f.pipelineBudget,'review owner pipeline');
+ const root=process.argv[3],helper=process.argv[4],f=await setupVerificationFixture(root,helper,`node -e "console.log('verified')"`,{review:true});f.executor.launch(f.run);await wait(()=>f.store.getRun(f.run.id).state==='waiting_review',f.pipelineBudget,'review owner pipeline');
  const native=f.executor.executeBoundary.bind(f.executor);f.executor.executeBoundary=(run,command)=>{if(command.check){const marker=join(command.check.directory,'started.json');process.send({id:run.id,task:run.task_id,marker});return native(run,{...command,argv:['-e',`require('node:fs').writeFileSync(${JSON.stringify(marker)},JSON.stringify({pid:process.pid}));setInterval(()=>{},1000)`]});}return native(run,command);};
  const context=await f.executor.reviewContext(f.run.id);await f.executor.review(f.run.id,request(context));
-}else{await verifyG2({helper:resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe'),evidence:resolve(process.argv[2]??'verification-output/fmvp-04/g2-development'),g1EvidencePath:process.argv[3]});}
+}else{await verifyG2({helper:resolve('tools/node-runner.mjs'),evidence:resolve(process.argv[2]??'verification-output/fmvp-04/g2-development'),g1EvidencePath:process.argv[3]});}
 
 }

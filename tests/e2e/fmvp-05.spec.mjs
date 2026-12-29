@@ -433,7 +433,9 @@ test('UI injection: frozen input, hash selection and keyboard editing stay stabl
   await expect.poll(()=>page.getByLabel('目标',{exact:true}).inputValue()).toBe('未保存的编辑');
   await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(4);await expect(page.getByLabel('目标',{exact:true})).toBeFocused();
   await expect(frozen).not.toContainText('未保存的编辑');
-  const save=page.getByRole('button',{name:'保存修改',exact:true});for(let index=0;index<5;index++)await page.keyboard.press('Tab');await expect(save).toBeFocused();await page.keyboard.press('Enter');
+  const save=page.getByRole('button',{name:'保存修改',exact:true});await page.keyboard.press('Tab');
+  await expect(page.getByRole('button',{name:'更换工作目录'})).toBeFocused();
+  await page.keyboard.press('Tab');await expect(save).toBeFocused();await page.keyboard.press('Enter');
   await expect(page.getByText('修改已保存',{exact:true})).toBeVisible();expect(state.writes).toBe(1);
   await page.evaluate(()=>{location.hash='task=task-ui&run=run-second';});
   await expect(frozen).toContainText('第二次冻结目标标准');

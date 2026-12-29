@@ -2,9 +2,9 @@ import {readFileSync,writeFileSync,existsSync,realpathSync} from 'node:fs';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {validateChangePackageBytes} from '../experiments/milestone-0/src/change-package.mjs';
-import {replayChangePackage} from '../experiments/milestone-0/src/change-package-replay.mjs';
-import {captureWorkspaceVersion} from '../experiments/milestone-0/src/git-result-tree.mjs';
+import {validateChangePackageBytes} from '../apps/server/runtime/change-package.mjs';
+import {replayChangePackage} from '../apps/server/runtime/change-package-replay.mjs';
+import {captureWorkspaceVersion} from '../apps/server/runtime/git-result-tree.mjs';
 
 const request=JSON.parse(readFileSync(process.argv[2],'utf8'));
 const directory=realpathSync(process.cwd());

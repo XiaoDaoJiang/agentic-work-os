@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 function readFile(text: string) {
   const header = text.split('\n', 1)[0]?.replace(/\r$/, '') ?? '';

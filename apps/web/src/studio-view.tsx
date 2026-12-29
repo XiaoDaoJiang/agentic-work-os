@@ -13,6 +13,7 @@ import type {
   WorkState,
 } from '../../server/src/work-contract';
 import { ApiError, parseTaskInput, type TaskInput } from '../../server/src/contracts';
+import { FolderButton, WorkspaceSelect } from './studio-folder';
 import { Appearance, Brand } from './appearance';
 import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
@@ -318,37 +319,47 @@ function FindWork({
   const words = term?.split(/\s+/);
   const needsAttention = (work: RecordSummary) => workGroup(work) === '需处理' || !!work.pendingRequests;
   const attention = works?.filter(needsAttention).length ?? 0;
+  function searchRank(work: RecordSummary) {
+    if (work.id === current) return 0;
+    const group = workGroup(work);
+    return group === '进行中' ? 1 : group === '需处理' ? 2 : 3;
+  }
   const matches = words
-    ? works?.flatMap((work) => {
-        if (filter !== '全部' && !(filter === '需处理' ? needsAttention(work) : workGroup(work) === filter))
-          return [];
-        if (!words[0]) return [{ work, href: recordHref(work), revision: undefined }];
-        const org = index.get(work.id);
-        const text = [
-          work.title.normalize(),
-          org?.project,
-          ...(org?.tags ?? []),
-          ...(org?.directories ?? []),
-          pathOf(work.id, index, titles),
-          work.distinction,
-          'directory' in work ? work.directory : '',
-          recordLabel(work),
-          pendingLabel(work),
-          work.state === 'ready' && work.mode ? decisionPrompt(work.mode) : '',
-          !work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex',
-          work.archivedAt ? '已归档' : '',
-        ]
-          .join(' ')
-          .normalize()
-          .toLowerCase();
-        const missing = words.filter((word) => !text.includes(word) && !hits?.goals[work.id]?.includes(word));
-        const revision = missing.length
-          ? hits?.revisions[work.id]?.find((r) => missing.every((word) => r.words.includes(word)))
-          : undefined;
-        if (missing.length && !revision) return [];
-        const href = revision ? workHref(work.id, revision.runId) : recordHref(work);
-        return [{ work, href, revision }];
-      })
+    ? works
+        ?.slice()
+        .sort((a, b) => searchRank(a) - searchRank(b) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+        .flatMap((work) => {
+          if (filter !== '全部' && !(filter === '需处理' ? needsAttention(work) : workGroup(work) === filter))
+            return [];
+          if (!words[0]) return [{ work, href: recordHref(work), revision: undefined }];
+          const org = index.get(work.id);
+          const text = [
+            work.title.normalize(),
+            org?.project,
+            ...(org?.tags ?? []),
+            ...(org?.directories ?? []),
+            pathOf(work.id, index, titles),
+            work.distinction,
+            'directory' in work ? work.directory : '',
+            recordLabel(work),
+            pendingLabel(work),
+            work.state === 'ready' && work.mode ? decisionPrompt(work.mode) : '',
+            !work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex',
+            work.archivedAt ? '已归档' : '',
+          ]
+            .join(' ')
+            .normalize()
+            .toLowerCase();
+          const missing = words.filter(
+            (word) => !text.includes(word) && !hits?.goals[work.id]?.includes(word),
+          );
+          const revision = missing.length
+            ? hits?.revisions[work.id]?.find((r) => missing.every((word) => r.words.includes(word)))
+            : undefined;
+          if (missing.length && !revision) return [];
+          const href = revision ? workHref(work.id, revision.runId) : recordHref(work);
+          return [{ work, href, revision }];
+        })
     : undefined;
   const active = choice ? matches?.find((match) => match.work.id === choice) : matches?.[0];
   const activeId = active && 'result-' + active.work.id;
@@ -520,18 +531,10 @@ export const Sidebar = memo(function Sidebar({
 }) {
   const selectedId = route.selection.taskId || route.workId;
   const records = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (records.current) records.current.scrollTop = 0;
-  }, [selectedId]);
-  function rank(work: RecordSummary) {
-    if (work.id === selectedId) return 0;
-    const group = workGroup(work);
-    return group === '进行中' ? 1 : group === '需处理' ? 2 : 3;
-  }
-  const ordered = (list || projects.length ? [...(list?.works ?? []), ...projects] : undefined)?.sort(
-    (a, b) => rank(a) - rank(b) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
-  );
-  const works = ordered?.filter((work) => !work.archivedAt) ?? [];
+  const entries = list || projects.length ? [...(list?.works ?? []), ...projects] : undefined;
+  const works = (entries ?? [])
+    .filter((work) => !work.archivedAt)
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || a.id.localeCompare(b.id));
   const [choice, setGroup] = useState<Group>();
   const [closedFolders, setClosedFolders] = useState(new Set<string>());
   function toggleFolder(label: string) {
@@ -549,7 +552,7 @@ export const Sidebar = memo(function Sidebar({
   if (selectedId && folds.at !== selectedId) {
     for (const id of ancestors(selectedId, index)) collapsed.delete(id);
   }
-  const titles = new Map((ordered ?? []).map((w) => [w.id, workTitle(w.title)]));
+  const titles = new Map((entries ?? []).map((w) => [w.id, workTitle(w.title)]));
   const names = new Map(namedRecords(works).map(({ work, name }) => [work.id, name]));
   const buckets = arrange(works, index, group, collapsed, (w) => recordLabel(w));
   useEffect(() => {
@@ -576,7 +579,7 @@ export const Sidebar = memo(function Sidebar({
             <Icon name="archive" />
             已归档
           </Link>
-          <FindWork works={ordered} current={selectedId} navigate={navigate} index={index} titles={titles} />
+          <FindWork works={entries} current={selectedId} navigate={navigate} index={index} titles={titles} />
         </nav>
       </div>
       <nav ref={records} className="rail-records" aria-label="工作记录">
@@ -665,6 +668,9 @@ export const Sidebar = memo(function Sidebar({
                           {work.distinction}
                         </span>
                       )}
+                      {'directory' in work && work.location && (
+                        <span>{work.location === 'local' ? 'Local' : 'Worktree'}</span>
+                      )}
                       {work.mode === 'codex'
                         ? '本机 Codex'
                         : work.mode && work.state !== 'accepted' && work.state !== 'finished' && '演示'}
@@ -730,17 +736,12 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
   );
 }
 
-type ProjectDraft = { criteria: string; command: string; timeout: string; paused?: true; requestId?: string };
-const emptyProject: ProjectDraft = { criteria: '', command: '', timeout: '60' };
+type ProjectDraft = { location: NonNullable<TaskInput['workspace_mode']>; requestId?: string };
 export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories'> & {
   previous?: string;
   editedId?: string;
   project?: ProjectDraft;
 };
-
-export function activeProject(draft: Draft) {
-  return draft.project?.paused ? undefined : draft.project;
-}
 
 export function sampleFor(draft: Draft, list?: WorkList) {
   const editedSample = list?.examples.find((item) => item.id === draft.editedId);
@@ -749,7 +750,6 @@ export function sampleFor(draft: Draft, list?: WorkList) {
 }
 
 export function Composer({
-  directories,
   projectEnabled,
   projectReady,
   onProject,
@@ -781,71 +781,46 @@ export function Composer({
   recovery: ReactNode;
   materials: MaterialDraft;
   navigate: Navigate;
-  directories: string[];
   projectEnabled: boolean;
   projectReady: boolean;
-  onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock', verify: boolean) => void;
+  onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock') => void;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
   const { instruction, exampleId, previous } = draft;
-  const project = activeProject(draft);
+  const project = draft.project;
   const folders = draft.directories ?? [];
   const selected = folders.map((path) => path.trim()).filter(Boolean);
-  const [verify, setVerify] = useState(false);
-  const enteringFirstPath = useRef(false);
-  function setFolders(next: string[]) {
+  function selectFolder(path?: string) {
+    if (pending || (path && path === folders[0])) return;
     setIssue(undefined);
-    setVerify(false);
-    onDraft({
-      ...draft,
-      directories: next.length ? next : undefined,
-      project:
-        next.length === 1 && (enteringFirstPath.current || next[0]?.trim() === folders[0]?.trim())
-          ? draft.project
-          : next.length === 1 && project
-            ? emptyProject
-            : undefined,
-    });
+    onDraft({ ...draft, directories: path ? [path] : undefined, project: undefined });
+    input.current?.focus();
   }
   const [issue, setIssue] = useState<{ field: string; message: string }>();
   const enabled = project ? projectEnabled : available;
   function changeProject(next: ProjectDraft) {
     setIssue(undefined);
-    setVerify(false);
     onDraft({ ...draft, project: { ...next, requestId: undefined } });
   }
   function saveProject(saveOnly: boolean) {
-    if (!project || pending) return;
-    const criteria = project.criteria
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    if (!project?.location || pending || selection.incomplete) return;
     try {
       const data = parseTaskInput({
         goal: instruction.trim(),
+        workspace_mode: project.location,
         repository_path: selected[0] ?? '',
-        definition_of_done: criteria.length ? criteria : ['按工作目标核对改动。'],
-        verification_draft: { command: project.command.trim(), timeout_seconds: Number(project.timeout) },
       });
       setIssue(undefined);
-      onProject(
-        data,
-        saveOnly ? 'save' : mode === 'demo' ? 'mock' : 'real',
-        !saveOnly && mode === 'codex' && verify && !!data.verification_draft.command,
-      );
+      onProject(data, saveOnly ? 'save' : mode === 'demo' ? 'mock' : 'real');
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       const messages: Record<string, string> = {
         goal: instruction.trim() ? '修改已有项目的目标最多可写 4,000 字，请精简后再试。' : '请填写目标',
         repository_path: '请填写本机项目目录的完整路径。',
-        definition_of_done: '完成标准最多 20 条，每条最多 2,000 字。',
-        'verification_draft.command': '检查命令最多可写 8,000 字。',
-        'verification_draft.timeout_seconds': '检查超时应为 1 至 3,600 的整数秒。',
       };
       const field = Object.keys(error.fields ?? {})[0] ?? 'goal';
       setIssue({ field, message: messages[field] ?? error.message });
       const target = document.getElementById(field === 'goal' ? 'instruction' : field);
-      target?.closest('details')?.setAttribute('open', '');
       target?.focus();
     }
   }
@@ -854,13 +829,14 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const locked = !list || unavailable || list.busy || !!pending;
   const active = list?.works.find((work) => work.id === list.activeWorkId);
-  const selection = useMaterials(materials, mode, !!pending || !!project);
+  const selection = useMaterials(materials, mode, !!pending);
   const valid =
     !locked &&
     !selection.blocked &&
+    (!folders.length || !!project?.location) &&
     validInstruction(instruction) &&
     (mode === 'demo' || enabled) &&
-    (!project || (projectReady && selected.length === 1 && !materials.files.length && !practice.selected)) &&
+    (!project || (projectReady && selected.length === 1 && !practice.selected)) &&
     (!practice.selected || practice.selected.mode === mode);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -923,187 +899,65 @@ export function Composer({
               instruction: event.target.value,
               previous,
               editedId: exampleId ?? draft.editedId,
-              project: draft.project && { ...draft.project, requestId: undefined },
+              project: draft.project && { location: draft.project.location },
               directories: draft.directories,
             });
           }}
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
-        {!project && <Practices tools={practice} mode={mode} disabled={!!pending} />}
-        {!project && (
-          <div className="compose-inputs">
-            {selection.picker}
-            {!folders.length && (
-              <button
-                type="button"
-                className="plain-link folder-action"
-                disabled={!!pending}
-                onClick={() => setFolders([''])}
-              >
-                <Icon name="folder" /> 添加工作目录
-              </button>
-            )}
-          </div>
-        )}
-        {folders.length > 0 && (
-          <fieldset className="work-directories" disabled={!!pending}>
-            <legend className="sr-only">本次工作目录</legend>
-            {folders.map((path, i) => (
-              <div key={i} className="project-location">
-                <Icon name="folder" />
-                <input
-                  id={i === 0 ? 'repository_path' : undefined}
-                  aria-label={'工作目录 ' + (i + 1)}
-                  autoFocus={i === folders.length - 1}
-                  list="recent-paths"
-                  autoComplete="off"
-                  value={path}
-                  aria-invalid={i === 0 && issue?.field === 'repository_path'}
-                  onFocus={() => {
-                    enteringFirstPath.current = !path.trim();
-                  }}
-                  onBlur={() => {
-                    enteringFirstPath.current = false;
-                  }}
-                  onChange={(e) => setFolders(folders.map((v, n) => (n === i ? e.target.value : v)))}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      input.current?.focus();
-                    }
-                    if (e.key === 'Escape' && !path) {
-                      setFolders(folders.filter((_, n) => n !== i));
-                      input.current?.focus();
-                    }
-                  }}
-                  placeholder="输入完整路径，或选择最近的目录"
-                />
+        {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}
+        <div className="compose-inputs">
+          {selection.picker}
+          <div className="workspace-choice">
+            <FolderButton
+              path={folders[0]}
+              icon={<Icon name="folder" />}
+              disabled={!!pending || !!practice.selected}
+              onChoose={selectFolder}
+            />
+            {folders.length > 0 && (
+              <>
                 <button
                   type="button"
                   className="plain-link remove-path"
-                  aria-label={'移除工作目录 ' + (i + 1)}
-                  onClick={() => {
-                    setFolders(folders.filter((_, n) => n !== i));
-                    input.current?.focus();
-                  }}
+                  aria-label="移除工作目录"
+                  disabled={!!pending}
+                  onClick={() => selectFolder()}
                 >
-                  移除
+                  ×
                 </button>
-              </div>
-            ))}
-            <datalist id="recent-paths">
-              {directories.map((path) => (
-                <option key={path} value={path} />
-              ))}
-            </datalist>
-            <div className="directory-actions">
-              {!project && (
-                <button
-                  type="button"
-                  className="plain-link"
-                  disabled={!folders.at(-1)?.trim()}
-                  onClick={() => setFolders([...folders, ''])}
-                >
-                  再加一个目录
-                </button>
-              )}
-              {folders.length === 1 &&
-                !practice.selected &&
-                !materials.files.length &&
-                !selection.blocked && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!!project}
-                      onChange={(e) => {
-                        setIssue(undefined);
-                        setVerify(false);
-                        const options = draft.project ?? emptyProject;
-                        onDraft({
-                          ...draft,
-                          project: { ...options, paused: e.target.checked ? undefined : true },
-                        });
-                      }}
-                    />{' '}
-                    修改目录中的文件
-                  </label>
-                )}
-            </div>
-            {!project && (
-              <small>
-                目录用于归类和查找，不会自动读取文件。{folders.length > 1 ? '修改文件时请只选一个目录。' : ''}
-              </small>
+                <WorkspaceSelect
+                  value={project?.location}
+                  disabled={!!pending}
+                  onSelect={(location) => changeProject({ location })}
+                />
+              </>
             )}
-          </fieldset>
-        )}
-        {project && (
-          <fieldset className="project-input" disabled={!!pending}>
-            <details>
-              <summary>完成标准与检查{project.command.trim() ? ' · 已填命令' : '（可选）'}</summary>
-              <label>
-                完成标准（每行一条）
-                <textarea
-                  id="definition_of_done"
-                  rows={2}
-                  placeholder="按工作目标核对改动。"
-                  value={project.criteria}
-                  onChange={(e) => changeProject({ ...project, criteria: e.target.value })}
-                />
-              </label>
-              <label>
-                检查命令（仅保存）
-                <textarea
-                  id="verification_draft.command"
-                  rows={1}
-                  value={project.command}
-                  spellCheck={false}
-                  placeholder="例如 npm test"
-                  onChange={(e) => changeProject({ ...project, command: e.target.value })}
-                />
-              </label>
-              <label>
-                检查超时（秒）
-                <input
-                  id="verification_draft.timeout_seconds"
-                  type="number"
-                  min={1}
-                  max={3600}
-                  value={project.timeout}
-                  onChange={(e) => changeProject({ ...project, timeout: e.target.value })}
-                />
-              </label>
-            </details>
-            {mode === 'codex' &&
-              (project.command.trim() ? (
-                <label className="project-verify">
-                  <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
-                  本次执行验证 · {project.command.trim()}（{project.timeout} 秒）
-                </label>
-              ) : (
-                <p>未设置检查命令，本次只能查看过程，不能验收改动。</p>
-              ))}
-            {issue && (
-              <p className="field-error" role="alert">
-                请修正输入。{issue.message}
-              </p>
-            )}
-            <button type="button" className="plain-link project-save" onClick={() => saveProject(true)}>
+          </div>
+          {project?.location && (
+            <button
+              type="button"
+              className="plain-link quick-save"
+              disabled={!!pending || !!selection.incomplete}
+              onClick={() => saveProject(true)}
+            >
               {pending === 'project' ? '保存中…' : '保存草稿'}
             </button>
-          </fieldset>
-        )}
+          )}
+          {project?.location && issue && (
+            <p role="alert" className="field-error">
+              请修正输入。{issue.message}
+            </p>
+          )}
+        </div>
         <div className="compose-actions">
           <div className="mode-select" role="group" aria-label="执行方式" aria-describedby="mode-note">
             <button
               type="button"
               aria-pressed={mode === 'demo'}
               disabled={!!pending}
-              onClick={() => {
-                setVerify(false);
-                setMode('demo');
-              }}
+              onClick={() => setMode('demo')}
             >
               演示
             </button>
@@ -1136,13 +990,20 @@ export function Composer({
           </div>
         </div>
       </form>
-      <p className="mode-note" id="mode-note" role="status">
+      <p
+        className="mode-note"
+        id="mode-note"
+        role="status"
+        hidden={mode === 'demo' && materials.files.length > 0}
+      >
         <Icon name="info" />
         {project ? (
           mode === 'demo' ? (
             '演示只模拟处理过程，不读取项目或执行命令。'
+          ) : project.location === 'local' ? (
+            '仅限可信目录。文件直接在原目录修改，停止不会撤销已写入的内容。'
           ) : (
-            '仅限可信的本机项目。独立副本不提供沙箱隔离，保留 Codex 原生权限限制。验收后不会自动改写原目录。'
+            '仅限可信的本机项目。Worktree 从当前提交开始，不带入未提交修改。独立副本不提供沙箱隔离，保留 Codex 原生权限限制。验收后不会自动改写原目录。'
           )
         ) : mode === 'codex' ? (
           available ? (

@@ -1,3 +1,4 @@
+import { chooseFolder } from './choose-folder.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,20 +29,17 @@ setInterval(() => {}, 1000);
   let context;
   const pageErrors = [];
   try {
-    service = await startTestService(join(directory, 'data'));
+    service = await startTestService(join(directory, 'data'), 0, undefined, [], source);
     context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
     context.on('page', page => page.on('pageerror', error => pageErrors.push(error.message)));
     let page = await context.newPage();
     await page.goto(service.origin + '/');
 
     async function createAndStart(goal) {
-      await page.getByRole('button',{name:'添加工作目录'}).click();
-    await page.getByRole('checkbox',{name:'修改目录中的文件'}).check();
-    await page.getByText('完成标准与检查',{exact:false}).click();
+      await chooseFolder(page, source);
+    await page.getByLabel('执行位置').selectOption('worktree');
     await page.getByLabel('你想完成什么？',{exact:true}).fill(goal);
-      await page.getByLabel('完成标准（每行一条）').fill('The fixture result can be inspected; no delivery is accepted');
-      await page.getByLabel('工作目录 1',{exact:true}).fill(source);
-      await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_EXECUTE');
+
       await page.getByRole('button', { name: '保存草稿', exact: true }).click();
       await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible();
       await page.getByLabel('执行方式').selectOption('real');
@@ -71,7 +69,7 @@ setInterval(() => {}, 1000);
     await expect(page.getByTestId('snapshot')).toContainText(base);
     await expect(page.getByText('可以再做一版', { exact: true })).toBeVisible();
     await expect(page.getByTestId('frozen-goal')).toHaveText(normal.input_snapshot.task.goal);
-    await expect(page.getByRole('region',{name:'本次冻结目标'})).toContainText(normal.input_snapshot.task.definition_of_done[0]);
+    await expect(page.getByRole('region',{name:'本次冻结目标'})).toContainText(normal.input_snapshot.task.goal);
     await expect(page.getByTestId('current-phase')).toContainText('当前阶段 · 执行');
     await expect(page.getByText('未形成可读取变更证据。',{exact:false})).toContainText('本次未执行验证。');
     await expect(page.getByText('尚无人工决定。尚无封存交付物。',{exact:false})).toBeVisible();
@@ -82,7 +80,7 @@ setInterval(() => {}, 1000);
     const port = Number(new URL(service.origin).port);
     const saved = await (await context.request.get(`${service.origin}/api/runs/${normal.id}/logs`)).json();
     await service.stop();
-    service = await startTestService(join(directory, 'data'), port);
+    service = await startTestService(join(directory, 'data'), port, undefined, [], source);
     await page.goto(normalURL);
     await page.reload();
     await expect(page.getByTestId('run-state')).toHaveText('Agent 已退出 · 尚未验证');
@@ -109,7 +107,7 @@ setInterval(() => {}, 1000);
       { timeout: 90000 }).toBe(true);
     const interruptedURL = page.url();
     await service.stop('SIGKILL');
-    service = await startTestService(join(directory, 'data'), port);
+    service = await startTestService(join(directory, 'data'), port, undefined, [], source);
     await page.goto(interruptedURL);
     await page.reload();
     await expect(page.getByTestId('run-state')).toHaveText('停止状态未知 · 资源保持锁定');

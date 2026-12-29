@@ -1,3 +1,4 @@
+import { gitNull } from './git-environment.js';
 import { extname } from 'node:path';
 import type { Run, RunEvidence, Task } from './contracts.js';
 import type { WorkResult, WorkStep } from './work-contract.js';
@@ -5,8 +6,18 @@ import type { WorkResult, WorkStep } from './work-contract.js';
 type Frames = RunEvidence['output'];
 type Entry = { op: 'delete'; path: string } | { op: 'upsert'; path: string; content_base64: string };
 
-export const workCheck =
-  'git -c core.fsmonitor=false -c core.hooksPath=NUL ls-files --cached --others --exclude-standard --';
+export const workCheckArgs = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=' + gitNull,
+  'ls-files',
+  '--cached',
+  '--others',
+  '--exclude-standard',
+  '--',
+];
+export const workCheck = ['git', ...workCheckArgs].join(' ');
 
 export function workPrompt(task: Task, previous = '', materials: string[] = []) {
   const work = task.work!;

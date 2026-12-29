@@ -114,7 +114,7 @@ for (const width of [1280, 1440]) {
           await filter.selectOption({ label: mode });
           await expect(page).toHaveURL(new RegExp('work=' + child.work.id));
         }
-        await expect(records.getByRole('link', { name: /邀请函/ })).toHaveCount(2);
+        await expect(records.getByRole('link', { name: /邀请函/ })).toHaveCount(1);
         await expect(records.getByText('4 项')).toBeVisible();
         await shot('groups');
         expect(reads).toEqual([]);

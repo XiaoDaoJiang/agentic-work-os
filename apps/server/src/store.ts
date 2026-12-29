@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
+import type { WorkResult } from './work-contract.js';
 import { migrate } from './migrations.js';
 import { ApiError, parseTaskInput, parseTaskCreation, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
@@ -40,17 +41,24 @@ export class Store {
       throw new ApiError(409, 'TASK_CHANGED', '工作已在其他页面修改，请核对最新目标和目录。');
     return this.task(row);
   }
-  createTask(value: unknown): Task {
+  projectMaterials(taskId: string): WorkResult['outputs'] {
+    const row = this.db.prepare('SELECT files_json FROM project_materials WHERE task_id=?').get(taskId);
+    return row ? JSON.parse(String(row.files_json)) : [];
+  }
+  createTask(value: unknown, materials: WorkResult['outputs'] = []): Task {
     const { requestId, input } = parseTaskCreation(value);
+    if (materials.length && !input.workspace_mode) throw new ApiError(400,'INVALID_INPUT','请选择材料的执行位置');
+    const saved = materials.length ? {...input,material_names: materials.map(file=>file.name)} : input;
     const taskId = `task_${requestId ?? randomUUID()}`;
     return this.transaction(() => {
       const existing = requestId && this.db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId);
       if (existing) {
-        if (existing.revision !== 1 || existing.input_json !== JSON.stringify(input))
+        if (existing.revision !== 1 || existing.input_json !== JSON.stringify(saved) || JSON.stringify(materials) !== JSON.stringify(this.projectMaterials(taskId)))
           throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '已保存的工作与这次要求不同，请在工作记录中核对。');
         return this.task(existing);
       }
-      this.insertTask(taskId, input);
+      this.insertTask(taskId, saved);
+      if (materials.length) this.db.prepare('INSERT INTO project_materials(task_id,files_json) VALUES (?,?)').run(taskId,JSON.stringify(materials));
       return this.getTask(taskId);
     });
   }
@@ -61,8 +69,9 @@ export class Store {
   updateTask(id: string, value: unknown, seenRevision?: number): Task {
     const input = parseTaskInput(value);
     return this.transaction(() => {
-      this.getTask(id, seenRevision);
-      this.db.prepare("UPDATE tasks SET revision=revision+1,state=CASE WHEN state='blocked' THEN 'blocked' ELSE 'ready' END,input_json=?,updated_at=? WHERE id=?").run(JSON.stringify(input), now(), id);
+      const {material_names} = this.getTask(id, seenRevision);
+      const saved = material_names ? {...input,material_names} : input;
+      this.db.prepare("UPDATE tasks SET revision=revision+1,state=CASE WHEN state='blocked' THEN 'blocked' ELSE 'ready' END,input_json=?,updated_at=? WHERE id=?").run(JSON.stringify(saved), now(), id);
       return this.getTask(id);
     });
   }
@@ -203,7 +212,7 @@ export class Store {
       const facts = JSON.stringify({ resource_state: 'unknown', resource_lock: 'held', reason: 'before_spawn' });
       if (reservation) this.db.prepare('UPDATE resource_lock SET run_id=?,task_id=NULL,request_id=NULL,facts_json=? WHERE singleton=1').run(id,facts);
       else this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id, facts);
-      this.log(id, verification ? '输入与本次验证已冻结；全程保持资源锁。' : '输入已冻结；仅执行 Agent，验证草稿不执行。');
+      this.log(id, verification ? '已记录本次要求和检查范围，执行期间保持资源锁。' : '已记录本次要求，仅执行 Agent。');
       return { run: this.getRun(id), replay: false };
     });
   }

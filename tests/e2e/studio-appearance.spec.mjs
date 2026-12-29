@@ -1,3 +1,4 @@
+import { chooseFolder } from './choose-folder.mjs';
 import { expect, test as base } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,14 +42,14 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     const theme = appearance(page);
     const home = page.getByRole('textbox', { name: '你想完成什么？' });
-    const code = page.getByLabel('工作目录 1', { exact: true });
+    const code = page.getByLabel('执行位置');
     const capture = async (name) => page.screenshot({ path: info.outputPath(name + '.png') });
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto(origin);
     await expect(home).toBeInViewport();
     await expect(page.getByRole('button', { name: /海边换书会海报/ })).toBeVisible();
     await capture('home-light');
-    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
+    await chooseFolder(page, 'C:/fixture/a');
     await expect(code).toBeInViewport();
     await expect(home).toBeVisible();
     await capture('code-light');
@@ -60,7 +61,7 @@ for (const [width, height] of [
     await page.reload();
     await expect(theme).toHaveValue('light');
     await expectPalette(page, 'light');
-    await page.getByRole('button', { name: '移除工作目录 1' }).click();
+    await page.getByRole('button', { name: '移除工作目录' }).click();
     await expect(theme).toHaveValue('light');
     await expectPalette(page, 'light');
     await theme.selectOption({ label: '跟随系统' });
@@ -72,7 +73,7 @@ for (const [width, height] of [
     await page.reload();
     await expect(theme).toHaveValue('dark');
     await expectPalette(page, 'dark');
-    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
+    await chooseFolder(page, 'C:/fixture/a');
     await expect(theme).toHaveValue('dark');
     await expectPalette(page, 'dark');
     await theme.selectOption({ label: '跟随系统' });
@@ -131,8 +132,8 @@ for (const colorScheme of ['light', 'dark']) {
     expect(submissions).toHaveLength(1);
     await expectPalette(page, colorScheme);
     await page.getByRole('link', {name:'新工作',exact:true}).click();
-    await page.getByRole('button', { name: '添加工作目录', exact: true }).click();
-    await expect(page.getByLabel('工作目录 1', {exact:true})).toBeInViewport();
+    await chooseFolder(page, 'C:/fixture/a');
+    await expect(page.getByLabel('执行位置')).toBeInViewport();
     await expect(editor).toBeInViewport();
     await expectPalette(page, colorScheme);
     await page.screenshot({ path: info.outputPath('project-options.png') });

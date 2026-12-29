@@ -6,12 +6,12 @@ import {dirname,join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setupVerificationFixture,waitForFixture} from './verify-verification.mjs';
 
-const helper=resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
+const helper=resolve('tools/node-runner.mjs');
 const request=(context,decision='accept')=>({request_id:randomUUID(),decision,package_id:context.package.id,package_sha256:context.package.sha256,note:'boundary regression'});
 const counts=(store,id)=>Object.fromEntries(['artifacts','run_logs','stage_output','stage_observations','captured_versions','verification_results','execution_facts'].map(table=>[table,store.db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE run_id=?`).get(id).n]));
 
 test('cleanup keeps a pending or changed workspace and preserves an accepted delivery',async()=>{
- const root=mkdtempSync(join(tmpdir(),'workos-cleanup-')),f=await setupVerificationFixture(root,helper,"[Console]::WriteLine('verified')",{review:true,managedWorkspace:true});
+ const root=mkdtempSync(join(tmpdir(),'workos-cleanup-')),f=await setupVerificationFixture(root,helper,`node -e "console.log('verified')"`,{review:true,managedWorkspace:true});
  try{
   f.executor.launch(f.run);
   await waitForFixture(()=>f.store.getRun(f.run.id).state==='waiting_review',f.pipelineBudget,'cleanup fixture review');
@@ -55,7 +55,7 @@ test('cleanup keeps a pending or changed workspace and preserves an accepted del
 });
 
 test('waiting review checks every prerequisite, current drift, concurrent decision and mid-check qualification',async()=>{
- const root=mkdtempSync(join(tmpdir(),'workos-review-boundaries-')),f=await setupVerificationFixture(root,helper,"[Console]::WriteLine('verified')",{review:true});
+ const root=mkdtempSync(join(tmpdir(),'workos-review-boundaries-')),f=await setupVerificationFixture(root,helper,`node -e "console.log('verified')"`,{review:true});
  try{
   f.executor.launch(f.run);await waitForFixture(()=>f.store.getRun(f.run.id).state!=='running',f.pipelineBudget,'review boundary pipeline');assert.equal(f.store.getRun(f.run.id).state,'waiting_review');
   const context=await f.executor.reviewContext(f.run.id),saved=counts(f.store,f.run.id);let checks=0;
@@ -87,7 +87,7 @@ test('waiting review checks every prerequisite, current drift, concurrent decisi
 });
 
 test('Cancel after the first Artifact insert stops sealing before a Package or review can be published',async()=>{
- const root=mkdtempSync(join(tmpdir(),'workos-seal-cancel-')),f=await setupVerificationFixture(root,helper,"[Console]::WriteLine('verified')",{review:true});
+ const root=mkdtempSync(join(tmpdir(),'workos-seal-cancel-')),f=await setupVerificationFixture(root,helper,`node -e "console.log('verified')"`,{review:true});
  try{
   const prepare=f.store.db.prepare.bind(f.store.db);let cancelled=false;
   f.store.db.prepare=sql=>{const statement=prepare(sql);if(/^insert into artifacts\(/i.test(sql)){const insert=statement.run.bind(statement);statement.run=(...args)=>{const result=insert(...args);if(!cancelled){cancelled=true;f.executor.cancel(f.run.id);}return result;};}return statement;};

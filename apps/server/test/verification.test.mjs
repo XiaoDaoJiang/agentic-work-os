@@ -1,3 +1,5 @@
+import { workCheck, workCheckArgs } from '../dist/work-output.js';
+import { executionIdentity, verificationProgram } from '../dist/execution-profile.js';
 import { RealExecutor } from '../dist/real-executor.js';
 import { freezeVerification, parseVerificationSelection } from '../dist/verification.js';
 import test from 'node:test';
@@ -7,9 +9,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Store } from '../dist/store.js';
-import * as trees from '../../../experiments/milestone-0/src/git-result-tree.mjs';
+import * as trees from '../runtime/git-result-tree.mjs';
 
 const input = {goal:'fixture',definition_of_done:['observable'],repository_path:process.cwd(),verification_draft:{command:'DO_NOT_RUN',timeout_seconds:5}};
+test('execution identity includes the release checks and their runtime modules', () => {
+  const sources = executionIdentity();
+  for (const file of ['runtime/change-package-replay.mjs', 'runtime/git-result-tree.mjs',
+    'runtime/artifact-db.mjs', 'test/review-store.test.mjs', 'test/fixtures/artifact-crash-worker.mjs']) {
+    assert.match(sources['apps/server/' + file], /^[a-f0-9]{64}$/);
+  }
+});
+
+test('the built-in workspace check freezes a direct git argv, not a shell script', () => {
+ const { execution } = freezeVerification({verification_draft:{command:workCheck, timeout_seconds:30}}).verification_invocation_v0;
+ assert.equal(execution.mode,'argv');
+ assert.equal(execution.program,verificationProgram());
+ assert.deepEqual(execution.argv,workCheckArgs);
+ assert.deepEqual(execution.argv.slice(-5),['ls-files','--cached','--others','--exclude-standard','--']);
+});
+
 test('verification opt-in binds revision and idempotency; default retains draft only', t => {
   const root = mkdtempSync(join(tmpdir(),'workos-verification-store-')); const store = new Store(join(root,'state.sqlite')); t.after(()=>store.close());
   const task=store.createTask(input); const execution={profile_id:'fixture',workspace_path:root};

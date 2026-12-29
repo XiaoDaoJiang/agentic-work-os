@@ -4,6 +4,8 @@
 
 [实施与验收](../plans/2026-12-26-workbench-v2/implementation.md) · [工作台复核](../plans/2026-12-27-mvp2-review.md)
 
+[2.0 验收优化 · Local 与 Worktree](../plans/2026-12-28-local-worktree.md) 支持在新工作里选择文件夹与执行位置。标注入口只演示流程，真实启动和交付按本机构建的验证记录开放。
+
 ## 原始切片验收快照
 
 > 更新：2026-10-30

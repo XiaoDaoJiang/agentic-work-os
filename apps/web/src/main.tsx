@@ -1,3 +1,4 @@
+import { FolderButton, WorkspaceSelect } from './studio-folder';
 import React, { useEffect, useRef, useState } from 'react';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
 import { ApiError, agentTimeoutMs, type CodeTask as Task, type TaskInput, type CodeRun as Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
@@ -8,7 +9,7 @@ import { DiffViewer } from './diff-viewer';
 import { pollVisible } from './poll-visible';
 import './style.css';
 
-type Capabilities = { real_execution: boolean; accept: boolean; codex_profile: { reason: string } };
+type Capabilities = { workspace_modes?: ('local'|'worktree')[]; real_execution: boolean; accept: boolean; codex_profile: { reason: string } };
 const checkingCapabilities: Capabilities = {real_execution: false, accept: false, codex_profile: {reason: '正在读取当前能力'}};
 function get<T>(path: string, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(10000);
@@ -41,24 +42,18 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : '操作失败，请刷新后查看工作记录。';
 }
 const states: Record<Run['state'], string> = { waiting_review:'待审核', completed:'审核完成', running: '模拟运行中', succeeded: '模拟成功', failed: '模拟失败', cancelled: '模拟取消', interrupted: '模拟中断' };
-const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'运行失败',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: '运行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
+const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.task.workspace_mode === 'local' && run.state === 'succeeded' ? '执行结束' : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'运行失败',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: '运行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
 const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
-type VerificationChoice = {taskId: string; runId: string; revision: number; command: string; timeout: number};
-type StartAttempt = {taskId: string; revision: number; mode: Run['execution_mode']; scenario: Scenario; id: string; verification: VerificationChoice | null};
+type StartAttempt = {taskId: string; revision: number; mode: Run['execution_mode']; scenario: Scenario; id: string};
 // RealExecutor checks for an existing Run and reserves preparation before these rejections.
 const preparationRejections = new Set([
   'TASK_CHANGED', 'REPOSITORY_UNAVAILABLE', 'REPOSITORY_ROOT_REQUIRED', 'REPOSITORY_HEAD_REQUIRED', 'WORKSPACE_DRIFT',
   'SUBMODULE_UNSUPPORTED', 'INPUT_TOO_LARGE', 'FIXTURE_ONLY',
 ]);
-function isStartRejection(error: unknown, request: StartAttempt, retry: boolean): error is ApiError {
+function isStartRejection(error: unknown, retry: boolean): error is ApiError {
   if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500 || error.status === 408) return false;
-  if (!retry || preparationRejections.has(error.code)) return true;
-  // The client supplies the UUID and verify:true. With a valid saved revision, INVALID_INPUT
-  // on this exact payload is the saved command being rejected after the replay lookup.
-  const choice = request.verification;
-  return error.status === 400 && error.code === 'INVALID_INPUT' && request.mode === 'real' &&
-    choice !== null && Number.isSafeInteger(choice.revision) && choice.revision >= 1;
+  return !retry || preparationRejections.has(error.code);
 }
 type TaskFormProps = {
   task: Task;
@@ -70,13 +65,11 @@ type TaskFormProps = {
 };
 function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFormProps) {
   const [goal, setGoal] = useState(task.goal);
-  const [dod, setDod] = useState(task.definition_of_done.join('\n'));
+  const [location, setLocation] = useState(task.workspace_mode);
   const [repository, setRepository] = useState(task.repository_path);
-  const [command, setCommand] = useState(task.verification_draft.command);
-  const [timeout, setTimeoutValue] = useState(String(task.verification_draft.timeout_seconds));
   const [error, setError] = useState(''); const [fields, setFields] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const values = JSON.stringify([goal, dod, repository, command, timeout]);
+  const values = JSON.stringify([goal, repository, location]);
   const baseline = useRef({values, revision: task.revision});
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -84,10 +77,9 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
   }, [fields]);
   useEffect(() => {onDirty(values !== baseline.current.values);}, [values, onDirty]);
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); if (saving) return; onSaving(true); setError(''); setFields({}); setSaving(true);
+    event.preventDefault(); if (saving || (task.workspace_mode && !location)) return; onSaving(true); setError(''); setFields({}); setSaving(true);
     try {
-      const input: TaskInput = { goal, definition_of_done: dod.split('\n'), repository_path: repository,
-        verification_draft: { command, timeout_seconds: Number(timeout) } };
+      const input: TaskInput = { goal, repository_path: repository, workspace_mode: location };
       const result = await api<Task>(`/api/tasks/${task.id}`, 'PATCH', input, {revision: baseline.current.revision});
       baseline.current = {values, revision: result.revision}; onDirty(false); onSaved(result);
     } catch (err) {
@@ -98,7 +90,6 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
       if (err instanceof ApiError && err.fields) {
         const errors = {...err.fields};
         if (errors.goal && !goal.trim()) errors.goal = '请填写目标';
-        if (errors.definition_of_done && dod.split('\n').some(line => !line.trim())) errors.definition_of_done = '请填写完成标准，每行一条，去掉空行';
         if (errors.repository_path && !repository.trim()) errors.repository_path = '请填写项目目录';
         setFields(errors);
       }
@@ -107,19 +98,15 @@ function TaskForm({task, goalRef, onSaved, onDirty, onSaving, onFailure}: TaskFo
   }
   const fieldError = (key: string) => fields[key] ? <small className="field-error" id={`error-${key}`}>{fields[key]}</small> : null;
   return <form id="task-input" ref={form} onSubmit={submit} noValidate><fieldset disabled={saving}>
-    <p className="hint">修改只用于下一次尝试。检查命令可以留空，只有本次勾选验证后才会执行。</p>
     {error && <div role="alert" className="error">{error}</div>}
     <label htmlFor="goal">目标</label>
     <textarea ref={goalRef} id="goal" value={goal} onChange={e => setGoal(e.target.value)} required maxLength={4000} rows={3} aria-invalid={!!fields.goal} aria-describedby="error-goal" placeholder="这次工作需要解决什么？" />{fieldError('goal')}
-    <label htmlFor="dod">完成标准（每行一条）</label>
-    <textarea id="dod" value={dod} onChange={e => setDod(e.target.value)} required rows={3} aria-invalid={!!fields.definition_of_done} aria-describedby="error-definition_of_done" placeholder="描述可观察的完成标准" />{fieldError('definition_of_done')}
-    <label htmlFor="repository">项目目录</label>
-    <input id="repository" value={repository} onChange={e => setRepository(e.target.value)} required maxLength={2048} aria-invalid={!!fields.repository_path} aria-describedby="error-repository_path" placeholder="C:\Projects\example 或 /path/to/example" />{fieldError('repository_path')}
-    <label htmlFor="verification">检查命令（仅保存）</label>
-    <textarea id="verification" value={command} onChange={e => setCommand(e.target.value)} maxLength={8000} rows={2} aria-invalid={!!fields['verification_draft.command']} aria-describedby="error-verification_draft.command" placeholder="例如 npm test" />{fieldError('verification_draft.command')}
-    <label htmlFor="timeout">检查超时（秒）</label>
-    <input id="timeout" type="number" min={1} max={3600} value={timeout} onChange={e => setTimeoutValue(e.target.value)} required aria-invalid={!!fields['verification_draft.timeout_seconds']} aria-describedby="error-verification_draft.timeout_seconds" />{fieldError('verification_draft.timeout_seconds')}
-    <button className="primary full" disabled={saving} type="submit">{saving ? '保存中…' : '保存修改'}</button>
+    <span>项目目录</span>
+    <FolderButton key={task.id} path={repository} disabled={saving} onChoose={path => {
+      if (path !== repository) { setRepository(path); setLocation(undefined); }
+    }} />{fieldError('repository_path')}
+    {task.workspace_mode && <WorkspaceSelect value={location} disabled={saving} onSelect={setLocation} />}
+    <button className="primary full" disabled={saving || (!!task.workspace_mode && !location)} type="submit">{saving ? '保存中…' : '保存修改'}</button>
   </fieldset></form>;
 }
 // Keep the last records visible while the first read after a pause is pending.
@@ -293,9 +280,11 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
   }, [runId, running, uncertain]);
   if (!run) return null;
   const selectedPhase = chosenPhase ?? run.phase;
-  const view = chosenView ?? initialView(run);
+  const local = run.input_snapshot.task.workspace_mode === 'local';
+  const sections = local ? views.filter(item => item === '输出' || item === '概览') : views;
+  const view = chosenView ?? (local ? '输出' : initialView(run));
   const hasReview = hasHumanReview(run);
-  const enabledPhases: readonly Run['phase'][] = run.execution_mode === 'mock' || run.input_snapshot.execution?.review_identity
+  const enabledPhases: readonly Run['phase'][] = local ? ['prepare','agent'] : run.execution_mode === 'mock' || run.input_snapshot.execution?.review_identity
     ? phases : run.input_snapshot.verification ? ['prepare', 'agent', 'test'] : ['prepare', 'agent'];
   const awaitProof = run.execution_mode === 'real' && run.state === 'succeeded' && !!run.input_snapshot.verification;
   const verified = awaitProof && !error && evidence?.verification?.outcome === 'passed' && evidence.verification.version_match === 'match';
@@ -304,27 +293,28 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
       <span data-testid="current-phase" className="hint">{run.execution_mode === 'mock' ? '演示' : '本机 Codex'} · 当前阶段 · {phaseLabels[run.phase]}</span>
       <span data-testid="run-state" className={`badge ${awaitProof && !verified ? 'muted' : run.state}`}>{verified ? '验证命令通过 · 捕获版本一致' : stateLabel(run)}</span></div>
     <section aria-label="本次冻结目标">
+      {run.input_snapshot.task.material_names?.length && <p>本次材料 · {run.input_snapshot.task.material_names.join('、')}</p>}
       <p className="frozen-goal" data-testid="frozen-goal">{run.input_snapshot.task.goal}</p>
-      <ul className="dod-list">{run.input_snapshot.task.definition_of_done.map((item,index)=><li key={index}>{item}</li>)}</ul>
+      {run.input_snapshot.task.definition_of_done?.length && <ul className="dod-list">{run.input_snapshot.task.definition_of_done.map((item,index)=><li key={index}>{item}</li>)}</ul>}
     </section>
     {run.execution_mode==='real'&&run.state==='failed'&&loaded&&!error&&!!facts&&typeof facts==='object'&&'trigger' in facts&&facts.trigger==='timeout'&&<p data-testid="execution-timeout" className="warning">{run.terminal_reason==='initial_capture_error'?'验证前版本捕获超时，未启动验证命令。':run.phase==='agent'?'Agent 执行超时，未进入后续验证或审核。':'本次受控进程超时，请查看验证与捕获证据。'}</p>}
     {run.execution_mode === 'real' && run.state === 'failed' && <FailureEvidence run={run} evidence={evidence} stale={!!error}/>}
-    {run.state!=='completed'&&<p data-testid="next-step" className="next-step">下一步 · {!resourcesReady?'等待本地服务恢复读取，当前资源状态无法确认。':resourceLock?'先检查当前持锁对象与受控进程，保留本次记录。':run.state==='running'?'观察执行，或请求取消并等待停止确认。':run.state==='waiting_review'?'核对本次目标、变更和验证结果，再作出人工决定。':run.execution_mode==='mock'?'本次演示没有真实交付。可调整目标后再次运行。':run.state==='interrupted'?'停止事实未知，保留历史并核对受控进程，不要自动重试。':'保留证据，调整任务后显式发起下一次尝试。'}</p>}
+    {run.state!=='completed'&&<p data-testid="next-step" className="next-step">下一步 · {!resourcesReady?'等待本地服务恢复读取，当前资源状态无法确认。':resourceLock?'先检查当前持锁对象与受控进程，保留本次记录。':run.state==='running'?'观察执行，或请求取消并等待停止确认。':run.state==='waiting_review'?'核对本次目标、变更和验证结果，再作出人工决定。':run.execution_mode==='mock'?'本次演示没有真实交付。可调整目标后再次运行。':run.state==='interrupted'?'停止事实未知，保留历史并核对受控进程，不要自动重试。':run.input_snapshot.task.workspace_mode === 'local'?'在原目录查看结果，或编辑要求后继续。已写入的改动不会自动撤销。':'保留证据，调整任务后显式发起下一次尝试。'}</p>}
     {run.state === 'running' && cancelStatus && <p role="status" data-testid="cancel-status">{cancelStatus}</p>}
     {run.state === 'running' && <button type="button" className="danger" onClick={requestCancel} disabled={busy}>{run.execution_mode === 'mock' ? '停止演示' : '请求取消 Codex'}</button>}
     {run.execution_mode === 'mock' && run.state === 'interrupted' && <p className="warning">服务重启时演示尚未结束。这次演示已中断，可以手动再试一次。</p>}
-    <nav className="evidence-nav" aria-label="证据导航">{views.map(item =>
+    <nav className="evidence-nav" aria-label="证据导航">{sections.map(item =>
       <button type="button" key={item} aria-current={view === item ? 'page' : undefined}
         onClick={() => setView(item)}>{item}</button>)}</nav>
     {view === '概览' && <section aria-label="证据概览">
       <h3>证据概览</h3>
       {evidence ? <p>已取得 {evidence.stages.length} 项执行阶段记录、{evidence.captures.length} 份版本捕获及 {logs.length} 条运行日志。</p> : <p>{error ? '执行证据暂不可更新。' : '正在读取本次记录…'}</p>}
     </section>}
-    {loaded && !hasReview && (view==='概览'||view==='交付') && <>
+    {loaded && !hasReview && !local && (view==='概览'||view==='交付') && <>
       {(!evidence?.captures.length || !run.input_snapshot.verification) && <p className="hint">{!evidence?.captures.length?'未形成可读取变更证据。 ':''}{!run.input_snapshot.verification?'本次未执行验证。':''}</p>}
       <UnreviewedPackage run={run} context={review.context} unavailable={!resourcesReady || review.stale}/>
     </>}
-    {(run.execution_mode === 'real' || view === '验证') && <section aria-label="验证证据" className="verification-evidence">
+    {!local && (run.execution_mode === 'real' || view === '验证') && <section aria-label="验证证据" className="verification-evidence">
       <h3>本次验证</h3><VerificationSummary run={run} evidence={evidence} stale={!!error} main/>
       {view === '验证' && <>
         <p className="hint">以下为这次检查时保存的版本，未重新检查当前副本。</p>
@@ -344,6 +334,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     <summary>执行详情</summary>
     <div className="run-meta">
       <code>{run.input_snapshot.task.repository_path}</code>
+      {run.input_snapshot.task.workspace_mode && <p>{run.input_snapshot.task.workspace_mode === 'local' ? 'Local · 原目录' : 'Worktree · 独立工作树'} {run.input_snapshot.execution?.workspace_path}</p>}
       <code data-testid="run-id">{run.id}</code>
       {run.terminal_reason && <code>{run.terminal_reason}</code>}
       <span data-testid="historical-resource" className="hint">本次历史执行 · {run.execution_mode==='mock'?'演示没有真实执行记录':error?'历史执行事实无法确认，执行证据暂不可更新':!loaded?'正在读取执行事实':facts&&typeof facts==='object'&&'resource_state' in facts?facts.resource_state==='safe'?'当时已确认安全':`当时资源状态 ${String(facts.resource_state)}，不代表当前安全`:'未记录资源事实'}</span>
@@ -424,7 +415,6 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
-  const [verificationChoice,setVerificationChoice]=useState<VerificationChoice | null>(null);
   const [startError, setStartError] = useState<{taskId: string; text: string}>();
   const dialog = useRef<HTMLDialogElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -437,7 +427,6 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
     setEditorOpen(false);
     setEditorVersion(v => v + 1);
   }, changedTask => {
-    setVerificationChoice(null);
     if (changedTask) {
       setStartError(undefined);
       setNotice('');
@@ -479,7 +468,7 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
       const next = await (initial ? openSession() : get<Capabilities>('/api/capabilities', signal));
       if (signal.aborted) return;
       initial = false;
-      setCapabilities({real_execution: next.real_execution, accept: next.accept, codex_profile: next.codex_profile});
+      setCapabilities({workspace_modes: next.workspace_modes, real_execution: next.real_execution, accept: next.accept, codex_profile: next.codex_profile});
       return 30000;
     }, err => {
       initial = false;
@@ -491,9 +480,6 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
   const pendingStart = attempts.get(selection.taskId);
   const mode = pendingStart?.mode ?? nextMode;
   const scenario = pendingStart?.scenario ?? nextScenario;
-  const currentChoice = verificationChoice && mode === 'real' && verificationChoice.taskId === task?.id &&
-    verificationChoice.revision === task.revision && verificationChoice.runId === selection.runId ? verificationChoice : null;
-  const verification = pendingStart ? pendingStart.verification : currentChoice;
   const selectedRun = runs.find(r => r.id === selection.runId);
   const wrongOwner = !!selectedRun && (!task || selectedRun.task_id !== task.id);
   const invalidSelection = loaded && (wrongOwner || !!selection.taskId && !task || !!selection.runId && !selectedRun);
@@ -505,19 +491,17 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
   const taskWaiting = !!task && pendingReviews.has(task.id);
   const otherReviews = waiting.filter(r => r.id !== run?.id);
   const viewingReview = run?.state === 'waiting_review';
+  const locationReady = !task?.workspace_mode || capabilities.workspace_modes?.includes(task.workspace_mode);
   const canStart = resourcesReady && !resourceLock && !executing && !taskWaiting && !busy && !saving && !dirty &&
-    (mode !== 'real' || capabilities.real_execution);
+    (mode !== 'real' || (capabilities.real_execution && !!locationReady));
   const taskRuns = task ? runs.filter(r => r.task_id === task.id) : [];
-  function startCreated(created: Task, mode: Run['execution_mode'], verify: boolean, requestId: string) {
+  function startCreated(created: Task, mode: Run['execution_mode'], requestId: string) {
     savedTask(created);
-    const verification = mode === 'real' && verify && created.verification_draft.command.trim()
-      ? {taskId: created.id, runId: '', revision: created.revision, command: created.verification_draft.command, timeout: created.verification_draft.timeout_seconds}
-      : null;
-    return start({taskId: created.id, revision: created.revision, scenario: 'success', mode, id: requestId, verification});
+    return start({taskId: created.id, revision: created.revision, scenario: 'success', mode, id: requestId});
   }
 
   async function start(created?: StartAttempt) {
-    const request = created ?? pendingStart ?? (task && {taskId: task.id, revision: task.revision, scenario, mode, id: crypto.randomUUID(), verification});
+    const request = created ?? pendingStart ?? (task && {taskId: task.id, revision: task.revision, scenario, mode, id: crypto.randomUUID()});
     if (!request) return;
     if (!canStart || invalidSelection || (request.mode === 'real' && !capabilities.real_execution)) {
       if (created && navigate(created.taskId)) {
@@ -536,11 +520,10 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
         next.delete(taskId);
         return next;
       });
-      setVerificationChoice(null);
     }
     try {
       const result = await api<{ run: Run; replay: boolean }>(`/api/tasks/${request.taskId}/runs`, 'POST',
-        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id, ...(request.verification ? {verify:true,expected_task_revision:request.verification.revision}: {}) },
+        request.mode === 'mock' ? { execution_mode: 'mock', scenario: request.scenario, request_id: request.id } : { execution_mode: 'real', request_id: request.id },
         {revision: request.revision});
       startedRun(result.run);
       resolved();
@@ -549,13 +532,13 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
         if (result.replay) setNotice('已找回上次的尝试，没有重复启动。');
       }
     } catch (err) {
-      const rejected = isStartRejection(err, request, !!pendingStart);
+      const rejected = isStartRejection(err, !!pendingStart);
       if (rejected) resolved();
       if (created && !navigate(created.taskId)) return;
       if (created) { setMode(created.mode); setScenario(created.scenario); }
       if (rejected && err.code === 'TASK_CHANGED') refresh();
       const text = rejected
-        ? err.code === 'TASK_CHANGED' && request.verification ? `${message(err)} 请重新选择当前保存的验证命令。` : message(err)
+        ? message(err)
         : `${message(err)}。再次点击将重试同一个请求，不覆盖历史。`;
       setStartError({taskId, text});
     }
@@ -616,12 +599,13 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
         </div>
         <div className="project-meta">
           <span>{task.repository_path}</span>
+          {task.workspace_mode && <span>{task.workspace_mode === 'local' ? 'Local · 原目录' : 'Worktree · 独立工作树'}</span>}
+          {task.material_names?.length && <span>材料 · {task.material_names.join('、')}</span>}
           <span>第 {task.revision} 版要求</span>
         </div>
         <div id="task-editor" hidden={!editorOpen}>
           {editorOpen && <TaskForm key={`${task.id}-${editorVersion}`} task={task} goalRef={goalField} onDirty={setDirty} onSaving={setSaving} onFailure={navigation.stay} onSaved={saved => {
             savedTask(saved);
-            setVerificationChoice(null);
             focusAfter.current = {selection, target: 'edit'};
             setEditorOpen(false);
             if (navigation.pending) navigation.proceed();
@@ -641,14 +625,17 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
             </select>
           </div>}
           {run ? <RunDetail executing={executing} key={run.id} resourcesReady={resourcesReady} resourceLock={resourceLock} run={run} onCancel={cancel} busy={busy} onChanged={reviewedRun} /> :
-            <section className="saved-request"><h2>完成标准</h2><ul className="dod-list">{task.definition_of_done.map((line,index) => <li key={index}>{line}</li>)}</ul></section>}
+            <section className="saved-request"><h2>工作要求</h2><p>{task.goal}</p></section>}
         </div>
         <section className="run-control">
-          <h2>{taskRuns.length ? '再做一版' : '开始工作'}</h2>
-          <p className="task-state">{taskWaiting ? '请先验收这项工作的待处理版本。' : {ready: taskRuns.length ? '可以再做一版' : '要求已保存', review:'请先验收这一版',done:'已接受这版成果',blocked:'已拒绝结果，资源仍待核对'}[task.state]}</p>
+          {task.workspace_mode === 'local' && taskRuns.length ? (
+            <button type="button" disabled={busy || saving || executing || !!pendingStart}
+              onClick={() => { setEditorOpen(true); goalField.current?.focus(); }}>继续修改</button>
+          ) : <h2>{taskRuns.length ? '再做一版' : '开始工作'}</h2>}
+          {task.workspace_mode !== 'local' && <p className="task-state">{taskWaiting ? '请先验收这项工作的待处理版本。' : {ready: taskRuns.length ? '可以再做一版' : '要求已保存', review:'请先验收这一版',done:'已接受这版成果',blocked:'已拒绝结果，资源仍待核对'}[task.state]}</p>}
           <label htmlFor="execution-mode">执行方式</label>
-          <select id="execution-mode" value={mode} disabled={busy || !!pendingStart} onChange={e => {setMode(e.target.value as Run['execution_mode']);setVerificationChoice(null);}}>
-            <option value="mock">演示</option><option value="real" disabled={!capabilities.real_execution}>本机 Codex</option>
+          <select id="execution-mode" value={mode} disabled={busy || !!pendingStart} onChange={e => setMode(e.target.value as Run['execution_mode'])}>
+            <option value="mock">演示</option><option value="real" disabled={!capabilities.real_execution || !locationReady}>本机 Codex</option>
           </select>
           {mode === 'mock' ? <>
             <label htmlFor="scenario">模拟场景</label>
@@ -657,16 +644,8 @@ export function useProjects(onRouteChange: () => void, sessionRefresh: number) {
             </select>
             <p className="hint">演示不会读取项目、修改文件或执行命令。</p>
           </> : <>
-            <div className="verification-choice">
-              <label><input type="checkbox" checked={!!verification} disabled={busy || !!pendingStart || !task.verification_draft.command.trim()}
-                onChange={event=>setVerificationChoice(event.target.checked ? {taskId:task.id,runId:selection.runId,revision:task.revision,command:task.verification_draft.command,timeout:task.verification_draft.timeout_seconds} : null)} /> 本次执行验证</label>
-              {(verification || task.verification_draft.command.trim()) ? <>
-                <p className="hint">勾选后，仅当 Codex 成功并安全退出时才会执行这条命令。</p>
-                <pre>{verification?.command ?? task.verification_draft.command}</pre>
-                <p className="hint">第 {verification?.revision ?? task.revision} 版要求 · {verification?.timeout ?? task.verification_draft.timeout_seconds} 秒 · Windows PowerShell</p>
-              </> : <p className="hint">需要验证时，请在「编辑输入」里添加检查命令。</p>}
-            </div>
-            <p className="hint">仅在可信的本地环境使用。独立副本不提供沙箱隔离，保留 Codex 原生权限限制。最长执行 {agentTimeoutMs / 60000} 分钟。</p>
+            {task.workspace_mode === 'local' ? <p className="hint">仅在可信目录执行。修改直接生效，停止不会撤销已写入的文件。</p> : null}
+            {task.workspace_mode !== 'local' && <p className="hint">仅在可信的本地环境使用。独立副本不提供沙箱隔离，保留 Codex 原生权限限制。最长执行 {agentTimeoutMs / 60000} 分钟。</p>}
           </>}
           {pendingStart && !busy && <p className="warning">上次启动结果尚未确认。再次启动会重试同一个请求，沿用当时的配置。</p>}
           <button type="button" className="primary full" disabled={!canStart} onClick={() => void start()}>{busy ? '操作中…' : mode === 'mock' ? '开始演示' : '启动 Codex'}</button>

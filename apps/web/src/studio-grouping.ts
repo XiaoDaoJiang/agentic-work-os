@@ -34,8 +34,10 @@ export type RecordSummary =
       id: string;
       title: string;
       directory: string;
+      location?: CodeTask['workspace_mode'];
       latestRunId?: string;
       distinction: string;
+      createdAt: string;
       updatedAt: string;
       mode: WorkSummary['mode'] | null;
       state: WorkSummary['state'] | 'draft' | 'finished' | 'unverified';
@@ -51,7 +53,11 @@ function projectState(task: CodeTask, run?: CodeRun): RecordSummary['state'] {
     case 'completed':
       return task.state === 'done' ? 'accepted' : 'finished';
     case 'succeeded':
-      return run.execution_mode === 'mock' || run.input_snapshot.verification ? 'finished' : 'unverified';
+      return run.input_snapshot.task.workspace_mode === 'local' ||
+        run.execution_mode === 'mock' ||
+        run.input_snapshot.verification
+        ? 'finished'
+        : 'unverified';
     default:
       return run.state;
   }
@@ -69,7 +75,9 @@ export function projectRecords(tasks: CodeTask[], runs: CodeRun[]): RecordSummar
       title: task.goal,
       latestRunId: run?.id,
       directory: task.repository_path,
+      location: task.workspace_mode,
       distinction: task.repository_path.split(/[\\/]/).filter(Boolean).at(-1) || task.repository_path,
+      createdAt: task.created_at,
       updatedAt: run?.created_at && run.created_at > task.updated_at ? run.created_at : task.updated_at,
       mode: !run ? null : run.execution_mode === 'mock' ? 'demo' : 'codex',
       state: projectState(task, run),
@@ -127,16 +135,12 @@ export function arrange(
       if (mode === '按状态') add(state(work), work);
       if (mode === '按项目') add('directory' in work ? work.distinction : org?.project || '未分项目', work);
       if (mode === '按标签') for (const tag of org?.tags.length ? org.tags : ['未加标签']) add(tag, work);
-      if (mode === '按目录')
-        for (const folder of 'directory' in work
-          ? [work.directory]
-          : org?.directories.length
-            ? org.directories
-            : ['未关联目录']) {
-          const key = folder.normalize().toLowerCase().replaceAll('\\', '/').replace(/\/+$/, '');
-          if (!directoryNames.has(key)) directoryNames.set(key, folder);
-          add(directoryNames.get(key)!, work);
-        }
+      if (mode === '按目录') {
+        const folder = 'directory' in work ? work.directory : (org?.directories[0] ?? '未关联目录');
+        const key = folder.normalize().toLowerCase().replaceAll('\\', '/').replace(/\/+$/, '');
+        if (!directoryNames.has(key)) directoryNames.set(key, folder);
+        add(directoryNames.get(key)!, work);
+      }
     }
   }
   return Array.from(buckets, ([label, items]) => ({ label, items }));

@@ -63,13 +63,23 @@ async function readMaterial(file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   const key = file.name + ':' + btoa(String.fromCharCode(...digest));
-  const parts = [];
-  const chunk = 3 * 8192;
-  for (let i = 0; i < bytes.length; i += chunk)
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + chunk))));
+  // Use the browser's native encoder instead of spreading each chunk into JS arguments.
+  const native = bytes as Uint8Array & { toBase64?: () => string };
+  const base64 = native.toBase64
+    ? native.toBase64()
+    : await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = String(reader.result);
+          resolve(url.slice(url.indexOf(',') + 1));
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.onabort = () => reject(new Error('读取中止'));
+        reader.readAsDataURL(new Blob([bytes]));
+      });
   return {
     material: { name: file.name, mimeType: file.type || 'application/octet-stream', size: bytes.length, key },
-    base64: parts.join(''),
+    base64,
   };
 }
 
@@ -92,7 +102,8 @@ export function useMaterials({ files, select }: MaterialDraft, mode: WorkMode, d
   const [reading, setReading] = useState(false);
   const missing = missingMaterials(files);
   const demo = mode === 'demo' && files.length > 0;
-  const blocked = !!error || reading || demo || missing;
+  const incomplete = !!error || reading || missing;
+  const blocked = incomplete || demo;
   const live = useRef(true);
   useEffect(
     () => () => {
@@ -161,29 +172,33 @@ export function useMaterials({ files, select }: MaterialDraft, mode: WorkMode, d
       >
         添加材料
       </button>
-      {files.map((file) => (
-        <button
-          key={file.name}
-          className="material-item"
-          type="button"
-          aria-label={'移除 ' + file.name}
-          disabled={disabled || reading}
-          onClick={() => {
-            select(files.filter((f) => f !== file));
-            setError('');
-          }}
-        >
-          {file.name}
-          {!contents.has(file.key) && '（待重选）'} ×
-        </button>
-      ))}
-      <span role="status">
+      {files.length > 0 && (
+        <div className="material-list">
+          {files.map((file) => (
+            <button
+              key={file.name}
+              className="material-item"
+              type="button"
+              aria-label={'移除 ' + file.name}
+              disabled={disabled || reading}
+              onClick={() => {
+                select(files.filter((f) => f !== file));
+                setError('');
+              }}
+            >
+              {file.name}
+              {!contents.has(file.key) && '（待重选）'} ×
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="material-status" role="status">
         {reading
           ? '正在读取材料…'
           : missing
             ? '请重新选择待重选的文件，或移除后再提交。'
             : demo
-              ? '演示不会读取材料。请切换到本机 Codex 或移除材料。'
+              ? '演示不读取材料，执行请选本机 Codex。'
               : files.length
                 ? '本次提交会把这些材料交给本机 Codex。刷新后需重新选择。'
                 : ''}
@@ -198,5 +213,5 @@ export function useMaterials({ files, select }: MaterialDraft, mode: WorkMode, d
       )}
     </div>
   );
-  return { drag, picker, blocked };
+  return { drag, picker, blocked, incomplete };
 }

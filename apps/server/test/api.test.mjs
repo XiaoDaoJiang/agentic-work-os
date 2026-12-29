@@ -78,7 +78,7 @@ test('all required input fields and invalid payload shapes are rejected explicit
   for (const value of [null, [], {}, { ...valid, goal: '  ' }, { ...valid, definition_of_done: [''] },
     { ...valid, repository_path: '../relative' }, { ...valid, repository_path: '/bad\npath' },
     { ...valid, verification_draft: { command: 'echo hello', timeout_seconds: Infinity } },
-    { ...valid, state: 'done' }]) assert.throws(() => parseTaskInput(value), /输入/);
+    { ...valid, state: 'done' }]) assert.throws(() => parseTaskInput(value), {status:400,code:'INVALID_INPUT'});
   assert.equal(parseTaskInput(valid).repository_path, valid.repository_path);
   assert.equal(parseTaskInput({ ...valid, repository_path: '/tmp/never-read' }).repository_path, '/tmp/never-read');
   assert.throws(() => parseStartInput({ execution_mode: 'mock', scenario: ['success'], request_id: 'valid-request' }));
@@ -288,5 +288,47 @@ test('project drafts need no verification command and never invent one', async t
   assert.deepEqual(result.data.verification_draft, draft.verification_draft);
   for (const command of [null, 42, ' ', '\0', 'a'.repeat(8001)]) {
     assert.throws(() => parseTaskInput({...valid, verification_draft:{command, timeout_seconds:60}}));
+  }
+});
+
+test('workspace browser rejects foreign requests and relative paths; placement grants no execution', async t => {
+  const { request } = await setup(t);
+  const picker = '/api/work-directory';
+  assert.equal((await request(picker, 'POST', {}, {Origin: 'https://example.invalid'})).status, 403);
+  assert.equal((await request(picker, 'POST', {}, {'X-WorkOS-Session': ''})).status, 403);
+  assert.equal((await request(picker, 'POST', {path: '../outside'})).status, 400);
+  assert.equal((await request('/api/tasks', 'POST', {...valid, workspace_mode:'auto'})).status, 400);
+  for (const workspace_mode of ['local','worktree']) {
+    const input={goal:'调整间距，完成后根据页面检查',repository_path:valid.repository_path,workspace_mode};
+    const {data:task} = await request('/api/tasks', 'POST', input);
+    assert.equal(task.goal,input.goal);
+    assert.equal('verification_draft' in task,false);
+    assert.equal('definition_of_done' in task,false);
+    assert.equal((await request('/api/tasks','POST',{...input, verification_draft:valid.verification_draft})).status,400);
+    assert.equal((await request('/api/tasks','POST',{...input, definition_of_done:['extra']})).status,400);
+    assert.equal(task.workspace_mode, workspace_mode);
+    const start = await request('/api/tasks/'+task.id+'/runs', 'POST', {execution_mode:'real',request_id:randomUUID()});
+    assert.equal(start.status, 403);
+  }
+  assert.deepEqual((await request('/api/runs')).data, []);
+});
+
+test('project attachments survive saving and exact retries but never appear as file contents in lists', async t => {
+  const {request,app}=await setup(t);
+  const file={name:'notes.md',mimeType:'text/markdown',base64:Buffer.alloc(65536,97).toString('base64')};
+  for(const workspace_mode of ['local','worktree']){
+    const data={goal:'用材料整理说明',workspace_mode,repository_path:valid.repository_path,request_id:randomUUID(),materials:[file]};
+    const save=body=>request('/api/tasks','POST',body);
+    const created=await save(data);
+    assert.equal(created.status,201);
+    const task=created.data;
+    assert.deepEqual(task.material_names,[file.name]);
+    assert.deepEqual((await save(data)).data,task);
+    assert.equal((await save({...data,materials:[{...file,base64:'Yg=='}]})).status,409);
+    assert.equal((await save({...data,materials:[file,file]})).status,400);
+    assert.equal((await save({...data,materials:[{...file,name:'../notes.md'}]})).status,400);
+    assert.equal(JSON.stringify((await request('/api/tasks')).data).includes(file.base64),false);
+    app.store.updateTask(task.id,{goal:'继续',workspace_mode,repository_path:valid.repository_path});
+    assert.deepEqual(app.store.projectMaterials(task.id),[file]);
   }
 });

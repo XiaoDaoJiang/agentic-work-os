@@ -34,8 +34,6 @@ function changes(base) {
     'apps',
     'tools',
     'tests/e2e',
-    'experiments/milestone-0/src',
-    'experiments/milestone-0/native-runner/src',
     'package.json',
     'package-lock.json',
     'playwright.config.mjs',
@@ -83,7 +81,10 @@ function check(args) {
   run('--run', 'typecheck');
   if (!selected.length) return;
   run('--run', 'build');
-  if (selected.includes('server')) run('tools/test-server.mjs');
+  if (selected.includes('server')) {
+    run('tools/test-server.mjs');
+    run('--run', 'test:runner');
+  }
   const studio = selected.includes('studio'),
     code = selected.includes('engineering');
   if (studio || code)

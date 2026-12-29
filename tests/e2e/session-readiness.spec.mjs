@@ -1,3 +1,4 @@
+import { chooseFolder } from './choose-folder.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -6,13 +7,10 @@ import {startTestService} from '../../tools/test-service.mjs';
 
 // UI fault injection and real local restart checks; no Run or CLI is started.
 async function fillTask(page,directory){
- await page.getByRole('button',{name:'添加工作目录'}).click();
-    await page.getByRole('checkbox',{name:'修改目录中的文件'}).check();
-    await page.getByText('完成标准与检查',{exact:false}).click();
+ await chooseFolder(page,directory);
+ await page.getByLabel('执行位置').selectOption('worktree');
     await page.getByLabel('你想完成什么？',{exact:true}).fill('Session readiness fixture');
- await page.getByLabel('完成标准（每行一条）').fill('Task is persisted exactly once');
- await page.getByLabel('工作目录 1',{exact:true}).fill(directory);
- await page.getByLabel('检查命令（仅保存）').fill('node --version');
+
 }
 test('first save shares initialization session and fast reads do not repeat capability checks',async({page})=>{
  const directory=mkdtempSync(join(tmpdir(),'workos-session-ui-')),service=await startTestService(directory);
@@ -20,7 +18,10 @@ test('first save shares initialization session and fast reads do not repeat capa
  await page.route('**/api/session',async route=>{sessions++;await held;await route.continue();});
  page.on('request',request=>{const path=new URL(request.url()).pathname;if(path==='/api/capabilities')capabilities++;if(path==='/api/tasks'){if(request.method()==='GET')taskReads++;else writes++;}});
  try{
-  await page.goto(service.origin + '/');await fillTask(page,directory);
+  await page.addInitScript(path => sessionStorage.setItem('workos:studio:draft', JSON.stringify({
+    instruction:'Session readiness fixture',directories:[path],project:{location:'worktree'}
+  })),directory);
+  await page.goto(service.origin + '/');
   await expect.poll(()=>sessions).toBe(1);
   await page.getByRole('button',{name:'保存草稿',exact:true}).click();
   await expect(page.getByRole('button',{name:'保存中…'})).toBeDisabled();
@@ -55,7 +56,7 @@ test('slow capability refresh closes unavailable capabilities and recovers on a 
 
 test('same-route navigation retains the old session; real restart rejects then explicit retry saves once',async({page},info)=>{
  const directory=mkdtempSync(join(tmpdir(),'workos-session-restart-'));let service=await startTestService(directory),sessions=0;
- page.on('request',request=>{if(new URL(request.url()).pathname==='/api/session')sessions++;});
+ await page.route('**/api/session', async route=>{sessions++;await route.continue();});
  try{
   await page.goto(service.origin + '/');await fillTask(page,directory);await page.getByRole('button',{name:'保存草稿',exact:true}).click();
   await expect(page.getByText('草稿已保存',{exact:true})).toBeVisible();expect(sessions).toBe(1);

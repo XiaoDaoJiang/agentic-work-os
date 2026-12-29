@@ -1,3 +1,4 @@
+import { chooseFolder } from './choose-folder.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,8 +14,7 @@ async function projectDraft(page, firstDirectory = 'C:/fixture/calendar') {
     staticDir: resolve('apps/web/dist'),
   });
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const folder = page.getByLabel('工作目录 1', { exact: true });
-  const toggle = page.getByRole('checkbox', { name: '修改目录中的文件' });
+  const toggle = page.getByLabel('执行位置', { exact: true });
   async function loseReceipt(action) {
     let dropped = false;
     await page.route('**/api/tasks', async (route) => {
@@ -29,16 +29,14 @@ async function projectDraft(page, firstDirectory = 'C:/fixture/calendar') {
   }
   const fill = async () => {
     await page.getByLabel('你想完成什么？', { exact: true }).fill('校对活动通知');
-    await button('添加工作目录').click();
-    if (firstDirectory) await folder.fill(firstDirectory);
-    await toggle.check();
+    await chooseFolder(page, firstDirectory);
+    await toggle.selectOption('worktree');
   };
   await page.goto(app.origin);
   await fill();
   return {
     app,
     button,
-    folder,
     toggle,
     fill,
     loseReceipt,
@@ -50,30 +48,22 @@ async function projectDraft(page, firstDirectory = 'C:/fixture/calendar') {
   };
 }
 
-for (const method of ['fill', 'pressSequentially']) {
-  test('first directory keeps the criteria entered before the path via ' + method, async ({ page }) => {
-    const { app, button, folder, close } = await projectDraft(page, '');
+for (const method of ['cancel', 'same directory']) {
+  test('keeps all user instructions after picker ' + method, async ({ page }) => {
+    const { app, button, close } = await projectDraft(page, 'C:/fixture/first');
     try {
-      await page.locator('.project-input summary').click();
-      const criteria = page.getByLabel('完成标准（每行一条）');
-      const command = page.getByLabel('检查命令（仅保存）');
-      const timeout = page.getByLabel('检查超时（秒）');
-      const text = 'The sealed result can be replayed and downloaded';
-      await criteria.fill(text);
-      await command.fill('DO_NOT_RUN');
-      await timeout.fill('123');
-      await folder[method]('C:/fixture/first');
-      await folder.press('Tab');
-      await expect(criteria).toHaveValue(text);
-      await expect(command).toHaveValue('DO_NOT_RUN');
-      await expect(timeout).toHaveValue('123');
+      const text = '请核对日期，检查方式根据实际情况决定。';
+      await page.getByLabel('你想完成什么？').fill(text);
+      await chooseFolder(page, method === 'cancel' ? null : 'C:/fixture/first');
+      await expect(page.getByRole('button', { name: '更换工作目录' })).toBeFocused();
+      await expect(page.getByLabel('你想完成什么？')).toHaveValue(text);
       await button('保存草稿').click();
       await expect(page).toHaveURL(/#task=/);
       expect(app.store.listTasks()).toMatchObject([
         {
           repository_path: 'C:/fixture/first',
-          definition_of_done: [text],
-          verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 123 },
+          goal: text,
+          workspace_mode: 'worktree',
         },
       ]);
       expect(app.store.listRuns()).toHaveLength(0);
@@ -119,7 +109,7 @@ test('retrying one saved project and its first attempt from two tabs never start
     const popup = page.waitForEvent('popup');
     await page.evaluate(() => void window.open('/', '_blank'));
     const other = await popup;
-    await expect(other.getByRole('checkbox', { name: '修改目录中的文件' })).toBeChecked();
+    await expect(other.getByLabel('执行位置')).toHaveValue('worktree');
     await button('开始演示').click();
     await expect(page.getByTestId('run-state')).toHaveText('模拟成功');
     await other.getByRole('button', { name: '开始演示', exact: true }).click();
@@ -137,8 +127,8 @@ test('another edit before retry cannot be replaced or started from the original 
   const { app, button, loseReceipt, close } = await projectDraft(page);
   try {
     await loseReceipt('开始演示');
-    const [{ id, definition_of_done, repository_path, verification_draft }] = app.store.listTasks();
-    app.store.updateTask(id, { goal: '新的目标', definition_of_done, repository_path, verification_draft });
+    const [{ id, workspace_mode, repository_path }] = app.store.listTasks();
+    app.store.updateTask(id, { goal: '新的目标', workspace_mode, repository_path });
     await button('开始演示').click();
     await expect(page.getByRole('alert').first()).toContainText('已保存的工作与这次要求不同');
     await expect(page.getByLabel('你想完成什么？')).toHaveValue('校对活动通知');
@@ -149,69 +139,55 @@ test('another edit before retry cannot be replaced or started from the original 
   }
 });
 
-test('restored options require fresh confirmation before a verification command may run', async ({
-  page,
-}) => {
-  await page.route('**/api/session', (route) =>
+test('a real start sends the complete request without running a command from the text', async ({ page }) => {
+  await page.route('**/api/session', async (route) =>
     route.fulfill({
-      json: { real_execution: true, accept: true, accepted_delivery: true, codex_profile: { reason: '' } },
+      json: {
+        ...(await (await route.fetch()).json()),
+        workspace_modes: ['local', 'worktree'],
+        real_execution: true,
+        accept: true,
+        accepted_delivery: true,
+        codex_profile: { reason: '' },
+      },
     }),
   );
-  const { app, button, folder, toggle, close } = await projectDraft(page);
+  const { button, toggle, close } = await projectDraft(page);
   try {
+    const text = '先分析失败原因，再决定是否运行 npm test。';
+    await page.getByLabel('你想完成什么？').fill(text);
     await button('本机 Codex').click();
-    await page.locator('.project-input summary').click();
-    await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_RUN');
-    const agree = page.getByRole('checkbox', { name: /本次执行验证/ });
-    await agree.check();
-    await toggle.uncheck();
-    await toggle.check();
-    await expect(agree).not.toBeChecked();
-    await agree.check();
-    await button('演示').click();
-    await button('本机 Codex').click();
-    await expect(agree).not.toBeChecked();
-    await agree.check();
-    await folder.fill('C:/fixture/other');
-    await expect(agree).toHaveCount(0);
-    expect(app.store.listRuns()).toHaveLength(0);
+    await expect(page.getByRole('checkbox', { name: /执行验证/ })).toHaveCount(0);
+    await toggle.selectOption('local');
+    await toggle.selectOption('worktree');
+    const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/tasks'));
+    const start = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
+    await button('开始工作').click();
+    expect((await saved).postDataJSON()).toEqual({
+      goal: text,
+      workspace_mode: 'worktree',
+      repository_path: 'C:/fixture/calendar',
+      request_id: expect.any(String),
+    });
+    expect((await start).postDataJSON()).toEqual({ execution_mode: 'real', request_id: expect.any(String) });
   } finally {
     await close();
   }
 });
 
-test('same-directory toggle remembers unsent options but never transfers commands to other directories or simple work', async ({
-  page,
-}) => {
-  const { button, folder, toggle, close } = await projectDraft(page);
+test('editing a saved task has only one instruction and retains its workspace', async ({ page }) => {
+  const { app, button, close } = await projectDraft(page);
   try {
-    const options = page.locator('.project-input summary');
-    const criteria = page.getByLabel('完成标准（每行一条）');
-    const command = page.getByLabel('检查命令（仅保存）');
-    const timeout = page.getByLabel('检查超时（秒）');
-    await options.click();
-    await criteria.fill('核对日期');
-    await command.fill('DO_NOT_RUN');
-    await timeout.fill('123');
-    await toggle.uncheck();
-    await page.reload();
-    await expect(toggle).not.toBeChecked();
-    await toggle.check();
-    await options.click();
-    await expect(criteria).toHaveValue('核对日期');
-    await expect(command).toHaveValue('DO_NOT_RUN');
-    await expect(timeout).toHaveValue('123');
-    await folder.fill('C:/fixture/invitations');
-    await expect(command).toHaveValue('');
-    await command.fill('DO_NOT_USE');
-    await toggle.uncheck();
-    const submitted = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/works'));
-    await button('开始演示').click();
-    const data = (await submitted).postDataJSON();
-    expect(data.directories).toEqual(['C:/fixture/invitations']);
-    expect(JSON.stringify(data)).not.toContain('DO_NOT');
-    expect(data).not.toHaveProperty('project');
-    await expect(button('确认演示')).toBeVisible();
+    await button('保存草稿').click();
+    await button('编辑输入').click();
+    await expect(page.getByLabel(/检查命令|完成标准|检查超时/)).toHaveCount(0);
+    await page.getByLabel('目标', { exact: true }).fill('改完后看一下实际效果');
+    await button('保存修改').click();
+    await expect(page.getByText('修改已保存', { exact: true })).toBeVisible();
+    const [task] = app.store.listTasks();
+    expect(task).toMatchObject({ goal: '改完后看一下实际效果', workspace_mode: 'worktree' });
+    expect(task).not.toHaveProperty('verification_draft');
+    expect(task).not.toHaveProperty('definition_of_done');
   } finally {
     await close();
   }
@@ -228,8 +204,7 @@ test('a changed project cannot be started from the new-work screen, existing pag
       app.store.updateTask(saved.id, {
         goal,
         repository_path: 'C:/fixture/' + goal,
-        definition_of_done: saved.definition_of_done,
-        verification_draft: saved.verification_draft,
+        workspace_mode: saved.workspace_mode,
       });
     let revision = 1;
     await page.route('**/api/tasks/*/runs', async (route) => {
@@ -287,13 +262,14 @@ test('one composer, one history and one search for goals with and without a proj
     const original = page.url();
     await home.click();
     await input.fill('修正报名表的日期格式');
-    await button('添加工作目录').press('Enter');
+    await chooseFolder(page, 'C:/fixture/calendar', true);
     await expect(input).toHaveValue('修正报名表的日期格式');
-    const folder = page.getByLabel('工作目录 1', { exact: true });
-    await folder.fill('C:/fixture/calendar');
-    await page.getByRole('checkbox', { name: '修改目录中的文件' }).check();
+    await page.getByLabel('执行位置').selectOption('worktree');
     await page.reload();
-    await expect(folder).toHaveValue('C:/fixture/calendar');
+    await expect(page.getByRole('button', { name: '更换工作目录' })).toHaveAttribute(
+      'title',
+      'C:/fixture/calendar',
+    );
     await expect(input).toHaveValue('修正报名表的日期格式');
     expect(await page.locator('body').innerText()).not.toMatch(/代码工作台|Git|仓库|工作树路径|分支|commit/i);
     await page.screenshot({ path: info.outputPath('compose.png') });
@@ -361,44 +337,38 @@ test('optional directories stay with one work across drafts, search, restart and
     await page.goto(app.origin);
     const goal = page.getByLabel('你想完成什么？');
     await goal.fill('一起整理界面与服务的说明');
-    await button('添加工作目录').click();
-    const one = page.getByLabel('工作目录 1', { exact: true });
-    const two = page.getByLabel('工作目录 2', { exact: true });
-    await one.fill('C:/fixture/front');
-    await button('再加一个目录').press('Enter');
-    await two.fill('C:/fixture/back');
+    await chooseFolder(page, 'C:/fixture/front');
     await page.reload();
-    await expect(one).toHaveValue('C:/fixture/front');
-    await expect(two).toHaveValue('C:/fixture/back');
+    const one = page.getByRole('button', { name: '更换工作目录' });
+    await expect(one).toHaveAttribute('title', 'C:/fixture/front');
     await expect(goal).toHaveValue('一起整理界面与服务的说明');
     await expect(page.getByRole('checkbox', { name: '修改目录中的文件' })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('folders.png') });
     await page.setViewportSize({ width: 320, height: 720 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
-    await button('移除工作目录 2').click();
-    await expect(two).toHaveCount(0);
-    await button('再加一个目录').click();
-    await two.fill('C:/fixture/back');
+    await chooseFolder(page, 'C:/fixture/back');
+    await expect(one).toHaveCount(1);
+    await button('移除工作目录').click();
     await goal.press('Control+Enter');
     await expect(button('确认演示')).toBeEnabled();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
     await button('归属与关联').click();
-    await expect(page.getByLabel('关联目录')).toHaveValue('C:/fixture/front\nC:/fixture/back');
-    await page.keyboard.press('Escape');
+    await page.getByLabel('关联目录').fill('C:/fixture/front\nC:/fixture/back');
+    await button('保存归属').click();
+    await expect(page.getByText('已保存工作归属', { exact: true })).toBeVisible();
+    await page.reload();
     await page.getByLabel('查看方式').selectOption('按目录');
     const records = page.getByRole('navigation', { name: '工作记录' });
     const rows = records.getByRole('link').filter({ hasText: '一起整理界面与服务的说明' });
     await expect(records).toContainText('C:/fixture/front');
-    await expect(records).toContainText('C:/fixture/back');
-    await expect(rows).toHaveCount(2);
+    await expect(records).not.toContainText('C:/fixture/back');
+    await expect(rows).toHaveCount(1);
     const folder = records.getByRole('button', { name: 'C:/fixture/front', exact: true });
     await folder.press('Enter');
     await expect(folder).toHaveAttribute('aria-expanded', 'false');
-    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveCount(0);
     await folder.press('Enter');
-    await expect(rows).toHaveCount(2);
-    expect(await rows.nth(0).getAttribute('href')).toEqual(await rows.nth(1).getAttribute('href'));
+    await expect(rows).toHaveCount(1);
     await page.keyboard.press('Control+k');
     await page.getByRole('searchbox').fill('back');
     await expect(page.getByRole('row')).toHaveCount(1);
@@ -406,10 +376,10 @@ test('optional directories stay with one work across drafts, search, restart and
     await page.getByRole('link', { name: '新工作', exact: true }).click();
     await expect(one).toHaveCount(0);
     await records.getByRole('button', { name: '使用目录 C:/fixture/front 新建工作' }).click();
-    await expect(one).toHaveValue('C:/fixture/front');
+    await expect(one).toHaveAttribute('title', 'C:/fixture/front');
     await expect(goal).toBeFocused();
     await page.screenshot({ path: info.outputPath('from-folder.png') });
-    await button('移除工作目录 1').click();
+    await button('移除工作目录').click();
     await expect(button('添加工作目录')).toBeVisible();
     expect(await (await page.request.get(app.origin + '/api/tasks')).json()).toEqual([]);
   } finally {
@@ -448,11 +418,9 @@ test('using a previous result or practice cannot discard project instructions or
     await expect(button('用这条做法新建')).toBeVisible();
     await home.click();
     await goal.fill('修复下拉菜单');
-    await button('添加工作目录').click();
-    await page.getByLabel('工作目录 1', { exact: true }).fill('C:/fixture/form');
-    await page.getByRole('checkbox', { name: '修改目录中的文件' }).check();
-    await page.getByText('完成标准与检查', { exact: false }).click();
-    await page.getByLabel('检查命令（仅保存）').fill('DO_NOT_RUN');
+    await chooseFolder(page, 'C:/fixture/form');
+
+    await page.getByLabel('执行位置').selectOption('worktree');
     await page.getByRole('link', { name: /撰写邮件/ }).click();
     await button('下次也这样做').click();
     await button('用这条做法新建').click();
@@ -461,10 +429,62 @@ test('using a previous result or practice cannot discard project instructions or
     await expect(page.getByRole('alert')).toContainText('再引用成果');
     await home.click();
     await expect(goal).toHaveValue('修复下拉菜单');
-    await page.getByText('完成标准与检查', { exact: false }).click();
-    await expect(page.getByLabel('检查命令（仅保存）')).toHaveValue('DO_NOT_RUN');
     await expect(button('开始演示')).toBeEnabled();
-    await expect(page.getByRole('checkbox', { name: '修改目录中的文件' })).toBeChecked();
+    await expect(page.getByLabel('执行位置')).toHaveValue('worktree');
+  } finally {
+    await page.close();
+    await app.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('sidebar keeps creation order when switching projects and updating an older task', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'workos-order-'));
+  const app = await createApplication({
+    databasePath: join(dir, 'db.sqlite'),
+    port: 0,
+    staticDir: resolve('apps/web/dist'),
+  });
+  try {
+    await page.setViewportSize({ width: 1127, height: 1020 });
+    const create = (goal, folder) =>
+      app.store.createTask({ goal, repository_path: 'C:/fixture/' + folder, workspace_mode: 'local' });
+    const first = create('早期任务', 'alpha');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    create('中间任务', 'beta');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    create('最近任务', 'alpha');
+    const records = page.getByRole('navigation', { name: '工作记录' });
+    const rows = records.getByRole('link');
+    const expected = [/最近任务/, /早期任务/, /中间任务/];
+    await page.goto(app.origin);
+    await page.getByLabel('查看方式').selectOption('按项目');
+    await expect(rows).toHaveText(expected);
+    for (const name of [/中间任务/, /早期任务/, /最近任务/]) {
+      await rows.filter({ hasText: name }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+      await expect(rows).toHaveText(expected);
+    }
+    app.store.updateTask(first.id, {
+      goal: '早期任务已修改',
+      repository_path: 'C:/fixture/alpha',
+      workspace_mode: 'local',
+    });
+    await page.reload();
+    await page.getByLabel('查看方式').selectOption('工作树');
+    await expect(rows).toHaveText([/最近任务/, /中间任务/, /早期任务已修改/]);
+    for (let i = 0; i < 25; i++) create('后续任务' + i, 'beta');
+    await page.reload();
+    await page.getByLabel('查看方式').selectOption('工作树');
+    await expect(rows).toHaveCount(28);
+    await records.evaluate((nav) => {
+      nav.scrollTop = nav.scrollHeight;
+    });
+    const before = await records.evaluate((nav) => nav.scrollTop);
+    expect(before).toBeGreaterThan(0);
+    await rows.filter({ hasText: '早期任务已修改' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('早期任务已修改');
+    expect(await records.evaluate((nav) => nav.scrollTop)).toBe(before);
   } finally {
     await page.close();
     await app.close();

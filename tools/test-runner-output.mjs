@@ -5,11 +5,12 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import { isBuiltin } from 'node:module';
+import { test as runTest } from 'node:test';
+const test = process.platform === 'win32' && (!isBuiltin('node:ffi') || process.arch !== 'x64') ? runTest.skip : runTest;
 import { fileURLToPath } from 'node:url';
 
-assert.equal(process.platform, 'win32', 'This fixture requires the Windows Job Object runner');
-const defaultHelper = fileURLToPath(new URL('../experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe', import.meta.url));
+const defaultHelper = fileURLToPath(new URL('./node-runner.mjs', import.meta.url));
 const helper = resolve(process.argv[2] ?? defaultHelper);
 const stdoutSize = 1024 * 1024;
 const stderrSize = 256 * 1024;
@@ -48,7 +49,7 @@ async function runFixture(t, onStarted) {
     runtime_id: randomUUID(), spawn_nonce: randomUUID(), repository_identity: 'output-fixture',
     base_revision: 'a'.repeat(40), helper_revision: 'output-fixture', receipt_path: receipt,
   }));
-  const child = spawn(helper, [request], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', helper, request], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const watchdog = setTimeout(() => child.kill(), 25000);
   const result = { kinds: [], stdout: 0, stderr: 0, terminal: null, stderrFromHelper: '' };
   let pending = '';

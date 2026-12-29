@@ -8,9 +8,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../dist/store.js';
 import { RealExecutor, assertBaseline, ensureWorkRepository, receiptMatches } from '../dist/real-executor.js';
 import { WorkStore } from '../dist/work-store.js';
-import { executionIdentity, readExecutionProfile, readReviewProfile, sha256File, verificationShell, g1Cases, g2Cases } from '../dist/execution-profile.js';
+import { sourceRoot, runnerSupported, executionIdentity, readExecutionProfile, readReviewProfile, sha256File, verificationProgram, g1Cases, g2Cases } from '../dist/execution-profile.js';
 import { createApplication } from '../dist/app.js';
 import { release } from 'node:os';
+const runner = realpathSync(join(sourceRoot,'tools/node-runner.mjs'));
+const profileTest = runnerSupported ? test : test.skip;
+test('a host without a qualified runner cannot activate a real profile', {skip:runnerSupported}, () => {
+    assert.equal(readExecutionProfile('missing-gate.json'), null);
+});
 function fixture(t) { const directory = mkdtempSync(join(tmpdir(), 'workos-g1-unit-')); const source = join(directory, 'source'); mkdirSync(source); const git = args => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8', windowsHide: true }).trim(); git(['init']); writeFileSync(join(source, 'a.txt'), 'baseline'); git(['add', '.']); git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']); const store = new Store(join(directory, 'state.sqlite')); t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); }); const task = store.createTask({ goal: 'no process should start', definition_of_done: ['fixture'], repository_path: source, verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 60 } }); const profile = { executable: process.execPath, helper: process.execPath, model: 'gpt-6.1-sol', codex_version: 'fixture', evidence_path: '' }; return { directory, source, store, task, profile, git }; }
 test('forward migration preserves v1 mock snapshots, logs and immutable guards', t => {
     const dir = mkdtempSync(join(tmpdir(), 'workos-v1-'));
@@ -29,7 +34,7 @@ test('forward migration preserves v1 mock snapshots, logs and immutable guards',
     old.close();
     const store = new Store(file);
     try {
-        assert.equal(store.schemaVersion(), 11);
+        assert.equal(store.schemaVersion(), 12);
         assert.deepEqual({...store.db.prepare('SELECT * FROM runs').get()},originalRun);
         assert.deepEqual({...store.db.prepare('SELECT * FROM tasks').get()},originalTask);
         assert.deepEqual(store.db.prepare('PRAGMA foreign_key_check').all(),[]);
@@ -81,15 +86,15 @@ test('Task edited during asynchronous preflight cannot mix old repository and ne
     await executor.close();
     assert.equal(store.listRuns().length, 0);
 });
-test('G1 default denies absent, incomplete, stale and tampered evidence', t => {
+profileTest('G1 default denies absent, incomplete, stale and tampered evidence', t => {
     const { directory } = fixture(t);
     assert.equal(readExecutionProfile(), null);
     const file = join(directory, 'evidence.json');
     const sources = executionIdentity();
-    const manifest = { verification_shell:verificationShell(), verification_shell_sha256:sha256File(verificationShell()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'windows-processkit-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: process.execPath, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(process.execPath), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
+    const manifest = { verification_program:verificationProgram(), verification_program_sha256:sha256File(verificationProgram()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'node-process-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: runner, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(runner), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
     writeFileSync(file, JSON.stringify(manifest));
     assert.ok(readExecutionProfile(file));
-    for (const patch of [{ profile: 'windows-processkit-codex-exec' }, { activation: 'diagnostic' }, { node: 'v0' }, { sources: {} }, { helper_sha256: 'wrong' }, { cases: {} }]) {
+    for (const patch of [{ profile: 'windows-processkit-codex-app-server' }, { activation: 'diagnostic' }, { node: 'v0' }, { sources: {} }, { helper_sha256: 'wrong' }, { cases: {} }]) {
         writeFileSync(file, JSON.stringify({ ...manifest, ...patch }));
         assert.equal(readExecutionProfile(file), null);
     }
@@ -98,15 +103,15 @@ function localEvidence(t) {
     const { directory } = fixture(t);
     const g1File = join(directory, 'node-g1.json'), g2File = join(directory, 'node-g2.json');
     const nodeIdentity = { node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath) };
-    const g1 = { verification_shell: verificationShell(), verification_shell_sha256: sha256File(verificationShell()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'windows-processkit-codex-app-server', platform: 'win32/x64', node: process.version, ...nodeIdentity, os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources: executionIdentity(), executable: process.execPath, helper: process.execPath, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(process.execPath), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
+    const g1 = { verification_program: verificationProgram(), verification_program_sha256: sha256File(verificationProgram()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'node-process-codex-app-server', platform: 'win32/x64', node: process.version, ...nodeIdentity, os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources: executionIdentity(), executable: process.execPath, helper: runner, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(runner), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
     writeFileSync(g1File, JSON.stringify(g1));
     const profile = readExecutionProfile(g1File);
     assert.ok(profile);
-    const g2 = { schema: 'fmvp-g2-v1', activation: 'passed', source_identity: profile.source_identity, executable_sha256: g1.executable_sha256, helper_sha256: g1.helper_sha256, node: process.version, ...nodeIdentity, os_release: release(), platform: 'win32/x64', verification_shell_sha256: g1.verification_shell_sha256, model: g1.model, cases: Object.fromEntries(g2Cases.map(name => [name, 'passed'])) };
+    const g2 = { schema: 'fmvp-g2-v1', activation: 'passed', source_identity: profile.source_identity, executable_sha256: g1.executable_sha256, helper_sha256: g1.helper_sha256, node: process.version, ...nodeIdentity, os_release: release(), platform: 'win32/x64', verification_program_sha256: g1.verification_program_sha256, model: g1.model, cases: Object.fromEntries(g2Cases.map(name => [name, 'passed'])) };
     writeFileSync(g2File, JSON.stringify(g2));
     return { directory, g1File, g2File, g1, g2, profile };
 }
-for (const gate of ['G1', 'G2']) test(`${gate} binds activation to the current Node executable path and bytes`, t => {
+for (const gate of ['G1', 'G2']) profileTest(`${gate} binds activation to the current Node executable path and bytes`, t => {
     const { g1File, g2File, g1, g2, profile } = localEvidence(t);
     const read = () => gate === 'G1' ? readExecutionProfile(g1File) : readReviewProfile(profile, g2File);
     assert.ok(read());
@@ -116,7 +121,7 @@ for (const gate of ['G1', 'G2']) test(`${gate} binds activation to the current N
     }
 });
 
-test('each capability read verifies the agent once and notices later changes without a restart', async t => {
+profileTest('each capability read verifies the agent once and notices later changes without a restart', async t => {
     const { default: fs } = await import('node:fs');
     const { syncBuiltinESMExports } = await import('node:module');
     const { directory, g1File, g2File, g1, g2 } = localEvidence(t);
@@ -156,7 +161,7 @@ test('each capability read verifies the agent once and notices later changes wit
     }
 });
 
-test('installed AI runtime drift invalidates activation without changing the lockfile', async t => {
+profileTest('installed AI runtime drift invalidates activation without changing the lockfile', async t => {
     const { default: fs } = await import('node:fs');
     const { syncBuiltinESMExports } = await import('node:module');
     const { fileURLToPath } = await import('node:url');
@@ -170,7 +175,7 @@ test('installed AI runtime drift invalidates activation without changing the loc
     assert.ok(sources['package-lock.json']);
     assert.ok(sources['apps/server/package.json']);
     const file = join(directory, 'dependency-evidence.json');
-    const manifest = { verification_shell:verificationShell(), verification_shell_sha256:sha256File(verificationShell()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'windows-processkit-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: process.execPath, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(process.execPath), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
+    const manifest = { verification_program:verificationProgram(), verification_program_sha256:sha256File(verificationProgram()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'node-process-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: runner, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(runner), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
     writeFileSync(file, JSON.stringify(manifest));
     assert.ok(readExecutionProfile(file));
     const read = fs.readFileSync;
@@ -184,11 +189,11 @@ test('installed AI runtime drift invalidates activation without changing the loc
     assert.ok(readExecutionProfile(file));
 });
 
-test('application revalidates activation evidence before each actual start', async (t) => {
+profileTest('application revalidates activation evidence before each actual start', async (t) => {
     const { directory, source } = fixture(t);
     const evidence = join(directory, 'g1.json');
     const sources = executionIdentity();
-    const manifest = { verification_shell:verificationShell(), verification_shell_sha256:sha256File(verificationShell()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'windows-processkit-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: process.execPath, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(process.execPath), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
+    const manifest = { verification_program:verificationProgram(), verification_program_sha256:sha256File(verificationProgram()), schema: 'fmvp-g1-v1', activation: 'passed', profile: 'node-process-codex-app-server', platform: 'win32/x64', node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: release(), model: 'gpt-6.1-sol', code_sha: 'a'.repeat(40), sources, executable: process.execPath, helper: runner, executable_sha256: sha256File(process.execPath), helper_sha256: sha256File(runner), codex_version: 'fixture', cases: Object.fromEntries(g1Cases.map(name => [name, 'passed'])) };
     writeFileSync(evidence, JSON.stringify(manifest));
     const app = await createApplication({ databasePath: join(directory, 'app.sqlite'), port: 0, g1EvidencePath: evidence });
     try {
@@ -347,7 +352,7 @@ test('post-Agent Git observation failure cannot release a safe Agent boundary lo
     try {
         const { run } = await executor.start(task.id, 'post-agent-git-timeout');
         const execution = run.input_snapshot.execution;
-        const raw = Buffer.from(JSON.stringify({ schema: 'runtime-receipt-v0', root_pid: 23456, process_identity: 'fixture-identity', started_at: 'fixture', run_id: run.id, runtime_instance_id: execution.runtime_id, spawn_nonce: execution.spawn_nonce, helper_revision: execution.helper_revision, containment: { mechanism: 'job_object', boundary_id: `diagnostic:${run.id}` }, workspace: { canonical_path: execution.workspace_path, repository_identity: execution.repository_identity, workspace_id: run.id } }));
+        const raw = Buffer.from(JSON.stringify({ schema: 'runtime-receipt-v0', root_pid: 23456, process_identity: 'fixture-identity', started_at: 'fixture', run_id: run.id, runtime_instance_id: execution.runtime_id, spawn_nonce: execution.spawn_nonce, helper_revision: execution.helper_revision, containment: { mechanism: process.platform === 'win32' ? 'job_object' : 'process_group', boundary_id: `diagnostic:${run.id}` }, workspace: { canonical_path: execution.workspace_path, repository_identity: execution.repository_identity, workspace_id: run.id } }));
         writeFileSync(execution.receipt_path, JSON.stringify({schema:'runtime-receipt-store-v0',run_id:run.id,spawn_nonce:execution.spawn_nonce,raw_bytes:[...raw],sha256:createHash('sha256').update(raw).digest('hex')}));
         assert.equal(receiptMatches(run),true);
         const validEnvelope = readFileSync(execution.receipt_path,'utf8');
@@ -380,11 +385,11 @@ test('v2 held Run owner migrates intact to the preparation-aware v3 lock', t => 
     const {run} = store.startRealRun(task.id,'v2-held-request',execution);
     store.db.exec('DROP TABLE resource_lock; CREATE TABLE resource_lock(singleton INTEGER PRIMARY KEY CHECK(singleton=1),run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),facts_json TEXT NOT NULL CHECK(json_valid(facts_json))) STRICT;');
     store.db.prepare('INSERT INTO resource_lock VALUES(1,?,?)').run(run.id,JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'v2'}));
-    store.db.exec('DROP TABLE work_practice_feedback; DROP TABLE work_practices; DROP TABLE work_references; DROP TABLE work_organization; DROP TABLE work_requests; DROP TABLE review_decisions; DROP TABLE artifacts; DROP TABLE events; DROP TRIGGER review_transition; DROP TRIGGER completed_decision; DROP TRIGGER sealed_execution_facts_insert; DROP TRIGGER sealed_run_logs_insert; DROP TABLE stage_observations; DROP TABLE captured_versions; DROP TABLE verification_results; DROP TABLE stage_output; DROP TRIGGER immutable_execution_facts_update; DROP TRIGGER immutable_execution_facts_delete; DELETE FROM schema_migrations WHERE version>=3; PRAGMA user_version=2;');
+    store.db.exec('DROP TABLE project_materials; DROP TABLE work_practice_feedback; DROP TABLE work_practices; DROP TABLE work_references; DROP TABLE work_organization; DROP TABLE work_requests; DROP TABLE review_decisions; DROP TABLE artifacts; DROP TABLE events; DROP TRIGGER review_transition; DROP TRIGGER completed_decision; DROP TRIGGER sealed_execution_facts_insert; DROP TRIGGER sealed_run_logs_insert; DROP TABLE stage_observations; DROP TABLE captured_versions; DROP TABLE verification_results; DROP TABLE stage_output; DROP TRIGGER immutable_execution_facts_update; DROP TRIGGER immutable_execution_facts_delete; DELETE FROM schema_migrations WHERE version>=3; PRAGMA user_version=2;');
     store.close();
     const reopened = new Store(join(directory,'state.sqlite'));
     try {
-        assert.equal(reopened.schemaVersion(),11);
+        assert.equal(reopened.schemaVersion(),12);
         assert.equal(reopened.resourceLock().run_id,run.id);
         assert.equal(reopened.resourceLock().request_id,null);
         assert.throws(()=>reopened.reservePreparation(task.id,'blocked-by-v2-lock'),/资源/);
@@ -401,7 +406,7 @@ test('Agent budget is finite and frozen independently of Verification and later 
         const { run } = await executor.start(task.id, 'agent-budget-request', { verify: true, expected_task_revision: task.revision });
         assert.equal(launched.id, run.id);
         assert.equal(run.input_snapshot.execution.timeout_ms, 600000);
-        assert.equal(run.input_snapshot.execution.profile_id, 'windows-processkit-codex-app-server');
+        assert.equal(run.input_snapshot.execution.profile_id, 'node-process-codex-app-server');
         assert.equal(run.input_snapshot.execution.driver_program, process.execPath);
         assert.equal(run.input_snapshot.execution.executable, profile.executable);
         assert.match(run.input_snapshot.execution.argv[0].replaceAll('\\', '/'), /\/codex-app-server-driver\.js$/);
@@ -414,5 +419,53 @@ test('Agent budget is finite and frozen independently of Verification and later 
         const frozen = store.getRun(run.id).input_snapshot;
         assert.equal(frozen.execution.timeout_ms, 600000);
         assert.equal(frozen.verification.verification_invocation_v0.timeout_ms, 60000);
+    } finally { await executor.close(); }
+});
+
+for (const location of ['local', 'worktree']) {
+    test('workspace choice: ' + location + ' uses the selected location and preserves user edits', async t => {
+        const { directory, source, store, profile, git } = fixture(t);
+        const local = location === 'local';
+        const origin = local ? join(directory, '普通 目录') : source;
+        if (local) mkdirSync(origin);
+        writeFileSync(join(origin, 'manual.txt'), 'user edit');
+        const input = { goal: 'test placement', repository_path: origin, workspace_mode: location };
+        const task = store.createTask(input);
+        const executor = new RealExecutor(store, join(directory, 'runs'), profile, directory);
+        let cwd;
+        executor.executeBoundary = async (run) => {
+            cwd = run.input_snapshot.execution.workspace_path;
+            writeFileSync(join(cwd, 'result.txt'), 'new');
+            return {safe:true,terminal:{exit_code:0}};
+        };
+        const {run} = await executor.start(task.id, 'workspace-request');
+        await executor.close();
+        assert.equal(run.input_snapshot.task.workspace_mode, location);
+        assert.equal(store.getRun(run.id).state, 'succeeded');
+        assert.equal(cwd === realpathSync(origin), local);
+        assert.equal(readFileSync(join(origin,'manual.txt'),'utf8'),'user edit');
+        assert.equal(readFileSync(join(cwd,'result.txt'),'utf8'),'new');
+        if (!local) {
+            assert.match(git(['worktree','list','--porcelain']),/detached/);
+            assert.throws(() => readFileSync(join(origin, 'result.txt')));
+        }
+        assert.equal(store.resourceLock(), null);
+    });
+}
+
+test('workspace choice: non-Git Worktree never falls back to Local, Local refuses delivery verification', async t => {
+    const {directory, store, profile} = fixture(t);
+    const empty = join(directory, 'plain');
+    mkdirSync(empty);
+    const executor = new RealExecutor(store, join(directory,'runs'), profile, directory);
+    try {
+        for (const workspace_mode of ['worktree','local']) {
+            const task = store.createTask({goal:'fixture',repository_path:empty,workspace_mode});
+            const check = workspace_mode === 'local';
+            await assert.rejects(executor.start(task.id,'guard-'+workspace_mode,check ? {verify:true,expected_task_revision:1} : {verify:false}),
+                error=>error.code === (check ? 'INVALID_INPUT' : 'REPOSITORY_ROOT_REQUIRED'));
+            assert.equal(store.resourceLock(),null);
+            assert.equal(store.listRuns(task.id).length,0);
+        }
     } finally { await executor.close(); }
 });

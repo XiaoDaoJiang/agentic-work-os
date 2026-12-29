@@ -66,7 +66,7 @@ function instruction(raw: unknown) {
   return value;
 }
 
-function readMaterials(value: unknown) {
+export function readMaterials(value: unknown) {
   if (value === undefined) return {};
   if (!Array.isArray(value) || value.length > maxMaterialCount) throw invalid('每次最多添加 8 份材料。');
   if (!value.length) return {};
@@ -494,6 +494,7 @@ export class WorkService {
       mode: task.work.mode,
       archivedAt: task.archivedAt,
       latestRunId: latest.id,
+      createdAt: task.created_at,
       updatedAt: task.changedAt && task.changedAt > ranAt ? task.changedAt : ranAt,
     };
   }

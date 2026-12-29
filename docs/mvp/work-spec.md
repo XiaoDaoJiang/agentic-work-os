@@ -2,10 +2,13 @@
 
 | 场景 | 测试 |
 | --- | --- |
+| 成果封存与重放 | [封存](../../apps/server/test/artifact-store.test.mjs) · [版本采集](../../apps/server/test/git-result-tree.test.mjs) · [独立重放](../../apps/server/test/change-package-replay.test.mjs) · [验收完整性](../../apps/server/test/delivery-integrity-change-package.test.mjs) |
+| Web 入口和执行边界 | [运行约定](web-runtime.md) · [目录访问](../../apps/server/test/directory-picker.test.mjs) · [Node Runner](../../tools/node-runner.test.mjs) |
 | 从新建到重开 | [本机请求](../../apps/server/test/work-journey.test.mjs) |
 | 状态、接续版本与可用操作 | [领域规则](../../apps/server/test/work-domain.test.mjs) |
 | 重试、改稿、历史、验收与交付 | [工作服务](../../apps/server/test/work-service.test.mjs) |
 | 同时待验收与执行占用 | [执行位置](../../apps/server/test/work-slots.test.mjs) |
 | 交接与撤权 | [版本](../../apps/server/test/work-handoff.test.mjs) · [授权](../../apps/server/test/work-link.test.mjs) |
 | 归属、提问与做法 | [组织](../../apps/server/test/work-organization.test.mjs) · [交互](../../apps/server/test/work-interactions.test.mjs) · [评估](../../apps/server/test/work-evaluation.test.mjs) |
+| 主目录、Local 和 Worktree | [执行位置与工作树](../../apps/server/test/real-preflight.test.mjs) · [单一输入、目录与草稿](../../tests/e2e/studio-placement.spec.mjs) · [目录分组与重试](../../tests/e2e/studio-project.spec.mjs) |
 | 页面、键盘与跨页冲突 | [浏览器用例](../../tests/e2e/) |

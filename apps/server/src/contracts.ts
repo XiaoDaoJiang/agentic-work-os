@@ -3,12 +3,14 @@ import type { WorkContext } from './work-contract.js';
 export const agentTimeoutMs = 600000;
 export interface TaskInput {
   goal: string;
-  definition_of_done: string[];
+  definition_of_done?: string[];
   repository_path: string;
-  verification_draft: { command: string; timeout_seconds: number };
+  workspace_mode?: 'local' | 'worktree';
+  verification_draft?: { command: string; timeout_seconds: number };
 }
 export type TaskData = (TaskInput & { work?: never }) | { goal: string; work: WorkContext };
 export type Task = TaskData & {
+  material_names?: string[];
   id: string; revision: number; state: 'ready' | 'review' | 'done' | 'blocked'; execution_mode: 'mock';
   created_at: string; updated_at: string;
 };
@@ -27,15 +29,22 @@ export interface ReviewContext {
   blockers:string[]; diff:string|null; last_check:ResourceCheck|null;
   delivery_integrity:{value:'healthy'|'missing'|'corrupt';reasonCodes:string[];checkedAt:string}|null;
 }
+export interface DirectoryListing {
+  roots: string[];
+  path: string;
+  parent: string | null;
+  entries: {name: string; path: string}[];
+  limited: boolean;
+}
 export interface StartInput { execution_mode: 'mock'; scenario: Scenario; request_id: string }
 export interface VerificationSelection { verify: boolean; expected_task_revision?: number }
 export interface FrozenVerification {
   verification_invocation_v0: {
-    execution: { mode: 'shell'; shell_path: string; shell_argv_prefix: string[]; command: string; command_encoding: 'utf-8' };
+    execution: { mode: 'argv'; program: string; argv: string[] } | { mode: 'shell'; shell_path: string; shell_argv_prefix: string[]; command: string; command_encoding: 'utf-8' };
     cwd_binding: 'assigned_workspace'; env: { inheritance_policy: 'allowlist'; inherit_names: string[]; overrides: Record<string, string>; unset: string[] };
     timeout_ms: number; output: { stdout: 'separate ordered frames'; stderr: 'separate ordered frames' }; cancel: 'runner_owned_process_containment';
   };
-  shell_sha256: string; requested_command: string;
+  program_sha256: string; requested_command: string;
 }
 export type ExecutionStage = 'agent' | 'capture-before' | 'verification' | 'capture-after';
 export interface CapturedVersion {
@@ -83,7 +92,10 @@ function rejectUnknown(value: Record<string, unknown>, allowed: string[], errors
 }
 export function parseTaskInput(value: unknown): TaskInput {
   const v = object(value); const errors: Record<string, string> = Object.create(null);
-  rejectUnknown(v, ['goal', 'definition_of_done', 'repository_path', 'verification_draft'], errors);
+  rejectUnknown(v, ['goal', 'definition_of_done', 'repository_path', 'verification_draft', 'workspace_mode'], errors);
+  const placement = v.workspace_mode;
+  if (placement !== undefined && placement !== 'local' && placement !== 'worktree')
+    errors.workspace_mode = '请选择 Local 或 Worktree';
   const text = (raw: unknown, key: string, max: number): string => {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > max || raw.includes('\0')) {
       errors[key] = `必填文本，最多 ${max} 字符，不能包含 NUL`; return '';
@@ -94,6 +106,11 @@ export function parseTaskInput(value: unknown): TaskInput {
   const repository_path = text(v.repository_path, 'repository_path', 2048);
   if (repository_path && (!/^(\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(repository_path)
     || /[\r\n]/.test(repository_path))) errors.repository_path = '请输入本地绝对路径；本切片不检查路径是否存在';
+  if (placement !== undefined || (!('definition_of_done' in v) && !('verification_draft' in v))) {
+    rejectUnknown(v, ['goal', 'repository_path', 'workspace_mode'], errors);
+    if (Object.keys(errors).length) throw new ApiError(400, 'INVALID_INPUT', '请修正工作要求或目录', errors);
+    return {goal, repository_path, ...(placement === 'local' || placement === 'worktree' ? {workspace_mode: placement} : {})};
+  }
   const definition_of_done: string[] = [];
   if (!Array.isArray(v.definition_of_done) || v.definition_of_done.length < 1 || v.definition_of_done.length > 20) {
     errors.definition_of_done = '至少一条、最多 20 条 DoD';

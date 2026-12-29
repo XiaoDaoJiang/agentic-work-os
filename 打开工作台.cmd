@@ -13,7 +13,9 @@ if not exist "node_modules\" (
   call npm ci --no-audit --no-fund
   if errorlevel 1 goto failure
 )
-node tools/start-work.mjs --open
+set "mode="
+if "%~1"=="--annotate" set "mode=--annotate"
+node tools/start-work.mjs --open %mode%
 if errorlevel 1 goto failure
 exit /b 0
 :failure
