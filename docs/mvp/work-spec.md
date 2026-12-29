@@ -12,6 +12,7 @@
 | 请求已经写入，回包前重启 | [各断点重开两次，核对起稿版本、材料、决定和资源锁](../../apps/server/test/work-recovery.test.mjs) · [核对原提交和确认成果](../../tests/e2e/studio-input.spec.mjs) |
 | 更换执行驱动后，哪些规则仍由工作台决定 | [Codex 合成服务与中性驱动的共用用例](../../apps/server/test/work-driver-contract.test.mjs) · [进度和回答](../../apps/server/test/work-output.test.mjs) |
 | 同时待验收与执行占用 | [执行位置](../../apps/server/test/work-slots.test.mjs) |
+| 查明原提交、起稿与验收决定 | [独立轨迹查询、v1 续读与冲突](../../apps/server/test/work-handoff.test.mjs) · [并发提问、重开、撤权与观察故障](../../apps/server/test/work-recovery.test.mjs) |
 | 交接与撤权 | [版本](../../apps/server/test/work-handoff.test.mjs) · [授权](../../apps/server/test/work-link.test.mjs) |
 | 归属、提问与做法 | [组织](../../apps/server/test/work-organization.test.mjs) · [交互](../../apps/server/test/work-interactions.test.mjs) · [评估](../../apps/server/test/work-evaluation.test.mjs) |
 | 主目录、Local 和 Worktree | [执行位置与工作树](../../apps/server/test/real-preflight.test.mjs) · [单一输入、目录与草稿](../../tests/e2e/studio-placement.spec.mjs) · [目录分组与重试](../../tests/e2e/studio-project.spec.mjs) |
@@ -19,4 +20,4 @@
 
 ## 开发定位
 
-[工作、尝试、成果与决定](../../apps/server/src/work-contract.ts) · [状态与操作](../../apps/server/src/work-domain.ts) · [交接与轨迹](../../apps/server/src/work-handoff.ts) · [归属与引用](../../apps/server/src/work-organization.ts) · [提问与授权](../../apps/server/src/work-interactions.ts) · [做法](../../apps/server/src/work-practices.ts)
+[工作、尝试、成果与决定](../../apps/server/src/work-contract.ts) · [状态与操作](../../apps/server/src/work-domain.ts) · [交接](../../apps/server/src/work-handoff.ts) · [工作轨迹与活动](../../apps/server/src/work-trace.ts) · [归属与引用](../../apps/server/src/work-organization.ts) · [提问与授权](../../apps/server/src/work-interactions.ts) · [做法](../../apps/server/src/work-practices.ts)
