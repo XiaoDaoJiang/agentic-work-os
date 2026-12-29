@@ -718,7 +718,7 @@ function App() {
   const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
     <section className="recovery" aria-label="未确认的提交">
       <h2 aria-live="polite">{unconfirmed.length} 份提交待核对</h2>
-      <p>重试会沿用原要求。忽略提示不会取消工作。</p>
+      <p>核对或重试都会沿用原要求。忽略提示不会取消工作。</p>
       <ul>
         {unconfirmed.map((entry) => {
           const target = recoveryTarget(entry.data, current);
