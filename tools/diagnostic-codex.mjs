@@ -6,16 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codexInvocation, codexProfile, resolveCodexExecutable } from '../apps/server/dist/codex-adapter.js';
-import { ensureRepositoryMarker } from '../experiments/milestone-0/src/repository-marker.mjs';
+import { ensureRepositoryMarker } from '../apps/server/runtime/repository-marker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const helper = path.join(root, 'experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
-assert.equal(process.platform, 'win32', 'diagnostic profile requires Windows');
-assert.ok(existsSync(helper), 'build diagnostic-runner first');
+const helper = path.join(root, 'tools/node-runner.mjs');
 const scenario = process.argv[2] ?? 'self-test';
 assert.ok(['self-test', 'codex'].includes(scenario), 'use self-test or codex');
 const model = process.argv[3];
-if (scenario === 'codex') assert.ok(model?.trim() && !model.includes('\0'), 'codex mode requires an explicit model argument');
+if (scenario === 'codex') {
+  assert.equal(process.platform, 'win32');
+  assert.equal(process.arch, 'x64');
+  assert.equal(process.versions.node.split('.')[0], '26', 'Windows process isolation requires Node.js 26');
+  assert.ok(model?.trim() && !model.includes('\0'), 'codex mode requires an explicit model argument');
+}
 const directory = mkdtempSync(path.join(os.tmpdir(), 'agentic-codex-diagnostic-'));
 const fixture = path.join(directory, 'repository');
 mkdirSync(fixture);
@@ -40,7 +43,7 @@ async function run(name, program, argv, timeout, cancel, ownerLoss = false, expe
     runtime_id: randomUUID(), spawn_nonce: randomUUID(), repository_identity: repository.repositoryIdentity,
     base_revision: revision, helper_revision: `${codeHead}+working-tree`, receipt_path: path.join(directory, `${name}.receipt.json`),
   }));
-  const child = spawn(helper, [request], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', helper, request], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   let exceededExitBudget = false;
   const watchdog = setTimeout(() => { exceededExitBudget = true; child.kill(); }, name === 'backpressure' ? 8000 : timeout + 15000);
   child.once('exit', () => { clearTimeout(watchdog); child.stdout.resume(); });
@@ -95,7 +98,7 @@ if (scenario === 'self-test') {
   assert.equal((await run('cancel', process.execPath, ['-e', 'setInterval(()=>{},1000)'], 10000, true)).terminal.trigger, 'cancel');
   assert.equal((await run('timeout', process.execPath, ['-e', 'setInterval(()=>{},1000)'], 100)).terminal.trigger, 'timeout');
   assert.equal((await run('owner-loss', process.execPath, ['-e', 'setInterval(()=>{},1000)'], 10000, false, true)).terminal.trigger, 'owner_loss');
-  const descendant = await run('root-exits-first', process.execPath, ['-e', 'const child=require("node:child_process").spawn(process.execPath,["-e","console.log(123);setInterval(()=>{},1000)"],{detached:true,stdio:["ignore",process.stdout,process.stderr]});child.unref();setTimeout(()=>process.exit(0),1000)'], 10000, false, false, false);
+  const descendant = await run('root-exits-first', process.execPath, ['-e', 'const child=require("node:child_process").spawn(process.execPath,["-e","console.log(123);setInterval(()=>{},1000)"],{detached:process.platform==="win32",stdio:["ignore",process.stdout,process.stderr]});child.unref();setTimeout(()=>process.exit(0),1000)'], 10000, false, false, false);
   assert.equal(descendant.terminal.stdout_drained, false);
   assert.ok(descendant.terminal.failure_ledger.failures.includes('INCOMPLETE_DRAIN'));
   await run('backpressure', process.execPath, ['-e', 'setInterval(()=>{process.stdout.write("x".repeat(65536));process.stderr.write("y".repeat(65536))},1)'], 10000, false, true, null);

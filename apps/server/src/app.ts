@@ -7,12 +7,26 @@ import { Store, acquireDatabaseMutex } from './store.js';
 import { ApiError, parseReviewRequest } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexProfile } from './codex-adapter.js';
-import { readExecutionProfile, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
+import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
+import { WorkspaceDirectories, workspaceRoots, workspaceRootsId } from './directory-picker.js';
 import { RealExecutor } from './real-executor.js';
 import { parseVerificationSelection } from './verification.js';
+import { WorkService, readMaterials } from './work-service.js';
+import { WorkLinks } from './work-links.js';
+import { workInstance } from './work-instance.js';
+import { parseHandoffQuery } from './work-handoff.js';
+import { demoResult, demoSteps, examples } from './work-examples.js';
+
+function taskRevision(req: IncomingMessage) {
+  const text = req.headers['x-workos-task-revision'];
+  if (text === undefined) return;
+  if (typeof text !== 'string' || !/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text)))
+    throw new ApiError(400, 'INVALID_INPUT', '请核对工作版本。');
+  return Number(text);
+}
 
 const maxBodyBytes = 32 * 1024;
-function readJson(req: IncomingMessage): Promise<unknown> {
+function readJson(req: IncomingMessage, limit = maxBodyBytes): Promise<unknown> {
   if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     req.resume(); throw new ApiError(415, 'JSON_REQUIRED', '状态修改接口仅接受 application/json');
   }
@@ -20,8 +34,8 @@ function readJson(req: IncomingMessage): Promise<unknown> {
     let bytes = 0; const chunks: Buffer[] = []; let oversized = false;
     req.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > maxBodyBytes) {
-        if (!oversized) { oversized = true; chunks.length = 0; reject(new ApiError(413, 'BODY_TOO_LARGE', '请求体超过 32 KiB')); }
+      if (bytes > limit) {
+        if (!oversized) { oversized = true; chunks.length = 0; reject(new ApiError(413, 'BODY_TOO_LARGE', limit === maxBodyBytes ? '请求体超过 32 KiB' : '材料过大，请将文件总量控制在 8 MiB 以内。')); }
       } else if (!oversized) chunks.push(chunk);
     });
     req.on('end', () => {
@@ -37,6 +51,8 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body));
 }
 export interface ApplicationOptions {
+  workspaceRoots?: string[];
+  annotate?: boolean;
   databasePath: string; port?: number; intervalMs?: number; staticDir?: string; g1EvidencePath?: string; g2EvidencePath?:string;
   diagnostic?: { fixtureRoot: string; profile: ExecutionProfile; review?:boolean };
 }
@@ -45,34 +61,56 @@ export async function createApplication(options: ApplicationOptions) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be an integer from 0 through 65535');
   const interval = options.intervalMs ?? 650;
   if (!Number.isFinite(interval) || interval < 1 || interval > 60000) throw new Error('Invalid mock interval');
+  const roots = options.workspaceRoots ?? workspaceRoots();
+  const rootsId = workspaceRootsId(roots);
   const release = acquireDatabaseMutex(resolve(options.databasePath));
   let store: Store;
   try { store = new Store(resolve(options.databasePath)); } catch (error) { release(); throw error; }
   const executor = new MockExecutor(store, interval);
-  try { if (options.diagnostic) {
-    const root = realpathSync(options.diagnostic.fixtureRoot);
-    const temporary = relative(realpathSync(tmpdir()), root);
-    const database = relative(root, resolve(options.databasePath));
-    if (temporary.startsWith('..') || isAbsolute(temporary) || !temporary.startsWith('workos-g1-')
-      || database.startsWith('..') || isAbsolute(database) || readFileSync(join(root, '.g1-disposable-fixture'), 'utf8') !== 'diagnostic-only\n') {
-      throw new Error('Diagnostic execution requires an explicit disposable G1 fixture');
+  let instance: string;
+  try {
+    instance = workInstance(options.databasePath);
+    if (options.diagnostic) {
+      const root = realpathSync(options.diagnostic.fixtureRoot);
+      const temporary = relative(realpathSync(tmpdir()), root);
+      const database = relative(root, resolve(options.databasePath));
+      if (temporary.startsWith('..') || isAbsolute(temporary) || !temporary.startsWith('workos-g1-')
+        || database.startsWith('..') || isAbsolute(database) || readFileSync(join(root, '.g1-disposable-fixture'), 'utf8') !== 'diagnostic-only\n') {
+        throw new Error('Diagnostic execution requires an explicit disposable G1 fixture');
+      }
     }
-  } } catch (error) { store.close(); release(); throw error; }
-  const profile = readExecutionProfile(options.g1EvidencePath) ?? options.diagnostic?.profile;
+  } catch (error) { store.close(); release(); throw error; }
+  const initial = readLocalAccess(options.g1EvidencePath, options.g2EvidencePath);
+  const profile = initial?.profile ?? options.diagnostic?.profile;
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
-  const realExecutor = new RealExecutor(store, join(dirname(resolve(options.databasePath)), 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate);
+  const dataDir = dirname(resolve(options.databasePath));
+  const directories = new WorkspaceDirectories(roots, realpathSync(dataDir));
+  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate, directories);
+  const initialReview = options.diagnostic ? reviewGate() : initial?.review;
+  const works = new WorkService(store, executor, realExecutor, {
+    canRun: () => !!profile && !!reviewGate(),
+    canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
+    examples, demoResult, demoSteps
+  });
+  const organization = works.organization;
+  const links = new WorkLinks(works, organization);
   const capabilities = () => {
-    const current=options.diagnostic?.profile??readExecutionProfile(options.g1EvidencePath),review=!!reviewGate();
-    return {execution_mode:'mock',real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
+    const access = options.diagnostic
+      ? { profile: options.diagnostic.profile, review: reviewGate() }
+      : profile && readLocalAccess(options.g1EvidencePath, options.g2EvidencePath, profile);
+    const current = access?.profile, review = !!access?.review;
+    return {execution_mode:'mock',workspace_modes:options.diagnostic ? ['local','worktree'] : current?.workspace_modes ?? [],real_execution:!!current,verification_execution:!!current,accept:review,accepted_delivery:review,
       g1:options.diagnostic?'diagnostic_not_passed':current?'passed_current_profile':'closed',g2:options.diagnostic?.review?'diagnostic_not_passed':review?'passed_current_profile':'closed',
-      codex_profile:current?{...codexProfile,available:true,reason:options.diagnostic?'一次性仓库诊断，尚未开放产品能力。':review?'当前 Windows profile 已通过本机 G1 / G2；可显式验证、审核和下载封存交付物。':'当前 Windows profile 已通过本机 G1；可显式选择本次验证，Review / Delivery 仍关闭。',model:current.model,version:current.codex_version}:codexProfile};
+      codex_profile:current?{...codexProfile,available:true,reason:options.diagnostic?'一次性仓库诊断，尚未开放产品能力。':review?'当前执行环境已通过本机 G1 / G2；可显式验证、审核和下载封存交付物。':'当前执行环境已通过本机 G1；可显式选择本次验证，Review / Delivery 仍关闭。',model:current.model,version:current.codex_version}:codexProfile};
   };
   const token = randomBytes(32).toString('base64url');
   let closing = false; let closePromise: Promise<void> | undefined;
+  const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    + (options.annotate ? "; style-src-elem 'self' 'unsafe-inline'" : '');
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 16384 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    res.setHeader('Content-Security-Policy', policy);
     void handle(req, res).catch(error => {
       if (res.destroyed || res.writableEnded) return;
       if (error instanceof ApiError) {
@@ -110,34 +148,110 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (method === 'POST' && path === '/api/work-directory') {
+      send(res, 200, await directories.browse(await readJson(req)));
+      return;
+    }
     if (method === 'GET' && path === '/api/session') { send(res, 200, { session_token: token, ...capabilities() }); return; }
     if (method === 'GET' && path === '/api/capabilities') { send(res, 200, capabilities()); return; }
     if (method === 'GET' && path === '/api/resource-lock') { send(res, 200, store.resourceLock()); return; }
-    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion() }); return; }
+    if (method === 'GET' && path === '/api/activity') { send(res, 200, store.activity()); return; }
+    if (method === 'GET' && path === '/api/health') { send(res, 200, { status: 'ok', execution_mode: 'mock', schema_version: store.schemaVersion(), instance, workspace_roots_id: rootsId, annotate: !!options.annotate }); return; }
+    if (path === '/api/works' && method === 'GET') {
+      const list = works.list();
+      const current = list.works.find(w => w.id === list.activeWorkId);
+      if (current) {
+        const pending = realExecutor.interactions.view(current.latestRunId)?.requests.filter(r => r.state === 'pending');
+        if (pending?.length) {
+          const questions = pending.filter(r => r.kind === 'question').length;
+          current.pendingRequests = {questions, permissions:pending.length-questions};
+        }
+      }
+      send(res, 200, list); return;
+    }
+    if (path === '/api/work-organization' && method === 'GET') { send(res, 200, organization.list()); return; }
+    if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '', url.searchParams.get('history') === '1')); return; }
+    const workBodyLimit = 12 * 1024 * 1024;
+    if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
+    const link = /^\/api\/works\/([^/]+)\/link$/.exec(path);
+    if (link && method === 'GET') {
+      send(res, 200, links.status(link[1]!, url.searchParams.get('runId') ?? '')); return;
+    }
+    if (link && method === 'POST') {
+      send(res, 200, await links.update(address.port,link[1]!,await readJson(req))); return;
+    }
+    if (path === '/api/agent-handoff' && method === 'GET') {
+      const access = req.headers['x-workos-link'];
+      const query = parseHandoffQuery(url.searchParams.getAll('arg'));
+      if (!query || typeof access !== 'string') { send(res, 403, {status:'unavailable'}); return; }
+      send(res, 200, await links.query(access,query,url.searchParams.get('directory'))); return;
+    }
+    const handoff = /^\/api\/works\/([^/]+)\/handoff$/.exec(path);
+    if (handoff && (method === 'GET' || method === 'POST')) {
+      const change = method === 'POST' ? await readJson(req) : undefined;
+      const runId = method === 'GET' ? url.searchParams.get('runId') :
+        change && typeof change === 'object' && 'runId' in change ? change.runId : null;
+      if (typeof runId !== 'string') throw new ApiError(400,'INVALID_INPUT','请选择要交接的版本。');
+      send(res, 200, await works.handoff(handoff[1]!, runId, change));
+      return;
+    }
+    const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (workMatch?.[2] === 'practices' && (method === 'GET' || method === 'POST')) {
+      const id=workMatch[1]!;
+      send(res,200,method==='GET'?works.practices.list(id):works.practices.update(id,await readJson(req)));return;
+    }
+    if (workMatch?.[2] === 'organization' && (method === 'GET' || method === 'POST')) {
+      const id = workMatch[1]!;
+      send(res, 200, method === 'GET' ? await organization.inspect(id) : await organization.update(id, await readJson(req)));
+      return;
+    }
+    if (workMatch && !workMatch[2] && method === 'GET') {
+      const detail=await works.detail(workMatch[1]!, url.searchParams.get('runId') ?? undefined);
+      const interactions=realExecutor.interactions.view(detail.current.id);
+      send(res, 200, interactions?{...detail,interactions}:detail); return;
+    }
+    if (workMatch?.[2]==='respond' && method==='POST') {
+      send(res,200,realExecutor.interactions.respond(workMatch[1]!,await readJson(req)));return;
+    }
+    if (workMatch?.[2] && method === 'POST') {
+      send(res, 200, await works.change(workMatch[1]!, workMatch[2], await readJson(req, workMatch[2] === 'revise' ? workBodyLimit : maxBodyBytes))); return;
+    }
     if (mutating && (/^\/api\/(?:accepted-deliveries|deliveries|verification|execute)(?:\/|$)/.test(path)
       || /^\/api\/runs\/real$/.test(path) || /^\/api\/runs\/[^/]+\/(?:accept|deliveries|verification|execute)$/.test(path))) {
       throw new ApiError(403, 'CAPABILITY_DISABLED', '真实执行、Verification、Accept 和 Accepted Delivery 均未开放');
     }
-    if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks()); return; }
-    if (path === '/api/tasks' && method === 'POST') { send(res, 201, store.createTask(await readJson(req))); return; }
+    const engineeringRun = /^\/api\/runs\/([^/]+)/.exec(path);
+    if (path.startsWith('/api/tasks/work_') || (engineeringRun && store.isWorkRun(engineeringRun[1]!))) {
+      throw new ApiError(404, 'NOT_FOUND', '请在我的工作中打开。');
+    }
+    if (path === '/api/tasks' && method === 'GET') { send(res, 200, store.listTasks().filter(task=>!task.work)); return; }
+    if (path === '/api/tasks' && method === 'POST') {
+      const body = await readJson(req, workBodyLimit);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400,'INVALID_INPUT','请提交工作要求');
+      const {materials, ...task} = body as Record<string,unknown>;
+      if (Buffer.byteLength(JSON.stringify(task)) > maxBodyBytes)
+        throw new ApiError(413,'BODY_TOO_LARGE','工作要求超过 32 KiB');
+      send(res, 201, store.createTask(task, readMaterials(materials).materials));
+      return;
+    }
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
     if (taskMatch && method === 'GET') { send(res, 200, store.getTask(taskMatch[1]!)); return; }
-    if (taskMatch && method === 'PATCH') { send(res, 200, store.updateTask(taskMatch[1]!, await readJson(req))); return; }
+    if (taskMatch && method === 'PATCH') { send(res, 200, store.updateTask(taskMatch[1]!, await readJson(req), taskRevision(req))); return; }
     const startMatch = /^\/api\/tasks\/([^/]+)\/runs$/.exec(path);
     if (startMatch && method === 'POST') {
       const input = await readJson(req);
       if (input && typeof input === 'object' && 'execution_mode' in input && input.execution_mode === 'real') {
-        if (!profile || (!options.diagnostic && JSON.stringify(readExecutionProfile(options.g1EvidencePath)) !== JSON.stringify(profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
+        if (!profile || (!options.diagnostic && !readLocalAccess(options.g1EvidencePath, undefined, profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
         if (Object.keys(input).some(key => !['execution_mode', 'request_id', 'verify', 'expected_task_revision'].includes(key)) || !('request_id' in input) || typeof input.request_id !== 'string') throw new ApiError(400, 'INVALID_INPUT', '真实执行输入字段不合法');
-        const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>));
+        const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>), taskRevision(req));
         send(res, result.replay ? 200 : 201, result); return;
       }
       executor.assertHealthy();
-      const result = store.startRun(startMatch[1]!, input);
+      const result = store.startRun(startMatch[1]!, input, taskRevision(req));
       if (!result.replay) executor.start(result.run);
       send(res, result.replay ? 200 : 201, result); return;
     }
-    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined)); return; }
+    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work)); return; }
     const runMatch = /^\/api\/runs\/([^/]+)$/.exec(path);
     if (runMatch && method === 'GET') { send(res, 200, store.getRun(runMatch[1]!)); return; }
     const logMatch = /^\/api\/runs\/([^/]+)\/logs$/.exec(path);
@@ -172,16 +286,17 @@ export async function createApplication(options: ApplicationOptions) {
       }
       send(res, 200, executor.cancel(run.id)); return;
     }
+    const page = 'index.html';
     const assets: Record<string, [string, string]> = {
-      '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'],
-      '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'],
+      '/': [page, 'text/html; charset=utf-8'], '/index.html': [page, 'text/html; charset=utf-8'],
+      '/studio.js': ['studio.js', 'text/javascript; charset=utf-8'], '/studio.css': ['studio.css', 'text/css; charset=utf-8'],
     };
     const asset = assets[path];
     if (['GET', 'HEAD'].includes(method) && options.staticDir && asset) {
       const data = readFileSync(join(options.staticDir, asset[0]));
       res.writeHead(200, { 'Content-Type': asset[1] }); res.end(method === 'HEAD' ? undefined : data); return;
     }
-    throw new ApiError(404, 'NOT_FOUND', '入口不存在；本应用只提供 Task 与 mock Run');
+    throw new ApiError(404, 'NOT_FOUND', '未找到此页面或工作。');
   }
   try {
     await new Promise<void>((resolveListen, reject) => {
@@ -195,7 +310,7 @@ export async function createApplication(options: ApplicationOptions) {
   const bound = server.address();
   if (!bound || typeof bound === 'string') throw new Error('Unexpected listen address');
   return {
-    server, store, origin: `http://127.0.0.1:${bound.port}`,
+    server, store, interactions:realExecutor.interactions, origin: `http://127.0.0.1:${bound.port}`,
     close(): Promise<void> {
       if (!closePromise) {
         closing = true; executor.close();

@@ -1,37 +1,50 @@
 // Pure input/types module: no filesystem, process, credentials or runtime imports.
+import type { WorkContext } from './work-contract.js';
 export const agentTimeoutMs = 600000;
 export interface TaskInput {
   goal: string;
-  definition_of_done: string[];
+  definition_of_done?: string[];
   repository_path: string;
-  verification_draft: { command: string; timeout_seconds: number };
+  workspace_mode?: 'local' | 'worktree';
+  verification_draft?: { command: string; timeout_seconds: number };
 }
-export interface Task extends TaskInput {
+export type TaskData = (TaskInput & { work?: never }) | { goal: string; work: WorkContext };
+export type Task = TaskData & {
+  material_names?: string[];
   id: string; revision: number; state: 'ready' | 'review' | 'done' | 'blocked'; execution_mode: 'mock';
   created_at: string; updated_at: string;
-}
+};
+export type CodeTask = Extract<Task, TaskInput>;
 export type Scenario = 'success' | 'failure' | 'cancel';
 export type Phase = 'prepare' | 'agent' | 'test' | 'review' | 'complete';
 export type RunState = 'running' | 'waiting_review' | 'completed' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
 export type ExecutionTerminal = 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
-export interface ReviewRequest {request_id:string; decision:'accept'|'reject'; package_id:string; package_sha256:string; note:string}
+export interface ReviewRequest {request_id:string; decision:'accept'|'reject'|'revise'; package_id:string; package_sha256:string; note:string}
 export interface Artifact {id:string; run_id:string; type:string; content_location:string; sha256:string; size:number; sealed_at:string}
-export interface ReviewDecision {run_id:string; request_id:string; decision:'accept'|'reject'; change_package_artifact_id:string; change_package_sha256:string; note:string; decided_at:string}
+export interface ReviewDecision {run_id:string; request_id:string; decision:ReviewRequest['decision']; change_package_artifact_id:string; change_package_sha256:string; note:string; decided_at:string}
 export interface ResourceCheck {operation_id:string; package_sha256:string; checked_at:string; resource_state:'safe'|'unknown'; drift:'clear'|'detected'|'unavailable'; replay:{base_revision:string;result_tree_hash:string}|null; reason:string}
 export interface ReviewContext {
+  actions: ('accept' | 'reject' | 'download' | 'cleanup')[];
   package:Artifact|null; decision:ReviewDecision|null; artifacts:Array<{artifact:Artifact;status:'healthy'|'missing'|'corrupt'}>;
   blockers:string[]; diff:string|null; last_check:ResourceCheck|null;
   delivery_integrity:{value:'healthy'|'missing'|'corrupt';reasonCodes:string[];checkedAt:string}|null;
+}
+export interface DirectoryListing {
+  roots: string[];
+  path: string;
+  parent: string | null;
+  entries: {name: string; path: string}[];
+  limited: boolean;
 }
 export interface StartInput { execution_mode: 'mock'; scenario: Scenario; request_id: string }
 export interface VerificationSelection { verify: boolean; expected_task_revision?: number }
 export interface FrozenVerification {
   verification_invocation_v0: {
-    execution: { mode: 'shell'; shell_path: string; shell_argv_prefix: string[]; command: string; command_encoding: 'utf-8' };
+    execution: { mode: 'argv'; program: string; argv: string[] } | { mode: 'shell'; shell_path: string; shell_argv_prefix: string[]; command: string; command_encoding: 'utf-8' };
     cwd_binding: 'assigned_workspace'; env: { inheritance_policy: 'allowlist'; inherit_names: string[]; overrides: Record<string, string>; unset: string[] };
     timeout_ms: number; output: { stdout: 'separate ordered frames'; stderr: 'separate ordered frames' }; cancel: 'runner_owned_process_containment';
   };
-  shell_sha256: string; requested_command: string;
+  program_sha256: string; requested_command: string;
 }
 export type ExecutionStage = 'agent' | 'capture-before' | 'verification' | 'capture-after';
 export interface CapturedVersion {
@@ -56,11 +69,12 @@ export interface RealSnapshot {
   helper_revision?: string;
   review_identity?: string;
 }
-export interface Run {
+export type CodeRun = Run<CodeTask>;
+export interface Run<T extends Task = Task> {
   id: string; task_id: string; execution_mode: 'mock' | 'real'; scenario: Scenario;
   state: RunState; phase: Phase; created_at: string; finished_at: string | null;
   terminal_reason: string | null;
-  input_snapshot: { snapshot_version: 1; execution_mode: 'mock' | 'real'; scenario: Scenario; task: Task; execution?: RealSnapshot; verification?: FrozenVerification; verification_selection?: VerificationSelection };
+  input_snapshot: { snapshot_version: 1; execution_mode: 'mock' | 'real'; scenario: Scenario; task: T; execution?: RealSnapshot; verification?: FrozenVerification; verification_selection?: VerificationSelection };
 }
 export interface RunLog {
   run_id: string; sequence: number; execution_mode: 'mock' | 'real'; created_at: string; message: string;
@@ -78,7 +92,10 @@ function rejectUnknown(value: Record<string, unknown>, allowed: string[], errors
 }
 export function parseTaskInput(value: unknown): TaskInput {
   const v = object(value); const errors: Record<string, string> = Object.create(null);
-  rejectUnknown(v, ['goal', 'definition_of_done', 'repository_path', 'verification_draft'], errors);
+  rejectUnknown(v, ['goal', 'definition_of_done', 'repository_path', 'verification_draft', 'workspace_mode'], errors);
+  const placement = v.workspace_mode;
+  if (placement !== undefined && placement !== 'local' && placement !== 'worktree')
+    errors.workspace_mode = '请选择 Local 或 Worktree';
   const text = (raw: unknown, key: string, max: number): string => {
     if (typeof raw !== 'string' || !raw.trim() || raw.length > max || raw.includes('\0')) {
       errors[key] = `必填文本，最多 ${max} 字符，不能包含 NUL`; return '';
@@ -89,6 +106,11 @@ export function parseTaskInput(value: unknown): TaskInput {
   const repository_path = text(v.repository_path, 'repository_path', 2048);
   if (repository_path && (!/^(\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(repository_path)
     || /[\r\n]/.test(repository_path))) errors.repository_path = '请输入本地绝对路径；本切片不检查路径是否存在';
+  if (placement !== undefined || (!('definition_of_done' in v) && !('verification_draft' in v))) {
+    rejectUnknown(v, ['goal', 'repository_path', 'workspace_mode'], errors);
+    if (Object.keys(errors).length) throw new ApiError(400, 'INVALID_INPUT', '请修正工作要求或目录', errors);
+    return {goal, repository_path, ...(placement === 'local' || placement === 'worktree' ? {workspace_mode: placement} : {})};
+  }
   const definition_of_done: string[] = [];
   if (!Array.isArray(v.definition_of_done) || v.definition_of_done.length < 1 || v.definition_of_done.length > 20) {
     errors.definition_of_done = '至少一条、最多 20 条 DoD';
@@ -99,13 +121,21 @@ export function parseTaskInput(value: unknown): TaskInput {
   const nested: Record<string, string> = Object.create(null);
   rejectUnknown(draft, ['command', 'timeout_seconds'], nested);
   for (const [key, error] of Object.entries(nested)) errors[`verification_draft.${key}`] = error;
-  const command = text(draft.command, 'verification_draft.command', 8000);
+  const command = draft.command === '' ? '' : text(draft.command, 'verification_draft.command', 8000);
   const timeout = draft.timeout_seconds;
   if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 1 || timeout > 3600) {
     errors['verification_draft.timeout_seconds'] = '草稿超时应为 1–3600 的整数秒';
   }
   if (Object.keys(errors).length) throw new ApiError(400, 'INVALID_INPUT', '请修正必填输入或不支持的字段', errors);
   return { goal, definition_of_done, repository_path, verification_draft: { command, timeout_seconds: timeout as number } };
+}
+export function parseTaskCreation(value: unknown) {
+  const { request_id: requestId, ...fields } = object(value);
+  if (requestId !== undefined && (typeof requestId !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(requestId))) {
+    throw new ApiError(400, 'INVALID_INPUT', '请检查新建工作的请求编号');
+  }
+  return { requestId, input: parseTaskInput(fields) };
 }
 export function parseStartInput(value: unknown): StartInput {
   const v = object(value); const errors: Record<string, string> = Object.create(null);

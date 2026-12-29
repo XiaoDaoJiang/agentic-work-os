@@ -1,0 +1,50 @@
+.agent-requests {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+  min-width: 0;
+}
+.agent-prompt {
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.agent-prompt > div {
+  width: 100%;
+  min-width: 0;
+}
+.agent-prompt-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.agent-prompt-title span {
+  font-size: 13px;
+  color: var(--soft-ink);
+}
+.agent-prompt input,
+.agent-prompt select {
+  display: block;
+  margin-top: 6px;
+  width: min(100%, 450px);
+  padding: 8px;
+  font: inherit;
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.agent-prompt [role='alert'] {
+  color: var(--danger);
+}
+.try-questions {
+  margin-top: 18px;
+}

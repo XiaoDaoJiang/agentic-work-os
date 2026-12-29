@@ -1,7 +1,5 @@
 # Spike 3 Change Package Replay Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Implement a minimal deterministic Change Package candidate that can encode the supported working-tree result, survive Workspace deletion, rebuild the same Git tree in a clean checkout, and bind sealed Diff/Verification evidence without introducing Merge/Push or a product delivery phase.
 
 **Architecture:** `change-package-v0` is deterministic UTF-8 JSON whose sorted file entries use delete/upsert operations; upsert bytes are base64 with size/SHA-256 and Git mode. The package binds `base_revision`, Git object format, `result_tree_hash`, sealed Agent Log/Diff/Verification refs and a frozen VerificationInvocation contract. Creation computes the result tree with a temporary Git index so the real index is untouched. Replay validates the full package before any filesystem mutation, requires checkout HEAD to equal `base_revision`, applies delete/upsert operations, recomputes the temporary-index tree hash, and fails closed on any mismatch.

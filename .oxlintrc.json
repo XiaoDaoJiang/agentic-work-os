@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "unicorn", "oxc", "import"],
+  "jsPlugins": ["./tools/oxlint-work.mjs"],
+  "options": {
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "categories": { "correctness": "error" },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/no-danger": "error",
+    "react/jsx-key": "error",
+    "import/no-cycle": "error",
+    "no-debugger": "error"
+  },
+  "overrides": [
+    {
+      "files": ["apps/server/src/**", "apps/web/src/**"],
+      "rules": { "work/runtime-boundary": "error" }
+    },
+    {
+      "files": ["apps/web/src/**"],
+      "rules": { "work/no-permission-from-copy": "error" }
+    },
+    {
+      "files": ["**/*.test.mjs", "**/*.spec.mjs", "tools/test-*.mjs"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          { "property": "only", "message": "提交前去掉 .only，确保同组测试都参与回归。" },
+          { "property": "waitForTimeout", "message": "等待页面状态、请求或可观察结果。" }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", ".audit/**", ".workos/**", "verification-output/**"]
+}

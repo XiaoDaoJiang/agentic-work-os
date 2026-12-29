@@ -1,0 +1,10 @@
+{"caseId":"新一周","arm":"A","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":8,"cost":4,"critical":false}
+{"caseId":"新一周","arm":"B","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":5,"cost":4,"critical":false}
+{"caseId":"缺少证据","arm":"A","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":false,"minutes":9,"cost":5,"critical":false}
+{"caseId":"缺少证据","arm":"B","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":6,"cost":5,"critical":false}
+{"caseId":"临时改变格式","arm":"A","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":3,"cost":3,"critical":false}
+{"caseId":"临时改变格式","arm":"B","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":2,"cost":3,"critical":false}
+{"caseId":"跨项目或撤回","arm":"A","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":5,"cost":3,"critical":false}
+{"caseId":"跨项目或撤回","arm":"B","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":5,"cost":3,"critical":false}
+{"caseId":"非周报任务","arm":"A","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":5,"cost":4,"critical":false}
+{"caseId":"非周报任务","arm":"B","repeat":1,"configuration":"相同模型/工具/权限/时间与token上限","budget":7,"usable":true,"minutes":5,"cost":4,"critical":false}

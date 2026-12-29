@@ -1,7 +1,5 @@
 # Cross-platform Runner Stage B — Run to Completion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Extend the Stage A Rust capability probe into a real cross-platform `run` operation that launches one argv-mode child through ProcessKit, accepts frozen initial stdin bytes, streams raw stdout/stderr as ordered JSONL frames, enforces a finite timeout, and emits a validated completion sequence on Windows, Linux, and macOS.
 
 **Architecture:** The Node Harness remains the protocol authority and process supervisor for the Rust helper. The Rust binary reads a finite JSONL request batch from stdin before launch, constructs one ProcessKit command, and uses raw tee writers plus one serialized event writer to prevent interleaved/corrupt JSONL. Stage B intentionally stops at run-to-completion: no live control loop, no user Cancel, no Codex, and no hostile containment verdict.

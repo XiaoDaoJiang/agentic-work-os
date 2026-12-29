@@ -14,15 +14,16 @@ async function fixture(page){
  const state={hold:null,reviewHold:null,offline:false,reviewOffline:false,detailFailure:'',writeError:'',lock:null,writes:0,reads:0,facts:{resource_state:'safe'},delayedFacts:null,runs,review:null};
  await page.route('**/api/**',async route=>{
   const path=new URL(route.request().url()).pathname;
+  if(path.startsWith('/api/work')) return route.continue();
   if(route.request().method()!=='GET'){
    state.writes++;
    if(state.writeError){await route.fulfill({status:503,json:{message:state.writeError}});return;}
    if(route.request().method()==='PATCH'&&path===`/api/tasks/${task.id}`){savedTask={...savedTask,...route.request().postDataJSON(),revision:savedTask.revision+1};await route.fulfill({json:savedTask});return;}
-   if(path.endsWith('/review')){state.review={...state.review,decision:{decision:route.request().postDataJSON().decision,decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'}};state.runs=state.runs.map(item=>path.includes(item.id)?{...item,state:'completed',phase:'complete'}:item);await route.fulfill({json:{run:state.runs.find(item=>path.includes(item.id))}});return;}
+   if(path.endsWith('/review')){state.review={...state.review,actions:route.request().postDataJSON().decision==='accept'?['download','cleanup']:[],decision:{decision:route.request().postDataJSON().decision,decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'}};state.runs=state.runs.map(item=>path.includes(item.id)?{...item,state:'completed',phase:'complete'}:item);await route.fulfill({json:{run:state.runs.find(item=>path.includes(item.id))}});return;}
    await route.fulfill({json:path.endsWith('/cancel')?{...state.runs[0],state:'cancelled'}:task});return;
   }
   if(path==='/api/session'){await route.fulfill({json:{session_token:'ui-only',real_execution:false,accept:false,codex_profile:{reason:'UI fixture，不是真实执行'}}});return;}
-  if(state.hold&&['/api/tasks','/api/runs','/api/resource-lock'].includes(path))await state.hold;
+  if(state.hold&&['/api/tasks','/api/runs','/api/activity'].includes(path))await state.hold;
   if(path.endsWith('/review')&&state.reviewHold)await state.reviewHold;
   if(state.offline){await route.abort('failed');return;}
   if(path.endsWith('/review')&&state.reviewOffline){await route.abort('failed');return;}
@@ -30,7 +31,7 @@ async function fixture(page){
   if(path==='/api/tasks')state.reads++;
   const facts=state.facts;
   if(path.endsWith('/run-first/facts')&&state.delayedFacts)await state.delayedFacts;
-  const value=path==='/api/tasks'?[savedTask]:path==='/api/runs'?state.runs:path==='/api/resource-lock'?state.lock:path.endsWith('/review')?state.review:path.endsWith('/facts')?facts:path.endsWith('/logs')?[]:emptyEvidence;
+  const value=path==='/api/tasks'?[savedTask]:path==='/api/runs'?state.runs:path==='/api/activity'?{lock:state.lock,activeWorkId:null}:path.endsWith('/review')?state.review:path.endsWith('/facts')?facts:path.endsWith('/logs')?[]:emptyEvidence;
   await route.fulfill({json:value});
  });
  return {service,state};
@@ -43,22 +44,22 @@ test('UI injection: loading, stale history and current lock recover without writ
   await expect(page.getByTestId('history-loading')).toBeVisible();
   await expect(page.locator('form')).toHaveCount(0);
   await expect(page.getByText('运行记录将在这里出现',{exact:true})).toHaveCount(0);
-  await expect(page.getByText('还没有 Task。',{exact:false})).toHaveCount(0);
+  await expect(page.getByText('还没有任务。',{exact:false})).toHaveCount(0);
   release();state.hold=null;
   await expect(page.getByTestId('frozen-goal')).toContainText('第一次冻结目标');
-  await expect(page.getByTestId('historical-resource')).toContainText('mock 没有 OS 资源证据');
-  await expect(page.getByRole('button',{name:'启动 mock Run',exact:true})).toBeEnabled();
+  await expect(page.getByTestId('historical-resource')).toContainText('演示没有真实执行记录');
+  await expect(page.getByRole('button',{name:'开始演示',exact:true})).toBeEnabled();
   state.offline=true;
   await expect(page.getByTestId('current-resource')).toContainText('无法确认');
-  await expect(page.getByRole('button',{name:'启动 mock Run',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'开始演示',exact:true})).toBeDisabled();
   await expect(page.getByTestId('frozen-goal')).toContainText('第一次冻结目标');
   state.lock={run_id:'run-second',task_id:null,facts:{resource_state:'unknown'}};state.offline=false;
   await expect(page.getByTestId('current-resource')).toContainText('当前全局持锁');
   await expect(page.getByRole('alert').filter({hasText:'暂时无法连接'})).toHaveCount(0);
-  await page.getByRole('button',{name:'查看阻塞 Run'}).click();
+  await page.getByRole('button',{name:'查看占用中的工作'}).click();
   await expect(page.getByTestId('run-id')).toHaveText('run-second');
   state.lock={run_id:null,task_id:task.id,facts:{reason:'before_git_preflight'}};
-  await expect(page.getByRole('button',{name:'查看准备中的 Task'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'查看准备中的工作'})).toBeVisible();
   await page.screenshot({path:info.outputPath('preparing-lock.png'),fullPage:true});
   expect(state.writes).toBe(0);
  }finally{release();await page.close();await service.stop();}
@@ -75,18 +76,22 @@ test('V1 journey: 需处理包含最新失败或中断，恢复后的任务不�
  state.runs = [failed];
  try {
   await page.goto(`${service.origin}/#task=${task.id}&run=${failed.id}`);
-  const card = page.getByRole('button', {name: `查看 Task ${task.goal}`, exact: true});
+  const card = page.getByRole('link', {name: `查看工作 ${task.goal}`, exact: true});
   await expect(card).toBeVisible();
-  await page.getByLabel('任务状态', {exact: true}).selectOption({label: '需处理'});
-  await expect(card).toBeVisible();
-  await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: /待我处理/}).click();
+  const match=page.getByRole('dialog',{name:'查找工作'}).getByRole('row');
+  await expect(match).toBeVisible();
+  await expect(match).toContainText('执行失败');
+  await expect(page.getByText('可以再做一版', {exact: true})).toBeVisible();
   state.runs = [runs[1], failed];
-  await expect(card).toHaveCount(0);
+  await expect(match).toHaveCount(0);
   await expect(page.getByTestId('run-id')).toHaveText(failed.id);
   const interrupted = {...runs[1], execution_mode: 'real', state: 'interrupted', phase: 'agent', terminal_reason: 'resource_unknown'};
   state.runs = [interrupted, failed];
-  await expect(card).toBeVisible();
-  await expect(page.getByText('ready · 待执行', {exact: true})).toBeVisible();
+  await expect(match).toBeVisible();
+  await expect(match).toContainText('已中断');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('可以再做一版', {exact: true})).toBeVisible();
   expect(state.writes).toBe(0);
  } finally {await page.close(); await service.stop();}
 });
@@ -109,7 +114,7 @@ for (const timing of ['离开前收到', '切走后迟到']) test(`V1 journey: $
   await cancel.click();
   await expect.poll(() => attempts).toBe(1);
   await expect(feedback).toContainText(timing === '离开前收到' ? '停止未确认' : '取消请求中');
-  const history = page.getByLabel('运行尝试', {exact: true});
+  const history = page.getByLabel('查看版本', {exact: true});
   await history.selectOption(runs[1].id);
   await expect(page.getByTestId('run-id')).toHaveText(runs[1].id);
   await history.selectOption(running.id);
@@ -141,9 +146,9 @@ for (const action of ['保存', '放弃']) test(`W3 accessibility: ${action}后�
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.insertText(`${action}前的本次编辑`);
   if (action === '保存') {
-   await tabTo(page, page.getByRole('button', {name: '保存 Task 修改', exact: true}));
+   await tabTo(page, page.getByRole('button', {name: '保存修改', exact: true}));
    await page.keyboard.press('Enter');
-   await expect(page.getByText('Task 已保存', {exact: true})).toBeVisible();
+   await expect(page.getByText('修改已保存', {exact: true})).toBeVisible();
   } else {
    await page.keyboard.press('Shift+Tab');
    await expect(edit).toBeFocused();
@@ -166,15 +171,15 @@ for (const action of ['保存', '放弃']) test(`W3 accessibility: ${action}后�
 test('W3 navigation focus: 初次加载保留页面焦点，显式新建把焦点移到空白目标', async ({page}) => {
  const {service, state} = await fixture(page);
  try {
-  await page.goto(service.origin);
-  const create = page.getByRole('button', {name: '＋ 新建 Task', exact: true});
-  const goal = page.getByLabel('目标', {exact: true});
+  await page.goto(service.origin + '/');
+  const create = page.getByRole('link', {name: '新工作', exact: true});
+  const goal = page.getByLabel('你想完成什么？', {exact: true});
   await expect(goal).toBeVisible();
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await tabTo(page, create);
   await page.keyboard.press('Enter');
   await expect(goal).toBeFocused();
-  await page.getByRole('button', {name: `查看 Task ${task.goal}`, exact: true}).click();
+  await page.getByRole('link', {name: `查看工作 ${task.goal}`, exact: true}).click();
   await expect(page.getByTestId('run-id')).toHaveText('run-first');
   await create.click();
   await expect(goal).toHaveValue('');
@@ -188,7 +193,7 @@ for (const decision of ['放弃修改', '保存并继续']) test(`W3 navigation 
  try {
   await page.goto(`${service.origin}/#task=${task.id}&run=run-first`);
   const edit = page.getByRole('button', {name: '编辑输入', exact: true});
-  const create = page.getByRole('button', {name: '＋ 新建 Task', exact: true});
+  const create = page.getByRole('link', {name: '新工作', exact: true});
   const goal = page.getByLabel('目标', {exact: true});
   const dialog = page.getByRole('dialog', {name: '保留这次输入修改？'});
   await edit.click();
@@ -203,29 +208,30 @@ for (const decision of ['放弃修改', '保存并继续']) test(`W3 navigation 
   await dialog.getByRole('button', {name: decision, exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('run-id')).toHaveCount(0);
-  await expect(goal).toHaveValue('');
-  await expect(goal).toBeFocused();
-  expect(await goal.evaluate(node => node.isConnected)).toBe(true);
+  const newGoal=page.getByLabel('你想完成什么？', {exact:true});
+  await expect(newGoal).toHaveValue('');
+  await expect(newGoal).toBeFocused();
+  expect(await newGoal.evaluate(node => node.isConnected)).toBe(true);
   const taskLabel = decision === '放弃修改' ? task.goal : '保留原任务草稿';
-  await expect(page.getByRole('button', {name: `查看 Task ${taskLabel}`, exact: true})).toBeVisible();
+  await expect(page.getByRole('link', {name: `查看工作 ${taskLabel}`, exact: true})).toBeVisible();
   expect(state.writes).toBe(decision === '放弃修改' ? 0 : 1);
  } finally {await page.close(); await service.stop();}
 });
 
-test('W3 navigation focus: 从新建草稿后退，放弃后焦点回到历史 Run 的编辑入口', async ({page}) => {
+test('W3 navigation focus: 新工作草稿自动保存，后退可回原版，前进保留未提交内容', async ({page}) => {
  const {service, state} = await fixture(page);
  try {
   await page.goto(`${service.origin}/#task=${task.id}&run=run-second`);
   await expect(page.getByTestId('run-id')).toHaveText('run-second');
-  await page.getByRole('button', {name: '＋ 新建 Task', exact: true}).click();
-  await page.getByLabel('目标', {exact: true}).fill('新建页上的草稿');
+  await page.getByRole('link', {name: '新工作', exact: true}).click();
+  const goal=page.getByLabel('你想完成什么？', {exact:true});
+  await goal.fill('新建页上的草稿');
   await page.goBack();
-  const dialog = page.getByRole('dialog', {name: '保留这次输入修改？'});
-  await dialog.getByRole('button', {name: '放弃修改', exact: true}).click();
   await expect(page.getByTestId('run-id')).toHaveText('run-second');
-  const edit = page.getByRole('button', {name: '编辑输入', exact: true});
-  await expect(edit).toBeFocused();
-  expect(await edit.evaluate(node => node.isConnected)).toBe(true);
+  await expect(page.getByRole('button',{name:'编辑输入',exact:true})).toBeFocused();
+  await page.goForward();
+  await expect(goal).toHaveValue('新建页上的草稿');
+  await expect(goal).toBeFocused();
   expect(state.writes).toBe(0);
  } finally {await page.close(); await service.stop();}
 });
@@ -236,7 +242,7 @@ test('W3 accessibility: 关闭交付预览与 Escape 都返回打开按钮', asy
  const pkg = {id: 'package-preview', sha256: sha, type: 'change_package', run_id: 'run-first'};
  state.runs = [{...runs[0], execution_mode: 'real', state: 'completed', phase: 'complete'}];
  state.review = {package: pkg, artifacts: [{artifact: pkg, status: 'healthy'}], decision: {decision: 'accept', decided_at: '2026-12-12T08:00:00Z'},
-  blockers: [], diff: 'frozen reviewed changes', last_check: {drift: 'clear'}, delivery_integrity: {value: 'healthy'}};
+  actions: ['download','cleanup'], blockers: [], diff: 'frozen reviewed changes', last_check: {drift: 'clear'}, delivery_integrity: {value: 'healthy'}};
  try {
   await page.goto(`${service.origin}/#task=${task.id}&run=run-first`);
   await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
@@ -286,16 +292,17 @@ test('W3 accessibility: 375px 和减少动效下可读取完整长路径、Diff 
   await tabTo(page, capture.locator('summary').filter({hasText: '验证后捕获'}));
   await page.keyboard.press('Enter');
   await expect(capture.getByText(path, {exact: true})).toBeVisible();
+  const rawToggle = capture.getByRole('button',{name:'查看原始记录'});
+  await tabTo(page, rawToggle);
+  await page.keyboard.press('Enter');
   const raw = capture.locator('pre').filter({hasText: 'LongDiff'});
   expect(await raw.textContent()).toBe(diff);
-  expect(await raw.evaluate(node => {
-   node.scrollLeft = node.scrollWidth;
-   return node.scrollLeft > 0 && node.scrollWidth > node.clientWidth;
-  })).toBe(true);
+  await expect(raw).toBeVisible();
+  expect(await raw.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   const edit = page.getByRole('button', {name: '编辑输入', exact: true});
   await tabTo(page, edit);
   await page.keyboard.press('Enter');
-  await tabTo(page, page.getByRole('button', {name: '保存 Task 修改', exact: true}));
+  await tabTo(page, page.getByRole('button', {name: '保存修改', exact: true}));
   await page.keyboard.press('Enter');
   await expect(page.locator('form').getByRole('alert')).toHaveText(error);
   await expect(page.getByTestId('run-id')).toHaveText('run-first');
@@ -315,15 +322,15 @@ test('W3 accessibility: 375px 和减少动效下可读取完整长路径、Diff 
 test('UI injection: keyboard reaches task, editor, history, review and download from initial focus',async({page})=>{
  const {service,state}=await fixture(page);
  state.runs=[runs[0],{...run('keyboard-review','键盘审核'),execution_mode:'real',state:'waiting_review',phase:'review'}];
- state.review={package:{id:'keyboard-package',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'keyboard fixture',last_check:{drift:'clear'},delivery_integrity:null};
+ state.review={actions:['accept','reject'],package:{id:'keyboard-package',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'keyboard fixture',last_check:{drift:'clear'},delivery_integrity:null};
  try{
-  await page.goto(service.origin);await expect(page.getByRole('button',{name:'查看 Task 下一次目标',exact:true})).toBeVisible();
+  await page.goto(service.origin + '/');await expect(page.getByRole('link',{name:'查看工作 下一次目标',exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
-  await tabTo(page,page.getByRole('button',{name:'查看 Task 下一次目标',exact:true}));await page.keyboard.press('Enter');await expect(page.getByTestId('run-id')).toHaveText('run-first');
-  await tabTo(page,page.getByText('编辑下一次运行的任务输入',{exact:true}));await page.keyboard.press('Space');
+  await tabTo(page,page.getByRole('link',{name:'查看工作 下一次目标',exact:true}));await page.keyboard.press('Enter');await expect(page.getByTestId('run-id')).toHaveText('run-first');
+  await tabTo(page,page.getByText('编辑输入',{exact:true}));await page.keyboard.press('Space');
   await tabTo(page,page.getByLabel('目标',{exact:true}));await page.keyboard.press('ControlOrMeta+A');await page.keyboard.insertText('键盘编辑下一次目标');
-  await tabTo(page,page.getByRole('button',{name:'保存 Task 修改',exact:true}));await page.keyboard.press('Enter');await expect(page.getByText('Task 已保存',{exact:true})).toBeVisible();expect(state.writes).toBe(1);
-  await tabTo(page,page.locator('.history-item').filter({hasText:'keyboard-review'}));await page.keyboard.press('Enter');await expect(page.getByTestId('run-id')).toHaveText('keyboard-review');
+  await tabTo(page,page.getByRole('button',{name:'保存修改',exact:true}));await page.keyboard.press('Enter');await expect(page.getByText('修改已保存',{exact:true})).toBeVisible();expect(state.writes).toBe(1);
+  await tabTo(page,page.getByLabel('查看版本',{exact:true}));await page.keyboard.press('End');await page.keyboard.press('Enter');await expect(page.getByTestId('run-id')).toHaveText('keyboard-review');
   const accept=page.getByRole('button',{name:'接受交付物',exact:true});await expect(accept).toBeEnabled();await tabTo(page,accept);await page.keyboard.press('Space');await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');expect(state.writes).toBe(2);
   const download=page.getByRole('button',{name:'检查并下载交付物',exact:true});await expect(download).toBeEnabled();await tabTo(page,download);
   const downloaded=page.waitForEvent('download');await page.keyboard.press('Enter');await downloaded;await expect.poll(()=>state.writes).toBe(3);await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(4);expect(state.writes).toBe(3);
@@ -336,8 +343,8 @@ test('UI injection: long frozen goal, DoD and request error fit a 375px viewport
  try{
   await page.setViewportSize({width:375,height:812});await page.goto(`${service.origin}/#task=${task.id}&run=run-first`);
   await expect(page.getByTestId('frozen-goal')).toHaveText(longGoal);await expect(page.getByRole('region',{name:'本次冻结目标'})).toContainText(longDoD);
-  await tabTo(page,page.getByText('编辑下一次运行的任务输入',{exact:true}));await page.keyboard.press('Enter');
-  state.writeError=longError;await tabTo(page,page.getByRole('button',{name:'保存 Task 修改',exact:true}));await page.keyboard.press('Enter');await expect(page.locator('form').getByRole('alert')).toHaveText(longError);
+  await tabTo(page,page.getByText('编辑输入',{exact:true}));await page.keyboard.press('Enter');
+  state.writeError=longError;await tabTo(page,page.getByRole('button',{name:'保存修改',exact:true}));await page.keyboard.press('Enter');await expect(page.locator('form').getByRole('alert')).toHaveText(longError);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('narrow-long-input-error.png'),fullPage:true});expect(state.writes).toBe(1);
  }finally{await page.close();await service.stop();}
 });
@@ -345,7 +352,7 @@ test('UI injection: long frozen goal, DoD and request error fit a 375px viewport
 test('UI injection: review read failure closes stale actions and recovery clears the read error',async({page},info)=>{
  const {service,state}=await fixture(page);
  state.runs=[{...run('review-run','审核冻结目标'),execution_mode:'real',state:'waiting_review',phase:'review'}];
- state.review={package:{id:'package-ui',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'diff --git a/long b/long\n+'+'long'.repeat(500),last_check:{drift:'clear'},delivery_integrity:null};
+ state.review={actions:['accept','reject'],package:{id:'package-ui',sha256:'a'.repeat(64)},decision:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'diff --git a/long b/long\n+'+'long'.repeat(500),last_check:{drift:'clear'},delivery_integrity:null};
  try{
   await page.goto(`${service.origin}/#task=${task.id}&run=review-run`);
   const accept=page.getByRole('button',{name:'接受交付物',exact:true});
@@ -354,46 +361,50 @@ test('UI injection: review read failure closes stale actions and recovery clears
   await expect(page.getByTestId('historical-resource')).toContainText('当时已确认安全');
   state.lock={run_id:'other-run',task_id:null,facts:{resource_state:'unknown'}};
   await expect(page.getByTestId('current-resource')).toContainText('当前全局持锁');await expect(accept).toBeDisabled();
+  await expect(page.getByRole('region',{name:'交付物审核'})).toContainText('当前资源被锁定，暂停接受交付物');
   await expect(page.getByRole('button',{name:'拒绝本次结果',exact:true})).toBeEnabled();state.lock=null;
   await expect(accept).toBeEnabled();state.reviewOffline=true;
   await expect(page.getByTestId('review-read-status')).toContainText('无法确认');await expect(accept).toBeDisabled();
   await expect(page.getByTestId('package-integrity')).toContainText('无法确认');
+  await page.getByRole('button',{name:'查看原始记录'}).click();
   await expect(page.getByTestId('review-diff')).toContainText('long');
   state.reviewOffline=false;await expect(accept).toBeEnabled();await expect(page.getByTestId('review-read-status')).toHaveCount(0);
   state.runs=[{...state.runs[0],state:'completed',phase:'complete'}];
-  state.review={...state.review,decision:{decision:'accept',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'},blockers:['上次检查存在漂移或无法确认'],last_check:{drift:'unavailable',replay:null}};
+  state.review={...state.review,actions:['download','cleanup'],decision:{decision:'accept',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:{value:'healthy'},blockers:['上次检查存在漂移或无法确认'],last_check:{drift:'unavailable',replay:null}};
   const download=page.getByRole('button',{name:'检查并下载交付物',exact:true});
   await expect(download).toBeEnabled();await expect(page.getByTestId('delivery-integrity')).toContainText('当前封存对象完整');
   await expect(page.getByTestId('review-next-step')).toContainText('检查并下载');
   state.offline=true;await expect(page.getByTestId('current-resource')).toContainText('无法确认');await expect(download).toBeDisabled();await expect(page.getByTestId('delivery-integrity')).toContainText('无法确认');state.offline=false;
   await expect(download).toBeEnabled();
   for(const [value,text] of [['missing','当前交付物缺失'],['corrupt','当前交付物损坏']]){
-   state.review={...state.review,delivery_integrity:{value}};
+   state.review={...state.review,actions:[],delivery_integrity:{value}};
    await expect(page.getByTestId('delivery-integrity')).toContainText(text);await expect(download).toBeDisabled();await expect(page.getByTestId('review-decision')).toHaveText('已接受交付物');
    await expect(page.getByTestId('review-next-step')).toContainText('不可下载');
   }
   await page.screenshot({path:info.outputPath('accepted-corrupt.png'),fullPage:true});
   await page.setViewportSize({width:375,height:812});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  expect(await page.getByTestId('review-diff').evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
+  if (await page.getByRole('button',{name:'查看原始记录'}).isVisible()) await page.getByRole('button',{name:'查看原始记录'}).click();
+  expect(await page.getByTestId('review-diff').textContent()).toBe(state.review.diff);
+  expect(await page.getByTestId('review-diff').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('narrow-corrupt.png'),fullPage:true});expect(state.writes).toBe(0);
-  state.review={...state.review,decision:{decision:'reject',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:null};
+  state.review={...state.review,actions:[],decision:{decision:'reject',decided_at:'2026-10-19T00:00:00Z'},delivery_integrity:null};
   await expect(page.getByTestId('review-next-step')).toContainText('调整任务');
   await expect(page.getByTestId('next-step')).toHaveCount(0);
   await expect(page.getByTestId('package-integrity')).toContainText('当前封存证据完整');
   await expect(page.getByText('本次已拒绝，未产生已接受交付物。',{exact:true})).toBeVisible();
   await expect(download).toHaveCount(0);
   state.review={...state.review,artifacts:[{artifact:{type:'change_package'},status:'missing'}]};
-  await expect(page.getByTestId('package-integrity')).toContainText('change_package 缺失');await expect(page.getByTestId('review-decision')).toHaveText('已拒绝本次结果');
+  await expect(page.getByTestId('package-integrity')).toContainText('成果包缺失');await expect(page.getByTestId('review-decision')).toHaveText('已拒绝本次结果');
  }finally{await page.close();await service.stop();}
 });
 
 for(const scenario of ['Start','Accept','Download','Cancel'])test(`UI injection: pending GET expires ${scenario} read state and then recovers`,async({page})=>{
  const {service,state}=await fixture(page);let release=()=>{};
- const labels={Start:'启动 mock Run',Accept:'接受交付物',Download:'检查并下载交付物',Cancel:'请求取消 Codex'};
+ const labels={Start:'开始演示',Accept:'接受交付物',Download:'检查并下载交付物',Cancel:'请求取消 Codex'};
  if(scenario!=='Start'){
   state.runs=[{...run('pending-run','挂起读取'),execution_mode:'real',state:scenario==='Cancel'?'running':scenario==='Download'?'completed':'waiting_review',phase:scenario==='Cancel'?'agent':scenario==='Download'?'complete':'review'}];
-  state.review={package:{id:'pending-package',sha256:'a'.repeat(64)},decision:scenario==='Download'?{decision:'accept',decided_at:'2026-10-19T00:00:00Z'}:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'fixture',last_check:{drift:'clear'},delivery_integrity:scenario==='Download'?{value:'healthy'}:null};
+  state.review={actions:scenario==='Download'?['download','cleanup']:['accept','reject'],package:{id:'pending-package',sha256:'a'.repeat(64)},decision:scenario==='Download'?{decision:'accept',decided_at:'2026-10-19T00:00:00Z'}:null,artifacts:[{artifact:{type:'change_package'},status:'healthy'}],blockers:[],diff:'fixture',last_check:{drift:'clear'},delivery_integrity:scenario==='Download'?{value:'healthy'}:null};
  }
  try{
   await page.goto(`${service.origin}/#task=${task.id}&run=${state.runs[0].id}`);
@@ -416,19 +427,21 @@ test('UI injection: frozen input, hash selection and keyboard editing stay stabl
   const frozen=page.getByRole('region',{name:'本次冻结目标'});
   await expect(frozen).toContainText('第一次冻结目标标准');
   await expect(page.getByTestId('frozen-goal')).toHaveCount(1);
-  const summary=page.getByText('编辑下一次运行的任务输入',{exact:true});await summary.focus();await page.keyboard.press('Enter');
+  const summary=page.getByText('编辑输入',{exact:true});await summary.focus();await page.keyboard.press('Enter');
   await expect(page.getByLabel('目标',{exact:true})).toBeFocused();
   await page.getByLabel('目标',{exact:true}).fill('未保存的编辑');
   await expect.poll(()=>page.getByLabel('目标',{exact:true}).inputValue()).toBe('未保存的编辑');
   await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(4);await expect(page.getByLabel('目标',{exact:true})).toBeFocused();
   await expect(frozen).not.toContainText('未保存的编辑');
-  const save=page.getByRole('button',{name:'保存 Task 修改',exact:true});for(let index=0;index<5;index++)await page.keyboard.press('Tab');await expect(save).toBeFocused();await page.keyboard.press('Enter');
-  await expect(page.getByText('Task 已保存',{exact:true})).toBeVisible();expect(state.writes).toBe(1);
+  const save=page.getByRole('button',{name:'保存修改',exact:true});await page.keyboard.press('Tab');
+  await expect(page.getByRole('button',{name:'更换工作目录'})).toBeFocused();
+  await page.keyboard.press('Tab');await expect(save).toBeFocused();await page.keyboard.press('Enter');
+  await expect(page.getByText('修改已保存',{exact:true})).toBeVisible();expect(state.writes).toBe(1);
   await page.evaluate(()=>{location.hash='task=task-ui&run=run-second';});
   await expect(frozen).toContainText('第二次冻结目标标准');
   await page.reload();await expect(page.getByTestId('run-id')).toHaveText('run-second');
   await page.evaluate(()=>{location.hash='task=task-ui&run=does-not-exist';});
-  await expect(page.getByText('所选 Run 不存在。请从运行历史选择已有记录。',{exact:true})).toBeVisible();
+  await expect(page.getByText('找不到这一版，请在工作记录中重新选择。',{exact:true})).toBeVisible();
   await page.setViewportSize({width:375,height:812});
   await page.evaluate(()=>{location.hash='task=task-ui&run=run-first';});await expect(frozen).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -455,7 +468,7 @@ test('UI injection: unknown reads keep explicit keyboard Cancel available withou
   await page.goto(`${service.origin}/#task=${task.id}&run=running-run`);
   const cancel=page.getByRole('button',{name:'请求取消 Codex',exact:true});await expect(cancel).toBeEnabled();state.offline=true;
   await expect(page.getByTestId('current-resource')).toContainText('无法确认');await expect(cancel).toBeEnabled();
-  await page.getByText('编辑下一次运行的任务输入',{exact:true}).focus();
+  await page.getByText('编辑输入',{exact:true}).focus();
   for(let index=0;index<30&&!await cancel.evaluate(node=>node===document.activeElement);index++)await page.keyboard.press('Tab');
   await expect(cancel).toBeFocused();await page.keyboard.press('Space');await expect.poll(()=>state.writes).toBe(1);
   state.offline=false;await expect.poll(()=>state.reads).toBeGreaterThanOrEqual(4);expect(state.writes).toBe(1);
@@ -481,7 +494,7 @@ test('UI injection: initial facts or evidence failure reports uncertainty instea
    await expect(page.getByTestId('snapshot')).toHaveText(snapshot);
    await expect(page.getByTestId('run-state')).toHaveText('停止状态未知 · 资源保持锁定');
    await expect(page.getByTestId('current-resource')).toContainText('当前全局持锁');
-   await expect(page.getByRole('button',{name:'启动 mock Run',exact:true})).toBeDisabled();expect(state.writes).toBe(0);
+   await expect(page.getByRole('button',{name:'开始演示',exact:true})).toBeDisabled();expect(state.writes).toBe(0);
   }
  }finally{await page.close();await service.stop();}
 });

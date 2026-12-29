@@ -3,9 +3,13 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
-export async function startTestService(directory, port = 0, entry = 'apps/server/dist/main.js') {
-  const child = spawn(process.execPath, [entry], {
-    cwd: root, env: { ...process.env, WORKOS_DATA_DIR: directory, WORKOS_PORT: String(port) },
+export async function startTestService(directory, port = 0, entry = 'apps/server/dist/main.js', args = [], workspaceRoot) {
+  const env = { ...process.env, WORKOS_DATA_DIR: directory, WORKOS_PORT: String(port) };
+  if (workspaceRoot) env.WORKOS_WORKSPACE_ROOTS = workspaceRoot;
+  // A Playwright color conflict writes a Node warning to the Runner's protocol stderr.
+  if (env.NO_COLOR !== undefined) delete env.FORCE_COLOR;
+  const child = spawn(process.execPath, [entry, ...args], {
+    cwd: root, env,
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let output = ''; let errors = '';

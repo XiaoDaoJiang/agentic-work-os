@@ -1,7 +1,5 @@
 # M0-01 Repository Identity Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Turn the frozen `repo-local-git-v0` contract into an executable Windows repository-identity helper and RI-01..RI-11 experiment matrix without claiming Windows evidence before it is actually run.
 
 **Architecture:** Keep the SHA-256 encoding pure and dependency-free. Resolve Git facts in Node, obtain Windows `FILE_ID_INFO` and final/short paths through a small PowerShell P/Invoke helper, then compose both into one fail-closed repository identity result. A separate matrix runner creates only disposable Git fixtures and writes machine-readable case results; it never infers RI-01..RI-10 PASS off Windows.

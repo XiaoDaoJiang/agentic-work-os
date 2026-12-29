@@ -1,0 +1,316 @@
+export type WorkMode = 'demo' | 'codex';
+export type WorkState =
+  | 'running'
+  | 'ready'
+  | 'accepted'
+  | 'rejected'
+  | 'retained'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+export type WorkAction =
+  | 'cancel'
+  | 'revise'
+  | 'accept'
+  | 'reject'
+  | 'archive'
+  | 'restore'
+  | 'cleanup'
+  | 'download';
+
+export interface WorkExample {
+  id: string;
+  category: string;
+  title: string;
+  instruction: string;
+}
+
+export function exampleEdit(example: WorkExample, input: string) {
+  if (!input.trim().startsWith(example.instruction)) return;
+  const extra = input.trim().slice(example.instruction.length).trim();
+  const command = extra
+    .replace(/^请/, '')
+    .replace(/[。！!]$/, '')
+    .trim();
+  if (['精简一点', '提炼要点', '改成表格'].includes(command)) return extra;
+  if (example.id === 'poster' && ['改成暖色', '改成冷色'].includes(command)) return extra;
+}
+
+export interface WorkResult {
+  summary: string;
+  outputs: { name: string; mimeType: string; base64: string }[];
+}
+
+export interface WorkSummary {
+  id: string;
+  pendingRequests?: { questions: number; permissions: number };
+  title: string;
+  distinction?: string;
+  mode: WorkMode;
+  state: WorkState;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+  latestRunId: string;
+}
+
+export interface WorkList {
+  works: WorkSummary[];
+  examples: WorkExample[];
+  busy: boolean;
+  activeWorkId: string | null;
+}
+
+export interface WorkSearchHits {
+  goals: Record<string, string[]>;
+  revisions: Record<string, { runId: string; version: number; words: string[] }[]>;
+}
+
+export interface WorkAttempt {
+  id: string;
+  practice?: WorkPractice;
+  rating?: PracticeRating;
+  instruction: string;
+  parentRunId?: string;
+  requirements?: string;
+  once?: true;
+  state: WorkState;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface WorkStep {
+  label: string;
+  status: 'active' | 'complete' | 'error';
+}
+
+export interface WorkOutput {
+  result: WorkResult | null;
+  progress: WorkStep[];
+  pkg?: { id: string; sha256: string };
+  check?: 'passed' | 'failed' | 'changed';
+  cleaned?: boolean;
+}
+
+export type HandoffEvent =
+  | { kind: 'attempt.started'; source: 'workbench'; ref: string }
+  | { kind: 'result.sealed'; source: 'executor'; ref: string }
+  | { kind: 'milestone'; source: 'agent' }
+  | { kind: 'question.opened' | 'permission.opened'; source: 'adapter'; ref: string; blocking: boolean }
+  | {
+      kind: 'question.closed';
+      source: 'adapter';
+      ref: string;
+      replyTo: string;
+      outcome: 'answered' | 'expired' | 'withdrawn';
+    }
+  | {
+      kind: 'permission.closed';
+      source: 'adapter';
+      ref: string;
+      replyTo: string;
+      outcome: 'allowed' | 'denied' | 'expired' | 'withdrawn';
+    }
+  | {
+      kind: 'execution.ended';
+      source: 'executor';
+      outcome: 'success' | 'cancelled' | 'interrupted' | 'failed';
+      resources: 'released' | 'held' | 'unknown';
+    }
+  | {
+      kind: 'review.decided';
+      source: 'workbench';
+      ref: string;
+      resultRef: string;
+      outcome: 'accepted' | 'rejected' | 'retained';
+    };
+
+export type HandoffFact = HandoffEvent & {
+  v: 1;
+  id: string;
+  workId: string;
+  attemptId: string;
+  seq: number;
+  at: string;
+  summary: string;
+};
+
+export interface HandoffSnapshot {
+  v: 1;
+  workId: string;
+  attemptId: string;
+  attemptNumber?: number;
+  revision: number;
+  mode: WorkMode;
+  state: WorkState;
+  goal: string;
+  instruction: string;
+  requirements?: string;
+  nextRequirements?: string;
+  once?: true;
+  parentRunId?: string;
+  parentVersion?: number;
+  decisions: { attemptId: string; state: 'accepted' | 'rejected' | 'retained' }[];
+  references: { id: string; workId: string; attemptId: string; title: string }[];
+}
+
+export interface Handoff {
+  snapshot: HandoffSnapshot;
+  trace: HandoffFact[];
+  results: Record<string, WorkResult>;
+}
+
+export type HandoffQuery =
+  | { op: 'current' }
+  | { op: 'show'; workId: string }
+  | { op: 'read'; ref: string }
+  | { op: 'trace'; workId: string; attemptId?: string; after?: number };
+
+export type HandoffReply =
+  | ({ status: 'ok' } & HandoffSnapshot)
+  | { status: 'ok'; result: WorkResult }
+  | { status: 'ok'; workId: string; attemptId: string; events: HandoffFact[] }
+  | { status: 'ambiguous'; choices: { workId: string; attemptId: string; title: string }[] }
+  | { status: 'invalid_query' | 'invalid_pack' | 'unbound' | 'unavailable' };
+
+export interface WorkDetail {
+  interactions?: WorkInteractionsView;
+  work: WorkSummary;
+  nextRequirements?: string;
+  history: WorkAttempt[];
+  current: WorkAttempt;
+  progress: WorkStep[];
+  result: WorkResult | null;
+  actions: WorkAction[];
+  notice: string | null;
+  packageHash: string | null;
+}
+
+export type WorkPrompt =
+  | { kind: 'question'; questions: { text: string; options: string[]; allowText: boolean }[] }
+  | { kind: 'permission'; operation: 'file' | 'command' };
+
+export type WorkInteraction = WorkPrompt & {
+  id: string;
+  blocking: boolean;
+  state: 'pending' | 'submitted' | 'confirmed' | 'expired';
+};
+
+export type WorkReply = { runId: string; id: string } & ({ answers: string[] } | { decision: 'decline' });
+
+export interface WorkInteractionsView {
+  capabilities: {
+    access: 'workspace-write';
+    network: false;
+    approval: 'never';
+    reviewer: 'none';
+    ask: boolean;
+    steer: false;
+  };
+  requests: WorkInteraction[];
+}
+
+export interface WorkInput {
+  directories?: string[];
+  practiceId?: string;
+  mode: WorkMode;
+  instruction: string;
+  materials?: WorkResult['outputs'];
+  requestId: string;
+  exampleId?: string;
+}
+
+export interface WorkChange {
+  practiceId?: string;
+  runId: string;
+  sourceRunId?: string;
+  requirements?: string;
+  once?: true;
+  requestId: string;
+  packageHash: string | null;
+  instruction?: string;
+  materials?: WorkResult['outputs'];
+}
+
+export interface WorkContext {
+  practice?: WorkPractice;
+  mode: WorkMode;
+  requirements?: string;
+  once?: true;
+  instruction: string;
+  exampleId?: string;
+  parentRunId?: string;
+}
+
+export type PracticeRating = 'helpful' | 'neutral' | 'harmful';
+export interface WorkPractice {
+  id: string;
+  sourceWorkId: string;
+  sourceRunId: string;
+  version: number;
+  title: string;
+  project: string;
+  mode: WorkMode;
+  text: string;
+}
+export interface PracticeList {
+  project: string;
+  choices: WorkPractice[];
+}
+export const practiceLimit = 500;
+
+export const maxMaterialCount = 8;
+export const maxMaterialBytes = 8 * 1024 * 1024;
+export const materialExtensions: readonly string[] = [
+  'txt',
+  'md',
+  'markdown',
+  'csv',
+  'tsv',
+  'json',
+  'pdf',
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+];
+
+export function validMaterialName(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  return (
+    dot > 0 &&
+    name.length <= 160 &&
+    materialExtensions.includes(name.slice(dot + 1).toLowerCase()) &&
+    !/[<>:"/\\|?*]/.test(name) &&
+    !Array.from(name).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
+    !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *\./i.test(name)
+  );
+}
+
+export interface WorkOrganizationData {
+  workId: string;
+  parentId: string | null;
+  project: string;
+  tags: string[];
+  directories: string[];
+  revision: number;
+}
+
+export interface WorkReference {
+  workId: string;
+  attemptId: string;
+  version: number;
+}
+export type WorkOrganizationDetail = WorkOrganizationData & {
+  references: WorkReference[];
+  backlinks: WorkReference[];
+  unavailable: number;
+};

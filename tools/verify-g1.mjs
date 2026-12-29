@@ -6,18 +6,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codexInvocation, codexProfile } from '../apps/server/dist/codex-adapter.js';
-import { Store } from '../apps/server/dist/store.js';
 import { assertBaseline, receiptMatches } from '../apps/server/dist/real-executor.js';
 import { createApplication } from '../apps/server/dist/app.js';
-import { executionIdentity, sha256File, g1Cases } from '../apps/server/dist/execution-profile.js';
+import { executionIdentity, sha256File, verificationProgram, g1Cases } from '../apps/server/dist/execution-profile.js';
 import { verifyVerification } from './verify-verification.mjs';
-import { verificationShell } from '../apps/server/dist/verification.js';
-import { ensureRepositoryMarker } from '../experiments/milestone-0/src/repository-marker.mjs';
+import { ensureRepositoryMarker } from '../apps/server/runtime/repository-marker.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 assert.equal(process.platform, 'win32');
+assert.equal(process.arch, 'x64');
+assert.equal(process.versions.node.split('.')[0], '26', 'Windows process isolation requires Node.js 26');
 const executable = process.argv[2];
 assert.ok(executable && path.isAbsolute(executable), 'supply explicit Codex exe');
-const helper = path.join(root, 'experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
+const helper = path.join(root, 'tools/node-runner.mjs');
 const directory = mkdtempSync(path.join(os.tmpdir(), 'workos-g1-'));
 const evidence = path.join(root, 'verification-output/fmvp-04', path.basename(directory));
 mkdirSync(evidence, { recursive: true });
@@ -47,7 +47,7 @@ async function native(name, { invalidModel = false, timeout = 180000, cancel = f
     const invocation = codexInvocation(cwd, prompt, invalidModel ? 'g1-fixture-nonexistent-model' : 'gpt-6.1-sol', executable);
     const req = path.join(evidence, `${name}.request.json`);
     writeFileSync(req, JSON.stringify({ start: { kind: 'start', protocol: 'local-runner-jsonl-v0', request_id: `start-${id}`, run_id: id, program: invocation.program, argv: invocation.argv, cwd, env: { inheritance_policy: 'allowlist', inherit_names: invocation.inheritNames, overrides: {}, unset: [] }, timeout_ms: timeout }, runtime_id: randomUUID(), spawn_nonce: nonce, repository_identity: repository.repositoryIdentity, base_revision: git(cwd, ['rev-parse', 'HEAD']), helper_revision: git(root, ['rev-parse', 'HEAD']), receipt_path: receipt }));
-    const child = spawn(helper, [req], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', helper, req], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let pending = '';
     const events = [];
     let stderr = '';
@@ -264,6 +264,35 @@ try {
         assert.equal(app.store.getRun(first.body.run.id).phase, 'agent');
         assert.equal(app.store.resourceLock(), null);
         assert.equal(readFileSync(path.join(first.body.run.input_snapshot.execution.workspace_path, 'http-marker.txt'), 'utf8'), 'http-ok\n');
+        for (const placement of ['local','worktree']) {
+            const source = placement === 'local' ? path.join(directory,'local-files') : fixture('worktree-source');
+            if (placement === 'local') mkdirSync(source);
+            writeFileSync(path.join(source, 'manual.txt'), 'preserve');
+            const sample = randomUUID();
+            const created = await call('/api/tasks', {goal: 'Read the attached note.md and write its identifier as the only line of mode-marker.txt followed by a newline. Do not modify any other files.',
+                materials:[{name:'note.md',mimeType:'text/markdown',base64:Buffer.from('Identifier: '+sample).toString('base64')}],
+                repository_path:source, workspace_mode:placement});
+            assert.equal(created.status,201);
+            const input = {execution_mode:'real',request_id:'workspace-'+placement};
+            const url = '/api/tasks/'+created.body.id+'/runs';
+            const started = await call(url,input);
+            assert.equal(started.status,201);
+            const id = started.body.run.id;
+            assert.equal((await call(url,input)).body.run.id,id);
+            await eventually(()=>app.store.getRun(id).state !== 'running',200000);
+            const completed = app.store.getRun(id);
+            assert.equal(completed.state,'succeeded');
+            assert.ok(receiptMatches(completed));
+            const cwd = completed.input_snapshot.execution.workspace_path;
+            assert.equal(realpathSync(source) === realpathSync(cwd), placement === 'local');
+            assert.equal(readFileSync(path.join(cwd,'mode-marker.txt'),'utf8'),sample+'\n');
+            assert.equal(existsSync(path.join(cwd,'note.md')),false);
+            assert.equal(readFileSync(path.join(source,'manual.txt'),'utf8'),'preserve');
+            assert.equal(existsSync(path.join(source,'mode-marker.txt')), placement === 'local');
+            if (placement === 'worktree') assert.match(git(source,['worktree','list','--porcelain']),/detached/);
+            assert.equal(app.store.resourceLock(),null);
+            pass('workspace-'+placement);
+        }
         const cancelTask = (await call('/api/tasks', { goal: 'Run node long-task.cjs using the shell tool and wait for it.', definition_of_done: ['fixture only'], repository_path: fixture('http-cancel-source'), verification_draft: { command: 'DO_NOT_RUN', timeout_seconds: 60 } })).body;
         const started = await call(`/api/tasks/${cancelTask.id}/runs`, { execution_mode: 'real', request_id: 'http-cancel-request' });
         assert.equal(started.status, 201);
@@ -297,7 +326,7 @@ try {
       assert.equal(run.state,'succeeded');assert.equal(run.phase,'test');assert.equal(proof.verification.outcome,'passed');assert.equal(proof.verification.version_match,'match');assert.equal(proof.stages.length,4);assert.equal(verificationApp.store.resourceLock(),null);assert.equal(session.accept,false);assert.equal(session.accepted_delivery,false);
       pass('verification-pipeline');
     } finally {await verificationApp.close();}
-    const manifest = { verification_shell: verificationShell(), verification_shell_sha256: sha256File(verificationShell()), schema: 'fmvp-g1-v1', activation: 'passed', profile: codexProfile.id, platform: `${process.platform}/${process.arch}`, node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: os.release(), model: 'gpt-6.1-sol', code_sha: git(root, ['rev-parse', 'HEAD']), sources: executionIdentity(), executable, codex_version: version.stdout.trim(), executable_sha256: sha256File(executable), helper, helper_sha256: sha256File(helper), cases, versions: { git: spawnSync('git', ['--version'], { encoding: 'utf8' }).stdout.trim(), rust: spawnSync('rustc', ['--version'], { encoding: 'utf8' }).stdout.trim() } };
+    const manifest = { verification_program: verificationProgram(), verification_program_sha256: sha256File(verificationProgram()), schema: 'fmvp-g1-v1', activation: 'passed', profile: codexProfile.id, platform: `${process.platform}/${process.arch}`, node: process.version, node_executable: realpathSync(process.execPath), node_executable_sha256: sha256File(process.execPath), os_release: os.release(), model: 'gpt-6.1-sol', code_sha: git(root, ['rev-parse', 'HEAD']), sources: executionIdentity(), executable, codex_version: version.stdout.trim(), executable_sha256: sha256File(executable), helper, helper_sha256: sha256File(helper), cases, versions: { git: spawnSync('git', ['--version'], { encoding: 'utf8' }).stdout.trim() } };
     const manifestPath = path.join(evidence, 'g1.json');
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
     assert.ok(g1Cases.every(name => cases[name] === 'passed'));

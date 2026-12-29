@@ -75,7 +75,22 @@ const newStart = `  async threadStart(params) {
     } while (cursor !== null);
     return result;
   }`;
-const patches = [[original, replacement], [oldClose, newClose], [oldPool, newPool], [oldStart, newStart]];
+const oldBinding = 'this.activeRequestContextsByTurn.set(turnId, {';
+const newBinding = oldBinding + '\n      threadId: pending.threadId,';
+const oldRouting = '    const activeContext = this.getContextForRequest(normalized.params);';
+const newRouting = `    if (["item/tool/requestUserInput", "item/commandExecution/requestApproval", "item/fileChange/requestApproval"].includes(normalized.method)) {
+      if (this.pendingRequestContexts.size) await new Promise(resolve => setImmediate(resolve));
+      const bound = this.activeRequestContextsByTurn.get(normalized.params.turnId);
+      if (!bound || bound.threadId !== normalized.params.threadId) {
+        this.logger.warn("[codex-app-server] Request does not belong to the active turn");
+        return;
+      }
+    }
+${oldRouting}`;
+const oldEmptyReply = '        await sendResult({ answers: {} });';
+const newEmptyReply = '        if (!handlers.onToolRequestUserInput) await sendError(-32601, "Question handler unavailable");';
+const patches = [[original, replacement], [oldClose, newClose], [oldPool, newPool], [oldStart, newStart],
+  [oldBinding, newBinding], [oldRouting, newRouting], [oldEmptyReply, newEmptyReply]];
 const source = readFileSync(file, 'utf8');
 const pristine = patches.reduce((value, [before, after]) => value.replace(after, before), source);
 if (createHash('sha256').update(pristine).digest('hex') !== '62bbbcc9b0c2228b211f6052606352cc51370cb123f339d3b8cec281b03ac6e2'

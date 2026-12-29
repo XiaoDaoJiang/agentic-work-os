@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
+import type { WorkResult } from './work-contract.js';
 import { migrate } from './migrations.js';
-import { ApiError, parseTaskInput, parseStartInput, type Task, type Run, type RunLog, type Phase, type RunState, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
+import { ApiError, parseTaskInput, parseTaskCreation, parseStartInput, type TaskData, type Task, type Run, type RunLog, type Phase, type RealSnapshot, type VerificationSelection, type FrozenVerification, type RunEvidence, type VerificationResult, type ExecutionStage, type CapturedVersion, type ExecutionTerminal, type Artifact, type ReviewRequest, type ReviewDecision, type ResourceCheck } from './contracts.js';
 
 type Row = Record<string, SQLOutputValue>;
+type ActiveRun = Pick<Run, 'id' | 'task_id' | 'state' | 'phase'>;
 const now = () => new Date().toISOString();
 export class Store {
   readonly db: DatabaseSync;
@@ -18,34 +20,58 @@ export class Store {
   }
   close() { if (!this.closed) { this.db.close(); this.closed = true; } }
   schemaVersion() { return Number(this.db.prepare('PRAGMA user_version').get()!.user_version); }
-  private transaction<T>(fn: () => T): T {
+  transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
-  private task(row: Row): Task {
+  task(row: Row): Task {
     const { input_json, ...metadata } = row;
     return { ...metadata, ...JSON.parse(String(input_json)) } as Task;
   }
-  private run(row: Row): Run {
+  run(row: Row): Run {
     const { request_id: _request, input_snapshot, ...metadata } = row;
     return { ...metadata, input_snapshot: JSON.parse(String(input_snapshot)) } as Run;
   }
   listTasks(): Task[] { return this.db.prepare('SELECT * FROM tasks ORDER BY created_at DESC,id').all().map(r => this.task(r)); }
-  getTask(id: string): Task {
+  getTask(id: string, seenRevision?: number): Task {
     const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
-    if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在'); return this.task(row);
+    if (!row) throw new ApiError(404, 'NOT_FOUND', 'Task 不存在');
+    if (seenRevision !== undefined && row.revision !== seenRevision)
+      throw new ApiError(409, 'TASK_CHANGED', '工作已在其他页面修改，请核对最新目标和目录。');
+    return this.task(row);
   }
-  createTask(value: unknown): Task {
-    const input = parseTaskInput(value); const id = `task_${randomUUID()}`; const at = now();
+  projectMaterials(taskId: string): WorkResult['outputs'] {
+    const row = this.db.prepare('SELECT files_json FROM project_materials WHERE task_id=?').get(taskId);
+    return row ? JSON.parse(String(row.files_json)) : [];
+  }
+  createTask(value: unknown, materials: WorkResult['outputs'] = []): Task {
+    const { requestId, input } = parseTaskCreation(value);
+    if (materials.length && !input.workspace_mode) throw new ApiError(400,'INVALID_INPUT','请选择材料的执行位置');
+    const saved = materials.length ? {...input,material_names: materials.map(file=>file.name)} : input;
+    const taskId = `task_${requestId ?? randomUUID()}`;
+    return this.transaction(() => {
+      const existing = requestId && this.db.prepare('SELECT * FROM tasks WHERE id=?').get(taskId);
+      if (existing) {
+        if (existing.revision !== 1 || existing.input_json !== JSON.stringify(saved) || JSON.stringify(materials) !== JSON.stringify(this.projectMaterials(taskId)))
+          throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '已保存的工作与这次要求不同，请在工作记录中核对。');
+        return this.task(existing);
+      }
+      this.insertTask(taskId, saved);
+      if (materials.length) this.db.prepare('INSERT INTO project_materials(task_id,files_json) VALUES (?,?)').run(taskId,JSON.stringify(materials));
+      return this.getTask(taskId);
+    });
+  }
+  insertTask(id: string, input: TaskData) {
+    const at = now();
     this.db.prepare("INSERT INTO tasks VALUES (?,1,'mock','ready',?,?,?)").run(id, JSON.stringify(input), at, at);
-    return this.getTask(id);
   }
-  updateTask(id: string, value: unknown): Task {
+  updateTask(id: string, value: unknown, seenRevision?: number): Task {
     const input = parseTaskInput(value);
     return this.transaction(() => {
-      this.getTask(id);
-      this.db.prepare("UPDATE tasks SET revision=revision+1,state=CASE WHEN state='blocked' THEN 'blocked' ELSE 'ready' END,input_json=?,updated_at=? WHERE id=?").run(JSON.stringify(input), now(), id);
+      const {material_names} = this.getTask(id, seenRevision);
+      const saved = material_names ? {...input,material_names} : input;
+      this.db.prepare("UPDATE tasks SET revision=revision+1,state=CASE WHEN state='blocked' THEN 'blocked' ELSE 'ready' END,input_json=?,updated_at=? WHERE id=?").run(JSON.stringify(saved), now(), id);
       return this.getTask(id);
     });
   }
@@ -53,14 +79,38 @@ export class Store {
     return (taskId ? this.db.prepare('SELECT * FROM runs WHERE task_id=? ORDER BY created_at DESC,id').all(taskId)
       : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC,id').all()).map(r => this.run(r));
   }
+  isWorkRun(id: string) {
+    return !!this.db.prepare('SELECT 1 FROM runs r JOIN work_requests w ON w.task_id=r.task_id WHERE r.id=? LIMIT 1').get(id);
+  }
   getRun(id: string): Run {
     const row = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', 'Run 不存在'); return this.run(row);
   }
-  activeRun(): Run | null {
-    const row = this.db.prepare("SELECT * FROM runs WHERE state IN ('running','waiting_review')").get(); return row ? this.run(row) : null;
+  activeRun(): ActiveRun | null {
+    const row = this.db.prepare("SELECT id, task_id, state, phase FROM runs WHERE state='running'").get();
+    return row ? row as ActiveRun : null;
   }
-  startRun(taskId: string, value: unknown): { run: Run; replay: boolean } {
+  private assertIdle(taskId?: string) {
+    const active = this.activeRun();
+    if (active) throw new ApiError(409, 'ACTIVE_RUN', '已有工作正在执行，请等待完成或确认停止。', undefined, active.id);
+    if (taskId) {
+      const waiting = this.db.prepare("SELECT id FROM runs WHERE task_id=? AND state='waiting_review'").get(taskId);
+      if (waiting) throw new ApiError(409, 'ACTIVE_RUN', '请先处理这项工作的待验收成果。', undefined, String(waiting.id));
+    }
+  }
+  activity() {
+    const active = this.activeRun();
+    const lock = this.resourceLock();
+    const owner = active?.task_id ?? (lock?.run_id ? this.getRun(lock.run_id).task_id : lock?.task_id);
+    return {busy: !!(active || lock), lock, activeWorkId: owner?.startsWith('work_') ? owner : null};
+  }
+  private replay(row: Row, seenRevision?: number) {
+    const run = this.run(row);
+    if (seenRevision !== undefined && run.input_snapshot.task.revision !== seenRevision)
+      throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '这次提交已用于其他版本，请核对工作记录。');
+    return run;
+  }
+  startRun(taskId: string, value: unknown, seenRevision?: number): { run: Run; replay: boolean } {
     const input = parseStartInput(value);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM runs WHERE request_id=?').get(input.request_id);
@@ -68,11 +118,11 @@ export class Store {
         if (existing.task_id !== taskId || existing.scenario !== input.scenario || existing.execution_mode !== 'mock') {
           throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key 已用于不同的 Task 或模拟场景');
         }
-        return { run: this.run(existing), replay: true };
+        return { run: this.replay(existing, seenRevision), replay: true };
       }
-      const task = this.getTask(taskId); const active = this.activeRun();
+      const task = this.getTask(taskId, seenRevision);
       this.assertResourcesAvailable();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', 'An active mock Run already exists；请查看或取消它', undefined, active.id);
+      this.assertIdle(taskId);
       const id = `run_${randomUUID()}`;
       this.db.prepare("UPDATE tasks SET state='ready' WHERE id=?").run(taskId);
       const snapshot: Run['input_snapshot'] = { snapshot_version: 1, execution_mode: 'mock', scenario: input.scenario, task };
@@ -108,7 +158,7 @@ export class Store {
   }
   recoverInterrupted(): number {
     const active = this.activeRun();
-    if (!active || active.state === 'waiting_review') return 0;
+    if (!active) return 0;
     this.finishRun(active.id, 'interrupted', active.phase, 'service_restart_no_resume'); return 1;
   }
   resourceLock(): { run_id: string | null; task_id: string | null; request_id: string | null; facts: unknown } | null {
@@ -124,12 +174,11 @@ export class Store {
     const previous=current?.run_id===id?current.facts as Record<string,unknown>:{};
     this.db.prepare('UPDATE resource_lock SET facts_json=? WHERE run_id=?').run(JSON.stringify({...previous,...facts}), id);
   }
-  reservePreparation(taskId: string, requestId: string): Task {
+  reservePreparation(taskId: string, requestId: string, seenRevision?: number): Task {
     return this.transaction(() => {
       this.assertResourcesAvailable();
-      const active = this.activeRun();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', '全局已有活动 Run', undefined, active.id);
-      const task = this.getTask(taskId);
+      this.assertIdle(taskId);
+      const task = this.getTask(taskId, seenRevision);
       this.db.prepare('INSERT INTO resource_lock VALUES (1,NULL,?,?,?)').run(taskId, requestId, JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'before_git_preflight'}));
       return task;
     });
@@ -138,11 +187,11 @@ export class Store {
     if (resourcesConfirmed) this.db.prepare('DELETE FROM resource_lock WHERE run_id IS NULL AND request_id=?').run(requestId);
     else this.db.prepare('UPDATE resource_lock SET facts_json=? WHERE run_id IS NULL AND request_id=?').run(JSON.stringify({resource_state:'unknown',resource_lock:'held',reason:'git_preflight_unconfirmed_no_agent_spawned'}),requestId);
   }
-  replayRealRun(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}): Run | null {
+  replayRealRun(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number): Run | null {
     const row = this.db.prepare('SELECT * FROM runs WHERE request_id=?').get(requestId);
     if (!row) return null;
     if (row.task_id !== taskId || row.execution_mode !== 'real') throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '请求 ID 已用于其他执行');
-    const run = this.run(row);
+    const run = this.replay(row, seenRevision);
     const previous = run.input_snapshot.verification_selection ?? {verify:false};
     if (previous.verify !== selection.verify || previous.expected_task_revision !== selection.expected_task_revision) throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "请求 ID 已用于不同的验证选择或 Task 版本");
     return run;
@@ -153,8 +202,7 @@ export class Store {
       if (existing) return { run: existing, replay: true };
       const reservation = this.resourceLock();
       if (reservation && !(reservation.run_id === null && reservation.task_id === taskId && reservation.request_id === requestId)) this.assertResourcesAvailable();
-      const active = this.activeRun();
-      if (active) throw new ApiError(409, 'ACTIVE_RUN', '全局已有活动 Run', undefined, active.id);
+      this.assertIdle(taskId);
       const task = this.getTask(taskId); const id = `run_${randomUUID()}`;
       if (taskRevision !== undefined && task.revision !== taskRevision) throw new ApiError(409, 'TASK_CHANGED', '准备期间 Task 已修改，请重新启动以冻结一致的输入');
       this.db.prepare("UPDATE tasks SET state='ready' WHERE id=?").run(taskId);
@@ -164,7 +212,7 @@ export class Store {
       const facts = JSON.stringify({ resource_state: 'unknown', resource_lock: 'held', reason: 'before_spawn' });
       if (reservation) this.db.prepare('UPDATE resource_lock SET run_id=?,task_id=NULL,request_id=NULL,facts_json=? WHERE singleton=1').run(id,facts);
       else this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id, facts);
-      this.log(id, verification ? '输入与本次验证已冻结；全程保持资源锁。' : '输入已冻结；仅执行 Agent，验证草稿不执行。');
+      this.log(id, verification ? '已记录本次要求和检查范围，执行期间保持资源锁。' : '已记录本次要求，仅执行 Agent。');
       return { run: this.getRun(id), replay: false };
     });
   }
@@ -173,6 +221,9 @@ export class Store {
   }
   private event(id:string,type:string,payload:unknown) {
     this.db.prepare('INSERT INTO events(run_id,sequence,type,payload_json) SELECT ?,COALESCE(MAX(sequence),0)+1,?,? FROM events WHERE run_id=?').run(id,type,JSON.stringify(payload),id);
+  }
+  recordInteraction(id:string,type:'interaction.opened'|'interaction.closed',payload:unknown) {
+    this.event(id,type,payload);
   }
   getReviewDecision(id:string):ReviewDecision|null {
     return (this.db.prepare('SELECT * FROM review_decisions WHERE run_id=?').get(id) as unknown as ReviewDecision) ?? null;
@@ -195,7 +246,7 @@ export class Store {
       this.db.prepare('INSERT INTO verification_results VALUES (?,?)').run(id,JSON.stringify(verification));
       this.db.prepare("UPDATE runs SET state='waiting_review',phase='review' WHERE id=?").run(id);
       this.db.prepare("UPDATE tasks SET state=CASE WHEN revision=? THEN 'review' ELSE 'ready' END WHERE id=?").run(run.input_snapshot.task.revision,run.task_id);
-      this.event(id,'review.ready',{package_id:pkg.id,package_sha256:pkg.sha256});
+      this.event(id,'review.ready',{package_id:pkg.id,package_sha256:pkg.sha256,at:now()});
       this.db.prepare('DELETE FROM resource_lock WHERE run_id=?').run(id);
       return this.getRun(id);
     });
@@ -205,7 +256,7 @@ export class Store {
       this.getRun(id);
       const facts={operation_id:operationId,package_sha256:packageSha,resource_state:'unknown',resource_lock:'held',checked_at:now()};
       if(reuse){if(this.resourceLock()?.run_id!==id)throw new ApiError(409,'CHECK_OWNER_CHANGED','资源所有者已变化');this.recordResourceFacts(id,facts);}
-      else {this.assertResourcesAvailable();this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id,JSON.stringify(facts));}
+      else {this.assertResourcesAvailable();this.assertIdle();this.db.prepare('INSERT INTO resource_lock VALUES (1,?,NULL,NULL,?)').run(id,JSON.stringify(facts));}
       this.event(id,'resource.reconciliation.started',facts);
     });
   }
@@ -232,7 +283,10 @@ export class Store {
       if(previous)return {run:this.getRun(id),decision:previous,replay:true};
       const run=this.getRun(id);
       if(run.state!=='waiting_review')throw new ApiError(409,'REVIEW_UNAVAILABLE','仅待审核 Run 可提交决定');
-      if(request.decision==='accept')this.assertResourcesAvailable();
+      if(request.decision!=='reject') {
+        this.assertResourcesAvailable();
+        this.assertIdle();
+      }
       this.db.prepare('INSERT INTO review_decisions VALUES (?,?,?,?,?,?,?)').run(id,request.decision,request.package_id,request.package_sha256,request.request_id,request.note,now());
       this.event(id,'review.decided',request);
       this.db.prepare("UPDATE runs SET state='completed',phase='complete',finished_at=?,terminal_reason=? WHERE id=?").run(now(),`review_${request.decision}`,id);

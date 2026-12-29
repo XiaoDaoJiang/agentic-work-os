@@ -6,10 +6,10 @@ import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setupVerificationFixture,waitForFixture} from './verify-verification.mjs';
 
-const helper=resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
+const helper=resolve('tools/node-runner.mjs');
 const request=context=>({request_id:randomUUID(),decision:'accept',package_id:context.package.id,package_sha256:context.package.sha256,note:'recovery regression'});
 test('accepted Package remains recheckable after safe source failure; download still checks current source and bytes',async()=>{
- const root=mkdtempSync(join(tmpdir(),'workos-review-recovery-')),f=await setupVerificationFixture(root,helper,"[Console]::WriteLine('verified')",{review:true});
+ const root=mkdtempSync(join(tmpdir(),'workos-review-recovery-')),f=await setupVerificationFixture(root,helper,`node -e "console.log('verified')"`,{review:true});
  try{
   f.executor.launch(f.run);await waitForFixture(()=>f.store.getRun(f.run.id).state!=='running',f.pipelineBudget,'delivery recovery pipeline');assert.equal(f.store.getRun(f.run.id).state,'waiting_review');
   const before=await f.executor.reviewContext(f.run.id);await f.executor.review(f.run.id,request(before));

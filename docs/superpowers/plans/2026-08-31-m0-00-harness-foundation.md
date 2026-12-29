@@ -1,7 +1,5 @@
 # M0-00 Milestone 0 Harness Foundation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build the smallest reusable Milestone 0 experiment harness foundation without starting real Codex or claiming any Technical Gate result.
 
 **Architecture:** Use a dependency-free Node.js ESM package under `experiments/milestone-0`. Small modules own experiment IDs, SHA-256 evidence indexing, disposable fixture boundaries, trusted-local acknowledgement, VerificationInvocation v0 validation, and the repository identity canonical vector. A thin CLI exposes only diagnostic/setup commands; later Spikes consume these modules rather than duplicating contracts.

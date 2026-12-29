@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../dist/store.js';
+import { randomUUID } from 'node:crypto';
+import { RealExecutor } from '../dist/real-executor.js';
 
 const input = {
   goal: 'Fix the fixture only', definition_of_done: ['A test documents the behavior'],
@@ -38,13 +40,39 @@ test('Task/Run stable independent IDs, immutable complete snapshots and persiste
   assert.ok(history.every(log => log.execution_mode === 'mock' && log.message.startsWith('[mock]')));
 });
 
+test('project preparation checks the selected version before taking a lock and again before freezing', async t => {
+  const { open, dir } = fixture(t); const first = open(); const second = open();
+  const id = randomUUID();
+  const task = first.createTask({ ...input, request_id: id });
+  second.updateTask(task.id, { ...input, repository_path: join(dir, 'absent') });
+  const executor = new RealExecutor(first, join(dir, 'runs'), {});
+  for (const selection of [{ verify: false }, { verify: true, expected_task_revision: 2 }]) {
+    await assert.rejects(executor.start(task.id, id, selection, 1), { code: 'TASK_CHANGED' });
+    assert.equal(first.resourceLock(), null);
+  }
+  assert.throws(() => first.reservePreparation(task.id, id, 1), { code: 'TASK_CHANGED' });
+  assert.equal(first.resourceLock(), null);
+  const next = randomUUID();
+  const prepared = first.reservePreparation(task.id, next, 2);
+  second.updateTask(task.id, { ...input, goal: 'changed while preparing' });
+  assert.throws(() => first.startRealRun(task.id, next, {}, prepared.revision), { code: 'TASK_CHANGED' });
+  first.failPreparation(next, true);
+  assert.equal(first.resourceLock(), null);
+  assert.equal(first.listRuns().length, 0);
+  const trial = randomUUID();
+  const frozen = first.startRealRun(task.id, trial, {}, 3).run;
+  second.updateTask(task.id, input);
+  assert.equal((await executor.start(task.id, trial, { verify: false }, 3)).run.id, frozen.id);
+  await assert.rejects(executor.start(task.id, trial, { verify: false }, 4), { code: 'IDEMPOTENCY_CONFLICT' });
+});
+
 test('database singleton + persistent idempotency, conflicting replay and new attempt', t => {
   const { open } = fixture(t); const a = open(); const b = open();
   const task = a.createTask(input);
   const req = { execution_mode: 'mock', scenario: 'failure', request_id: 'request-two' };
   const first = a.startRun(task.id, req);
   assert.equal(b.startRun(task.id, req).run.id, first.run.id);
-  assert.throws(() => b.startRun(task.id, { ...req, request_id: 'competitor' }), /active/i);
+  assert.throws(() => b.startRun(task.id, { ...req, request_id: 'competitor' }), { code: 'ACTIVE_RUN' });
   assert.throws(() => b.startRun(task.id, { ...req, scenario: 'success' }), /idempotency/i);
   a.finishRun(first.run.id, 'failed', 'agent', 'mock_failure');
   assert.equal(b.startRun(task.id, req).run.id, first.run.id);
@@ -70,11 +98,11 @@ test('recovery is explicit interrupted, idempotent and does not manufacture succ
 
 test('migration is versioned/idempotent; newer schema fails closed; logs append-only', t => {
   const { open } = fixture(t); const s = open();
-  assert.equal(s.schemaVersion(), 6);
+  assert.equal(s.schemaVersion(), 12);
   const task = s.createTask(input);
   const { run } = s.startRun(task.id, { execution_mode: 'mock', scenario: 'cancel', request_id: 'migration-test' });
   assert.throws(() => s.db.prepare('DELETE FROM run_logs WHERE run_id = ?').run(run.id), /append-only/);
-  s.close(); const r = open(); assert.equal(r.schemaVersion(), 6);
+  s.close(); const r = open(); assert.equal(r.schemaVersion(), 12);
   r.db.exec('PRAGMA user_version = 999'); r.close();
   assert.throws(open, /newer schema/i);
 });

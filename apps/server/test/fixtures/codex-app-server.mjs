@@ -7,6 +7,7 @@ record({ argv: process.argv.slice(2), pid: process.pid });
 let model;
 let worker;
 let workerClosed;
+let replies = 0;
 async function closeAfterEof() {
   if (model === 'eof-worker') {
     worker.send('stop');
@@ -40,6 +41,12 @@ const finish = () => {
   if (model === 'malformed') process.stdout.write('not-json\n');
   if (model === 'invalid-notification') send({ method: 'item/completed', params: { broken: true } });
   if (model === 'approval') send({ method: 'item/completed', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: command('declined') } });
+  if (model === 'questions') send({ method: 'item/completed', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: {type:'fileChange',id:'same-item',changes:[],status:'declined'} } });
+  if (model === 'work-result') {
+    send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase:'commentary', id:'note', text:'还在准备' } } });
+    send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase:'final_answer', id:'final', text:'给你的最终回答。' } } });
+    return send({ method:'turn/completed', params:{ threadId:'thread-fixture', turn:turn('completed') } });
+  }
   send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'message', delta: 'hello' } });
   send({ method: 'item/completed', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: { id: 'message', type: 'agentMessage', text: 'hello' } } });
   send({ method: 'turn/completed', params: { threadId: 'thread-fixture', turn: turn(model === 'failed' ? 'failed' : 'completed') } });
@@ -64,6 +71,20 @@ readline.createInterface({ input: process.stdin }).on('close', () => { closeAfte
     send({ id: message.id, result: { turn: turn('inProgress') } });
     send({ method: 'turn/started', params: { threadId: 'thread-fixture', turn: turn('inProgress') } });
     if (model === 'crash') return process.exit(7);
+    if (['questions','secret','wrong-thread','wrong-turn'].includes(model)) {
+      const params = { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'same-item' };
+      if (model === 'wrong-thread') params.threadId='other-thread';
+      if (model === 'wrong-turn') params.turnId='ended-turn';
+      send({id:'site',method:'item/tool/requestUserInput',params:{...params,isBlocking:true,questions:[
+        {id:'where',header:'地点',question:'雨天去哪里？',isSecret:false,isOther:false,options:[{label:'室内',description:'有顶棚'},{label:'改期',description:'下周举行'}]},
+        {id:'when',header:'时间',question:model === 'secret'?'不可显示的合成问题':'几点开始？',isSecret:model === 'secret',isOther:true,options:null}
+      ]}});
+      if (model === 'secret') return;
+      send({id:2,method:'item/tool/requestUserInput',params:{...params,isBlocking:false,questions:[{id:'short',header:'字数',question:'最多多少字？',isSecret:false,isOther:true,options:null}]}});
+      send({method:'item/started',params:{...params,item:{type:'fileChange',id:'same-item',changes:[],status:'inProgress'}}});
+      send({id:'approve',method:'item/fileChange/requestApproval',params:{...params,grantRoot:'unrelated-path'}});
+      return;
+    }
     if (model === 'approval') {
       send({ method: 'item/started', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', item: command('inProgress') } });
       send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-fixture', turnId: 'turn-fixture', itemId: 'command', approvalId: null } });
@@ -71,4 +92,12 @@ readline.createInterface({ input: process.stdin }).on('close', () => { closeAfte
     else setTimeout(finish, 30);
   }
   if (message.id === 'approval' && message.result) { writeFileSync('approval.json', JSON.stringify(message.result)); finish(); }
+  if (['questions','wrong-thread','wrong-turn'].includes(model) && ['site',2,'approve'].includes(message.id) && message.result) {
+    const requestId=message.id;
+    send({method:'serverRequest/resolved',params:{threadId:'wrong-thread',requestId}});
+    setTimeout(()=>{
+      send({method:'serverRequest/resolved',params:{threadId:'thread-fixture',requestId}});
+      if (++replies===3) finish();
+    },200);
+  }
 });

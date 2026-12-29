@@ -153,6 +153,101 @@ AND NOT (NEW.type IN ('resource.reconciliation.started','resource.reconciliation
 BEGIN SELECT RAISE(ABORT,'sealed business events are immutable'); END;
 CREATE UNIQUE INDEX one_review_ready ON events(run_id) WHERE type='review.ready';
 CREATE UNIQUE INDEX one_review_decided ON events(run_id) WHERE type='review.decided';
+` }, {version:7,name:'work_requests',sql:`
+CREATE TABLE work_requests (
+  request_id TEXT PRIMARY KEY,
+  operation_id TEXT NOT NULL UNIQUE,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  action TEXT NOT NULL CHECK(action IN ('create','cancel','revise','accept','reject','archive','restore','cleanup','download')),
+  target_run_id TEXT REFERENCES runs(id),
+  input_json TEXT NOT NULL CHECK(json_valid(input_json)),
+  demo_result_json TEXT CHECK(demo_result_json IS NULL OR json_valid(demo_result_json)),
+  completed_at TEXT,
+  CHECK((action='create')=(target_run_id IS NULL))
+) STRICT;
+CREATE INDEX work_requests_by_task ON work_requests(task_id,action);
+CREATE INDEX work_requests_by_attempt ON work_requests(target_run_id,action);
+CREATE TRIGGER immutable_work_request_input BEFORE UPDATE OF request_id,operation_id,task_id,action,target_run_id,input_json ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+CREATE TRIGGER immutable_completed_work_request BEFORE UPDATE ON work_requests WHEN OLD.completed_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT,'completed work request is immutable'); END;
+CREATE TRIGGER immutable_work_request_delete BEFORE DELETE ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+` }, {version:8,name:'retain_work_revisions',sql:`
+ALTER TABLE work_requests ADD COLUMN retain_prior INTEGER NOT NULL DEFAULT 0
+  CHECK(retain_prior=0 OR (retain_prior=1 AND action='revise'));
+CREATE TRIGGER immutable_revision_intent BEFORE UPDATE OF retain_prior ON work_requests
+BEGIN SELECT RAISE(ABORT,'work request is immutable'); END;
+CREATE TEMP TABLE prior_reviews AS SELECT * FROM review_decisions;
+DROP TABLE review_decisions;
+CREATE TABLE review_decisions(
+  run_id TEXT PRIMARY KEY REFERENCES runs(id),
+  decision TEXT NOT NULL CHECK(decision IN ('accept','reject','revise')),
+  change_package_artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+  change_package_sha256 TEXT NOT NULL,
+  request_id TEXT NOT NULL UNIQUE,
+  note TEXT NOT NULL,
+  decided_at TEXT NOT NULL
+) STRICT;
+INSERT INTO review_decisions SELECT * FROM prior_reviews;
+DROP TABLE prior_reviews;
+CREATE TRIGGER decision_package BEFORE INSERT ON review_decisions WHEN NOT EXISTS(
+  SELECT 1 FROM artifacts a JOIN runs r ON r.id=a.run_id
+  WHERE a.id=NEW.change_package_artifact_id AND a.run_id=NEW.run_id AND a.type='change_package'
+    AND a.sha256=NEW.change_package_sha256 AND r.state='waiting_review')
+BEGIN SELECT RAISE(ABORT,'decision requires same Run sealed package'); END;
+CREATE TRIGGER revision_request BEFORE INSERT ON review_decisions
+WHEN NEW.decision='revise' AND NOT EXISTS(
+  SELECT 1 FROM work_requests w JOIN runs r ON w.target_run_id=r.id AND w.task_id=r.task_id
+  WHERE w.target_run_id=NEW.run_id AND w.action='revise' AND w.operation_id=NEW.request_id
+    AND json_extract(r.input_snapshot,'$.task.work.mode')='codex')
+BEGIN SELECT RAISE(ABORT,'requires matching work revision'); END;
+CREATE TRIGGER immutable_review_decisions_update BEFORE UPDATE ON review_decisions
+BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
+CREATE TRIGGER immutable_review_decisions_delete BEFORE DELETE ON review_decisions
+BEGIN SELECT RAISE(ABORT,'evidence is immutable'); END;
+` }, {version:9,name:'work_organization',sql:`
+CREATE TABLE work_organization(
+  work_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  parent_id TEXT REFERENCES tasks(id) CHECK(parent_id!=work_id),
+  project TEXT NOT NULL,
+  tags_json TEXT NOT NULL CHECK(json_type(tags_json)='array'),
+  directories_json TEXT NOT NULL CHECK(json_type(directories_json)='array'),
+  revision INTEGER NOT NULL CHECK(revision>0)
+) STRICT;
+CREATE INDEX work_children ON work_organization(parent_id);
+CREATE TABLE work_references(
+  from_work_id TEXT NOT NULL REFERENCES tasks(id),
+  to_work_id TEXT NOT NULL REFERENCES tasks(id) CHECK(to_work_id!=from_work_id),
+  to_run_id TEXT NOT NULL REFERENCES runs(id),
+  from_project TEXT NOT NULL,
+  to_project TEXT NOT NULL,
+  PRIMARY KEY(from_work_id,to_run_id)
+) STRICT;
+CREATE INDEX work_backlinks ON work_references(to_work_id);
+` }, {version:10,name:'single_execution_multiple_reviews',sql:`
+DROP INDEX one_active_run;
+CREATE UNIQUE INDEX one_running_run ON runs((1)) WHERE state='running';
+CREATE UNIQUE INDEX one_open_run_per_task ON runs(task_id) WHERE state IN ('running','waiting_review');
+` }, {version:11,name:'work_practices',sql:`
+CREATE TABLE work_practices(
+  id TEXT PRIMARY KEY,
+  source_run_id TEXT NOT NULL REFERENCES runs(id),
+  project TEXT NOT NULL,
+  text TEXT NOT NULL,
+  disabled_at TEXT,
+  UNIQUE(source_run_id,project,text)
+) STRICT;
+CREATE INDEX practices_by_project ON work_practices(project);
+CREATE TABLE work_practice_feedback(
+  run_id TEXT PRIMARY KEY REFERENCES runs(id),
+  rating TEXT NOT NULL CHECK(rating IN ('helpful','neutral','harmful'))
+) STRICT;
+` }, {version:12,name:'project_materials',sql:`
+CREATE TABLE project_materials(
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  files_json TEXT NOT NULL
+) STRICT;
 ` }];
 
 export function migrate(db: DatabaseSync): void {

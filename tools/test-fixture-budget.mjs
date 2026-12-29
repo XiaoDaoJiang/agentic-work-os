@@ -15,7 +15,7 @@ test('pipeline deadline covers configured stages and waits remain bounded withou
 });
 
 test('fresh nonzero native fixture reaches review and accepts within the derived pipeline budget',{timeout:fixtureSuiteBudget({pipelines:1,checks:1})},async()=>{
- const root=mkdtempSync(join(tmpdir(),'workos-nonzero-budget-')),helper=resolve('experiments/milestone-0/native-runner/target/debug/diagnostic-runner.exe');
+ const root=mkdtempSync(join(tmpdir(),'workos-nonzero-budget-')),helper=resolve('tools/node-runner.mjs');
  const evidenceRoot=resolve('verification-output/fmvp-04');mkdirSync(evidenceRoot,{recursive:true});const evidence=join(mkdtempSync(join(evidenceRoot,'nonzero-budget-')),'result.json');
  const f=await setupVerificationFixture(root,helper,'node -e "process.exit(7)"',{review:true}),stages=[];
  const native=f.executor.executeBoundary.bind(f.executor);f.executor.executeBoundary=async(run,command)=>{const started=Date.now(),result=await native(run,command);stages.push({stage:command.check?'resource-check':command.stage,timeout_ms:command.timeout,elapsed_ms:Date.now()-started,safe:result.safe,terminal:result.terminal});return result;};

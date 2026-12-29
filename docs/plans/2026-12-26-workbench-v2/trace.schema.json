@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "工作关键事实 v1，单条事件",
+  "type": "object",
+  "required": [ "v", "id", "workId", "attemptId", "seq", "at", "kind", "source" ],
+  "properties": {
+    "v": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "workId": { "$ref": "#/$defs/id" },
+    "attemptId": { "$ref": "#/$defs/id" },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": { "const": "attempt.started" },
+        "source": { "const": "workbench" },
+        "ref": { "$ref": "#/$defs/id" }
+      },
+      "required": [ "ref" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "milestone" },
+        "source": { "const": "agent" }
+      },
+      "required": [ "summary" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "question.opened" },
+        "source": { "const": "adapter" },
+        "ref": { "$ref": "#/$defs/id" },
+        "blocking": {
+          "type": "boolean"
+        }
+      },
+      "required": [ "ref", "blocking" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "question.closed" },
+        "source": { "const": "adapter" },
+        "ref": { "$ref": "#/$defs/id" },
+        "replyTo": { "$ref": "#/$defs/id" },
+        "outcome": {
+          "enum": [ "answered", "withdrawn", "expired" ]
+        }
+      },
+      "required": [ "ref", "replyTo", "outcome" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "permission.opened" },
+        "source": { "const": "adapter" },
+        "ref": { "$ref": "#/$defs/id" },
+        "blocking": {
+          "type": "boolean"
+        }
+      },
+      "required": [ "ref", "blocking" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "permission.closed" },
+        "source": { "const": "adapter" },
+        "ref": { "$ref": "#/$defs/id" },
+        "replyTo": { "$ref": "#/$defs/id" },
+        "outcome": {
+          "enum": [ "allowed", "denied", "withdrawn", "expired" ]
+        }
+      },
+      "required": [ "ref", "replyTo", "outcome" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "result.sealed" },
+        "source": { "const": "executor" },
+        "ref": { "$ref": "#/$defs/id" }
+      },
+      "required": [ "ref" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "execution.ended" },
+        "source": { "const": "executor" },
+        "outcome": {
+          "enum": [ "success", "failed", "cancelled", "interrupted" ]
+        },
+        "resources": {
+          "enum": [ "released", "held", "unknown" ]
+        }
+      },
+      "required": [ "outcome", "resources" ]
+    },
+    {
+      "properties": {
+        "kind": { "const": "review.decided" },
+        "source": { "const": "workbench" },
+        "ref": { "$ref": "#/$defs/id" },
+        "resultRef": { "$ref": "#/$defs/id" },
+        "outcome": {
+          "enum": [ "accepted", "rejected", "retained" ]
+        }
+      },
+      "required": [ "ref", "resultRef", "outcome" ]
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,96}$"
+    }
+  }
+}

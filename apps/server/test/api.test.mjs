@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -35,6 +35,35 @@ async function setup(t, intervalMs = 25) {
   const start = async (id, scenario = 'success', request_id = randomUUID()) => request(`/api/tasks/${id}/runs`, 'POST', { execution_mode: 'mock', scenario, request_id });
   return { app, databasePath, dir, headers, request, create, start };
 }
+
+test('the everyday entry needs only a request and shares the existing local and concurrency boundaries', async t => {
+  const {app, request, create, start, dir} = await setup(t, 5000);
+  const input = {mode:'demo',instruction:'给我一份雨天读书计划', requestId:randomUUID()};
+  for (const headers of [{'X-WorkOS-Session':'incorrect'},{Origin:'https://elsewhere.invalid'}]) {
+    assert.equal((await request('/api/works','POST',input,headers)).status,403);
+  }
+  assert.equal((await request('/api/works','POST',{...input,mode:'codex'})).status,403);
+  assert.equal((await request('/api/works','POST',{...input,instruction:' '})).status,400);
+  assert.equal((await request('/api/works','POST',{...input,repository_path:dir})).status,400);
+  assert.equal(app.store.listRuns().length,0);
+  const engineering = await create();
+  const created = await request('/api/works','POST',input);
+  assert.equal(created.status,201);
+  const {work,current}=created.data;
+  assert.equal(work.mode,'demo');
+  assert.equal((await request('/api/works','POST',input)).data.current.id,current.id);
+  assert.equal((await start(engineering.id)).status,409);
+  assert.equal((await request('/api/tasks/'+work.id,'PATCH',valid)).status,404);
+  assert.equal((await start(work.id)).status,404);
+  assert.equal((await request('/api/runs/'+current.id+'/cancel','POST',{})).status,404);
+  assert.deepEqual((await request('/api/tasks')).data.map(item=>item.id),[engineering.id]);
+  assert.deepEqual((await request('/api/runs')).data,[]);
+  const stopped=await request('/api/works/'+work.id+'/cancel','POST',{requestId:randomUUID(),runId:current.id,packageHash:null});
+  assert.equal(stopped.data.current.state,'cancelled');
+  assert.equal((await start(engineering.id)).status,201);
+  assert.equal((await request('/api/works')).data.busy,true);
+  assert.equal((await request('/api/works','POST',{...input,requestId:randomUUID()})).status,409);
+});
 async function eventually(fn) {
   const end = Date.now() + 5000;
   while (Date.now() < end) { const value = await fn(); if (value) return value; await new Promise(r => setTimeout(r, 10)); }
@@ -49,10 +78,77 @@ test('all required input fields and invalid payload shapes are rejected explicit
   for (const value of [null, [], {}, { ...valid, goal: '  ' }, { ...valid, definition_of_done: [''] },
     { ...valid, repository_path: '../relative' }, { ...valid, repository_path: '/bad\npath' },
     { ...valid, verification_draft: { command: 'echo hello', timeout_seconds: Infinity } },
-    { ...valid, state: 'done' }]) assert.throws(() => parseTaskInput(value), /输入/);
+    { ...valid, state: 'done' }]) assert.throws(() => parseTaskInput(value), {status:400,code:'INVALID_INPUT'});
   assert.equal(parseTaskInput(valid).repository_path, valid.repository_path);
   assert.equal(parseTaskInput({ ...valid, repository_path: '/tmp/never-read' }).repository_path, '/tmp/never-read');
   assert.throws(() => parseStartInput({ execution_mode: 'mock', scenario: ['success'], request_id: 'valid-request' }));
+});
+
+test('project creation retries preserve one draft without replacing edits or merging new intent', async t => {
+  const { app, request, create } = await setup(t);
+  const input = { ...valid, request_id: randomUUID() };
+  const save = (value) => request('/api/tasks', 'POST', value);
+  const initial = await save(input);
+  assert.equal(initial.status, 201);
+  const task = initial.data;
+  assert.ok(!('request_id' in task));
+  const retried = await save({ ...input, goal: '  ' + valid.goal });
+  assert.deepEqual(retried.data, task);
+  assert.equal((await save({ ...input, repository_path: '/tmp/other' })).status, 409);
+  assert.equal((await save({ ...input, verification_draft: { ...valid.verification_draft, command: 'other' } })).status, 409);
+  assert.equal((await save({ ...input, request_id: 'not-a-uuid' })).status, 400);
+  assert.equal((await request('/api/tasks/' + task.id, 'PATCH', input)).status, 400);
+  assert.equal((await request('/api/tasks', 'GET')).data.length, 1);
+  const changed = await request('/api/tasks/' + task.id, 'PATCH', { ...valid, goal: 'Revised task' });
+  assert.equal(changed.status, 200);
+  assert.equal((await save(input)).status, 409);
+  assert.deepEqual(app.store.getTask(task.id), changed.data);
+  const next = await create({ ...valid, request_id: randomUUID() });
+  assert.notEqual(task.id, next.id);
+  assert.notEqual(next.id, (await create()).id);
+  assert.equal((await request('/api/tasks')).data.length, 3);
+});
+
+test('a stale form cannot overwrite a newer project path or goal', async t => {
+  const { request, create } = await setup(t);
+  const task = await create();
+  const path = '/api/tasks/' + task.id;
+  const save = (data, revision) => request(path, 'PATCH', data, { 'X-WorkOS-Task-Revision': revision });
+  const saved = await save({ ...valid, goal: 'Other', repository_path: '/tmp/other' }, '1');
+  assert.equal(saved.status, 200);
+  assert.equal((await save({ ...valid, goal: 'First' }, '1')).status, 409);
+  assert.equal((await save(valid, 'bad')).status, 400);
+  assert.deepEqual((await request(path)).data, saved.data);
+  assert.equal((await save(valid, '2')).status, 200);
+});
+
+test('stale project starts fail for new and previously saved drafts while accepted requests replay', async t => {
+  const { app, request, create } = await setup(t, 500);
+  const start = (id, request_id, version) => request('/api/tasks/' + id + '/runs', 'POST',
+    { execution_mode: 'mock', scenario: 'success', request_id }, { 'X-WorkOS-Task-Revision': version });
+  const requestId = randomUUID();
+  const task = await create({ ...valid, request_id: requestId });
+  const edit = goal => request('/api/tasks/' + task.id, 'PATCH', { ...valid, goal });
+  await edit('new target');
+  for (const key of [requestId, randomUUID()]) {
+    const stale = await start(task.id, key, '1');
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.code, 'TASK_CHANGED');
+  }
+  for (const bad of ['0', 'NaN', '1.5', '9007199254740992']) {
+    assert.equal((await start(task.id, randomUUID(), bad)).status, 400);
+  }
+  assert.equal(app.store.listRuns().length, 0);
+  const fresh = randomUUID();
+  const started = await start(task.id, fresh, '2');
+  assert.equal(started.status, 201);
+  await edit('changed after accepting start');
+  const replay = await start(task.id, fresh, '2');
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.run.id, started.data.run.id);
+  assert.equal(replay.data.run.input_snapshot.task.goal, 'new target');
+  assert.equal((await start(task.id, fresh, '3')).status, 409);
+  assert.equal(app.store.listRuns().length, 1);
 });
 
 test('server returns field errors; Task edit is persisted without mutating Run input', async t => {
@@ -182,4 +278,57 @@ test('product sources retain the no-process-launch and no-credential-access barr
   assert.doesNotMatch(source, /\.codex|auth\.json|process\.env\.(?:HOME|USERPROFILE|OPENAI_API_KEY)/);
   const adapter = readFileSync(new URL('../src/real-executor.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(adapter, /auth\.json|OPENAI_API_KEY|dangerously-bypass/);
+});
+
+test('project drafts need no verification command and never invent one', async t => {
+  const { request } = await setup(t);
+  const draft = { ...valid, verification_draft: { command: '', timeout_seconds: 60 } };
+  const result = await request('/api/tasks', 'POST', draft);
+  assert.equal(result.status, 201);
+  assert.deepEqual(result.data.verification_draft, draft.verification_draft);
+  for (const command of [null, 42, ' ', '\0', 'a'.repeat(8001)]) {
+    assert.throws(() => parseTaskInput({...valid, verification_draft:{command, timeout_seconds:60}}));
+  }
+});
+
+test('workspace browser rejects foreign requests and relative paths; placement grants no execution', async t => {
+  const { request } = await setup(t);
+  const picker = '/api/work-directory';
+  assert.equal((await request(picker, 'POST', {}, {Origin: 'https://example.invalid'})).status, 403);
+  assert.equal((await request(picker, 'POST', {}, {'X-WorkOS-Session': ''})).status, 403);
+  assert.equal((await request(picker, 'POST', {path: '../outside'})).status, 400);
+  assert.equal((await request('/api/tasks', 'POST', {...valid, workspace_mode:'auto'})).status, 400);
+  for (const workspace_mode of ['local','worktree']) {
+    const input={goal:'调整间距，完成后根据页面检查',repository_path:valid.repository_path,workspace_mode};
+    const {data:task} = await request('/api/tasks', 'POST', input);
+    assert.equal(task.goal,input.goal);
+    assert.equal('verification_draft' in task,false);
+    assert.equal('definition_of_done' in task,false);
+    assert.equal((await request('/api/tasks','POST',{...input, verification_draft:valid.verification_draft})).status,400);
+    assert.equal((await request('/api/tasks','POST',{...input, definition_of_done:['extra']})).status,400);
+    assert.equal(task.workspace_mode, workspace_mode);
+    const start = await request('/api/tasks/'+task.id+'/runs', 'POST', {execution_mode:'real',request_id:randomUUID()});
+    assert.equal(start.status, 403);
+  }
+  assert.deepEqual((await request('/api/runs')).data, []);
+});
+
+test('project attachments survive saving and exact retries but never appear as file contents in lists', async t => {
+  const {request,app}=await setup(t);
+  const file={name:'notes.md',mimeType:'text/markdown',base64:Buffer.alloc(65536,97).toString('base64')};
+  for(const workspace_mode of ['local','worktree']){
+    const data={goal:'用材料整理说明',workspace_mode,repository_path:valid.repository_path,request_id:randomUUID(),materials:[file]};
+    const save=body=>request('/api/tasks','POST',body);
+    const created=await save(data);
+    assert.equal(created.status,201);
+    const task=created.data;
+    assert.deepEqual(task.material_names,[file.name]);
+    assert.deepEqual((await save(data)).data,task);
+    assert.equal((await save({...data,materials:[{...file,base64:'Yg=='}]})).status,409);
+    assert.equal((await save({...data,materials:[file,file]})).status,400);
+    assert.equal((await save({...data,materials:[{...file,name:'../notes.md'}]})).status,400);
+    assert.equal(JSON.stringify((await request('/api/tasks')).data).includes(file.base64),false);
+    app.store.updateTask(task.id,{goal:'继续',workspace_mode,repository_path:valid.repository_path});
+    assert.deepEqual(app.store.projectMaterials(task.id),[file]);
+  }
 });
