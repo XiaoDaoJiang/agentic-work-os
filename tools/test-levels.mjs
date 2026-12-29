@@ -12,6 +12,7 @@ const groups = {
     'store',
     'work-journey',
     'work-organization',
+    'work-recovery',
     'work-service',
     'work-slots',
   ],

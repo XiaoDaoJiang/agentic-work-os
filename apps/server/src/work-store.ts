@@ -10,6 +10,7 @@ export interface WorkRequest {
   action: WorkAction | 'create';
   target_run_id: string | null;
   input_json: string;
+  parentRunId?: string | null;
   completed_at: string | null;
 }
 
@@ -117,10 +118,13 @@ export class WorkStore {
     return row ? (JSON.parse(String(row.input_json)).materials ?? []) : [];
   }
 
-  request(id: string) {
-    return this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as
+  request(id: string): WorkRequest | undefined {
+    const row = this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as
       | WorkRequest
       | undefined;
+    if (row?.action !== 'revise') return row;
+    const { parentRunId, ...submitted } = JSON.parse(row.input_json);
+    return { ...row, parentRunId, input_json: JSON.stringify(submitted) };
   }
 
   addRequest(

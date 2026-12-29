@@ -381,6 +381,14 @@ export class WorkService {
       const replay = request && this.records.replayRun(request);
       if (replay) return this.detail(id, replay);
       if (request?.completed_at && action !== 'download') return this.detail(id, run.id);
+      if (
+        request &&
+        (action === 'accept' || action === 'reject') &&
+        this.store.getReviewDecision(run.id)?.request_id === request.operation_id
+      ) {
+        this.records.complete(request);
+        return this.detail(id, run.id);
+      }
       const view = this.view(work);
       const conflict = targetConflict(
         action,
@@ -391,26 +399,28 @@ export class WorkService {
       if (conflict === 'STALE_WORK_ATTEMPT')
         throw new ApiError(409, conflict, '工作已有更新的尝试，请打开最新版继续');
       if (conflict) throw new ApiError(409, conflict, '成果版本已变化，请刷新后重试');
-      if (
-        request &&
-        (action === 'accept' || action === 'reject') &&
-        this.store.getReviewDecision(run.id)?.request_id === request.operation_id
-      ) {
-        this.records.complete(request);
-        return this.detail(id, run.id);
-      }
       if (action === 'revise') this.execution.assertStart(work.task.work.mode);
       if (!view.actions.includes(action)) throw unavailable();
       if (action === 'revise') {
-        const parentRunId = revisionSource(this.recent(work.runs, view.result, input.sourceRunId));
-        if (input.sourceRunId && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
+        const legacyRetry = request && request.parentRunId === undefined && !input.sourceRunId;
+        const source =
+          legacyRetry && work.runs.length > 1 ? run.id : (input.sourceRunId ?? request?.parentRunId);
+        const parentRunId =
+          source === null ? undefined : revisionSource(this.recent(work.runs, view.result, source));
+        if (source && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
         const requirements =
           input.requirements ??
           requirementsText(nextRequirements(work.task.goal, run.input_snapshot.task.work!));
         const practice = input.practiceId
           ? this.practices.resolve(input.practiceId, work.task.work.mode, id)
           : undefined;
-        request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
+        request ??= this.records.addRequest(
+          input.requestId,
+          id,
+          action,
+          run.id,
+          JSON.stringify({ ...input, parentRunId: parentRunId ?? null }),
+        );
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
           await view.apply('revise', request, input.instruction!);

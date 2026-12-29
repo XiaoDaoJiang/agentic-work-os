@@ -1,0 +1,370 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ApiError } from '../dist/contracts.js';
+import { Store } from '../dist/store.js';
+import { WorkService } from '../dist/work-service.js';
+import { WorkStore } from '../dist/work-store.js';
+
+const collision = { code: 'IDEMPOTENCY_CONFLICT' };
+const held = { code: 'RESOURCE_HELD' };
+const lost = new Error('simulated loss after a durable write');
+const create = () => ({ mode: 'codex', instruction: '周末行程', requestId: randomUUID() });
+const target = ({ current, packageHash }, options) => ({
+  runId: current.id,
+  packageHash,
+  requestId: randomUUID(),
+  ...options,
+});
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'work-recovery-'));
+  const f = { reopen, starts: 0, reviews: 0, deliveries: 0, unavailable: new Set() };
+  function stop(point) {
+    if (f.cut === point) throw lost;
+  }
+  function reopen() {
+    f.store?.close();
+    const store = new Store(join(root, 'state.sqlite'));
+    f.store = store;
+    store.recoverInterrupted();
+    f.records = new WorkStore(store);
+    const pkg = (id) => store.artifacts(id).find((item) => item.type === 'change_package');
+    const driver = {
+      start(id, key, selection) {
+        stop('input');
+        store.reservePreparation(id, key);
+        stop('reserved');
+        const { run } = store.startRealRun(
+          id,
+          key,
+          { review_identity: 'fixture' },
+          selection.expected_task_revision,
+          selection,
+        );
+        stop('registered');
+        f.starts++;
+        if (f.cut === 'failed') {
+          store.finishRealRun(run.id, 'failed', 'agent_exited', { resource_state: 'safe' }, true);
+        } else {
+          const insert = store.db.prepare('INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)');
+          const hash = f.starts.toString(16).padStart(64, '0');
+          for (const type of ['change_package', 'diff', 'agent_log', 'verification_result'])
+            insert.run(run.id + type, run.id, type, type, hash, 1, new Date().toISOString());
+          store.enterReview(
+            run.id,
+            pkg(run.id),
+            { outcome: 'passed', exit_code: 0, version_match: 'match', reason: 'fixture' },
+            { resource_state: 'safe' },
+          );
+        }
+        stop('sealed');
+        return { run: store.getRun(run.id) };
+      },
+      inspectWork(run) {
+        return {
+          progress: [],
+          pkg: pkg(run.id),
+          check: 'passed',
+          result: f.unavailable.has(run.id)
+            ? null
+            : { summary: run.input_snapshot.task.work.instruction, outputs: [] },
+        };
+      },
+      review(id, decision) {
+        f.reviews++;
+        const response = store.decideReview(id, decision);
+        stop('decided');
+        return response;
+      },
+      delivery(id) {
+        f.deliveries++;
+        if (f.drift) throw new ApiError(409, 'CHECK_FAILED', 'fixture drift');
+        stop('delivery');
+        return { package: pkg(id) };
+      },
+    };
+    f.work = new WorkService(store, {}, driver, {
+      canRun: () => true,
+      canReview: (run) => run.id !== f.revoked,
+      examples: [],
+    });
+    f.cut = undefined;
+  }
+  t.after(() => {
+    f.store.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  reopen();
+  return f;
+}
+
+for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
+  test('W1 W2 W3 create survives two reopens after ' + cut, async (t) => {
+    const f = fixture(t);
+    const input = { ...create(), directories: ['C:/fixture/行程'] };
+    f.cut = cut;
+    if (cut === 'reply') await f.work.create(input);
+    else await assert.rejects(f.work.create(input), lost);
+    const id = f.records.request(input.requestId).task_id;
+    const run = f.store.listRuns(id)[0];
+    for (let pass = 0; pass < 2; pass++) {
+      f.reopen();
+      await assert.rejects(f.work.create({ ...input, instruction: '替换行程' }), collision);
+      if (!f.store.listRuns(id).length) {
+        assert.deepEqual(f.work.list().works, []);
+        assert.deepEqual(f.work.organization.list(), []);
+        assert.deepEqual(f.work.matchingGoals('行程'), {});
+      }
+      if (cut === 'reserved') {
+        await assert.rejects(f.work.create(input), held);
+        assert.equal(f.store.resourceLock().task_id, id);
+        continue;
+      }
+      const view = await f.work.create(input);
+      assert.equal(view.work.id, id);
+      if (run) assert.equal(view.current.id, run.id);
+      assert.equal(view.current.state, cut === 'registered' ? 'interrupted' : 'ready');
+      if (cut === 'registered') {
+        assert.equal(f.store.resourceLock().run_id, run.id);
+        await assert.rejects(f.work.create(create()), held);
+      }
+      assert.deepEqual(f.work.organization.list()[0].directories, input.directories);
+    }
+    assert.equal(f.store.listTasks().length, 1);
+    assert.equal(f.store.listRuns().length, cut === 'reserved' ? 0 : 1);
+    assert.equal(f.starts, ['registered', 'reserved'].includes(cut) ? 0 : 1);
+  });
+}
+
+async function revision(t, cut) {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  await f.work.change(id, 'accept', target(first));
+  const [practice] = f.work.practices.update(id, {
+    action: 'save',
+    runId: first.current.id,
+    text: '列出费用',
+  }).choices;
+  const second = await f.work.change(id, 'revise', target(first, { instruction: '加一天' }));
+  const request = target(second, {
+    instruction: '补充雨天安排',
+    requirements: '限三百元',
+    once: true,
+    sourceRunId: first.current.id,
+    practiceId: practice.id,
+    materials: [{ name: '预算.txt', mimeType: 'text/plain', base64: 'MzAw' }],
+  });
+  const send = (input = request) => f.work.change(id, 'revise', input);
+  f.cut = cut;
+  let saved;
+  if (cut === 'control' || cut === 'reply') saved = await send();
+  else await assert.rejects(send(), lost);
+  const previous = f.store.getReviewDecision(second.current.id);
+  assert.equal(previous.decision, 'revise');
+  assert.equal(previous.change_package_sha256, second.packageHash);
+  const original = f.store.listRuns().length;
+  for (let pass = 0; pass < 2 && cut !== 'control'; pass++) {
+    f.reopen();
+    assert.equal(f.store.listRuns().length, pass ? 3 : original);
+    await assert.rejects(send({ ...request, materials: [] }), collision);
+    await assert.rejects(send({ ...request, sourceRunId: second.current.id }), collision);
+    const current = await send();
+    if (saved) assert.equal(current.current.id, saved.current.id);
+    saved = current;
+    assert.deepEqual(f.store.getReviewDecision(second.current.id), previous);
+  }
+  assert.equal(f.reviews, 2);
+  assert.equal(f.starts, cut === 'registered' ? 2 : 3);
+  if (cut === 'registered') assert.equal(f.store.resourceLock().run_id, saved.current.id);
+  const run = f.store.getRun(saved.current.id);
+  const operation = f.records.request(request.requestId).operation_id;
+  assert.equal(f.records.runs(id).length, 3);
+  assert.equal(run.input_snapshot.task.work.parentRunId, first.current.id);
+  assert.deepEqual(run.input_snapshot.task.work.practice, practice);
+  assert.deepEqual(f.records.materials(id, operation), request.materials);
+  const { snapshot } = await f.work.handoff(id, run.id);
+  assert.deepEqual(snapshot.decisions, [
+    { attemptId: first.current.id, state: 'accepted' },
+    { attemptId: second.current.id, state: 'retained' },
+  ]);
+  assert.equal(snapshot.parentVersion, 1);
+  assert.equal(snapshot.attemptNumber, 3);
+  return {
+    goal: snapshot.goal,
+    instruction: snapshot.instruction,
+    requirements: snapshot.requirements,
+    once: snapshot.once,
+    states: saved.history.map((r) => r.state),
+    hash: saved.packageHash,
+    actions: saved.actions,
+    result: saved.result,
+  };
+}
+
+test('W2 W5 W6 W7 retries keep the chosen version, practice, materials and prior decisions', async (t) => {
+  const control = await revision(t, 'control');
+  assert.deepEqual(control.states, ['accepted', 'retained', 'ready']);
+  assert.equal(control.goal, '周末行程');
+  assert.equal(control.instruction, '补充雨天安排');
+  assert.equal(control.requirements, '限三百元');
+  assert.equal(control.once, true);
+  for (const cut of ['decided', 'input', 'sealed', 'reply'])
+    assert.deepEqual(await revision(t, cut), control, cut);
+  const interrupted = await revision(t, 'registered');
+  assert.deepEqual(interrupted.states, ['accepted', 'retained', 'interrupted']);
+  assert.deepEqual(interrupted.actions, ['archive']);
+  assert.equal(interrupted.result, null);
+});
+
+test('W5 a retry cannot silently choose an older draft when the original source is unreadable', async (t) => {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  const second = await f.work.change(id, 'revise', target(first, { instruction: '加一天' }));
+  f.cut = 'failed';
+  const failed = await f.work.change(id, 'revise', target(second, { instruction: '改用表格' }));
+  const request = target(failed, { instruction: '加一列' });
+  const retry = () => f.work.change(id, 'revise', request);
+  f.cut = 'input';
+  await assert.rejects(retry(), lost);
+  assert.equal(f.store.getTask(id).work.parentRunId, second.current.id);
+  f.unavailable.add(second.current.id);
+  for (let pass = 0; pass < 2; pass++) {
+    f.reopen();
+    await assert.rejects(retry(), { code: 'INVALID_INPUT' });
+    assert.equal(f.store.listRuns().length, 3);
+    assert.equal(f.starts, 3);
+  }
+  f.unavailable.clear();
+  assert.equal((await retry()).current.parentRunId, second.current.id);
+});
+
+test('W5 an explicit retry keeps an empty starting point even if a prior result becomes readable', async (t) => {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  f.cut = 'failed';
+  const failed = await f.work.change(id, 'revise', target(first, { instruction: '按地点排序' }));
+  f.revoked = first.current.id;
+  f.cut = 'input';
+  const request = target(failed, { instruction: '按日期排序' });
+  await assert.rejects(f.work.change(id, 'revise', request), lost);
+  f.revoked = undefined;
+  for (let pass = 0; pass < 2; pass++) {
+    f.reopen();
+    await assert.rejects(
+      f.work.change(id, 'revise', { ...request, sourceRunId: first.current.id }),
+      collision,
+    );
+    const retried = await f.work.change(id, 'revise', request);
+    assert.equal(retried.current.parentRunId, undefined);
+    assert.equal(f.starts, 3);
+  }
+});
+
+test('W5 legacy requests reuse a known source but never guess a fallback for a failed attempt', async (t) => {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  const legacy = (view) => {
+    const input = {
+      runId: view.current.id,
+      requestId: randomUUID(),
+      packageHash: view.packageHash,
+      instruction: '加一天',
+    };
+    f.records.addRequest(input.requestId, id, 'revise', input.runId, JSON.stringify(input));
+    return () => f.work.change(id, 'revise', input);
+  };
+  const revise = legacy(first);
+  f.reopen();
+  f.cut = 'failed';
+  const failed = await revise();
+  assert.equal(failed.current.parentRunId, first.current.id);
+  const unknown = legacy(failed);
+  f.reopen();
+  await assert.rejects(unknown(), { code: 'INVALID_INPUT' });
+  assert.equal((await revise()).current.id, failed.current.id);
+  assert.equal(f.starts, 2);
+});
+
+test('W7 twelve references share a version check only until the next read', async (t) => {
+  const f = fixture(t);
+  const source = await f.work.create(create());
+  const add = { workId: source.work.id, attemptId: source.current.id };
+  await f.work.change(add.workId, 'accept', target(source));
+  for (let i = 0; i < 12; i++) {
+    const from = await f.work.create(create());
+    await f.work.organization.update(from.work.id, { revision: 0, add });
+  }
+  f.reopen();
+  const detail = t.mock.method(f.work, 'detail');
+  assert.equal((await f.work.organization.inspect(add.workId)).backlinks.length, 12);
+  assert.equal(detail.mock.callCount(), 1);
+  f.revoked = add.attemptId;
+  assert.deepEqual((await f.work.organization.inspect(add.workId)).backlinks, []);
+  assert.equal(detail.mock.callCount(), 2);
+});
+
+for (const action of ['accept', 'reject']) {
+  test(
+    'W6 W7 a lost ' + action + ' receipt stays bound to the decided package after another revision',
+    async (t) => {
+      const f = fixture(t);
+      const first = await f.work.create(create());
+      const id = first.work.id;
+      const request = target(first);
+      f.cut = 'decided';
+      await assert.rejects(f.work.change(id, action, request), lost);
+      const decision = f.store.getReviewDecision(first.current.id);
+      assert.equal(decision.change_package_sha256, first.packageHash);
+      f.reopen();
+      const next = await f.work.change(id, 'revise', target(first, { instruction: '增加提醒' }));
+      for (let pass = 0; pass < 2; pass++) {
+        f.reopen();
+        await assert.rejects(
+          f.work.change(id, action, { ...request, packageHash: 'f'.repeat(64) }),
+          collision,
+        );
+        const result = await f.work.change(id, action, request);
+        assert.equal(result.current.id, first.current.id);
+        assert.equal(result.current.state, action === 'accept' ? 'accepted' : 'rejected');
+        assert.equal(result.work.latestRunId, next.current.id);
+        assert.deepEqual(f.store.getReviewDecision(first.current.id), decision);
+        assert.equal(f.reviews, 1);
+        assert.equal(f.starts, 2);
+      }
+    },
+  );
+}
+
+test('W6 W7 W8 a repeated download still checks authorization, drift and readability', async (t) => {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  await f.work.change(id, 'accept', target(first));
+  const request = target(first);
+  const download = () => f.work.change(id, 'download', request);
+  f.cut = 'delivery';
+  await assert.rejects(download(), lost);
+  f.reopen();
+  assert.deepEqual(await download(), first.result);
+  f.reopen();
+  f.revoked = first.current.id;
+  await assert.rejects(download(), { code: 'WORK_ACTION_UNAVAILABLE' });
+  assert.equal(f.deliveries, 2);
+  f.revoked = undefined;
+  f.drift = true;
+  await assert.rejects(download(), { code: 'CHECK_FAILED' });
+  f.drift = false;
+  f.unavailable.add(first.current.id);
+  await assert.rejects(download(), { code: 'WORK_ACTION_UNAVAILABLE' });
+  assert.equal(f.deliveries, 3);
+  assert.equal((await f.work.detail(id)).current.state, 'accepted');
+  assert.equal(f.reviews, 1);
+});
