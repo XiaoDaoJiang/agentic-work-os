@@ -160,6 +160,50 @@ test('draft and history links stop opening an original moved to another project 
   await editor.close();
 });
 
+for (const action of ['转为普通文字', '开始演示']) {
+  test(`a moved text source stays selected but unavailable after ${action}`, async ({ page }) => {
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const input = page.locator('#instruction');
+    const selected = page.getByRole('group', { name: '选用的文字材料' });
+    await input.fill('场地报价');
+    await button('开始演示').click();
+    await expect(button('引用到新工作')).toBeVisible();
+    const editor = await page.context().newPage();
+    await editor.goto(page.url());
+    await button('引用到新工作').click();
+    await expect(selected).toContainText('场地报价');
+    await input.fill('另计交通费');
+    await moveWork(editor, '其他项目');
+    await editor.close();
+
+    await button(action).click();
+    await expect(selected).toContainText('无法查看原稿');
+    await expect(selected).not.toContainText('场地报价');
+    await expect(selected.getByRole('link')).toHaveCount(0);
+    await expect(button('转为普通文字')).toBeDisabled();
+    await expect(button('开始演示')).toBeDisabled();
+    await button('移除').click();
+    await expect(input).toHaveValue('另计交通费');
+    await expect(button('开始演示')).toBeEnabled();
+  });
+}
+
+test('a temporary source read failure can be rechecked without converting the text', async ({ page }) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  await input.fill('图书馆报价');
+  await button('开始演示').click();
+  await button('引用到新工作').click();
+  await input.fill('交通另计');
+  await page.route('**/api/works/*/source?*', (route) => route.abort(), { times: 1 });
+  await button('转为普通文字').click();
+  await expect(button('开始演示')).toBeDisabled();
+  await button('重新核对原稿').click();
+  await expect(button('转为普通文字')).toBeEnabled();
+  await expect(button('开始演示')).toBeEnabled();
+  await expect(input).toHaveValue('交通另计');
+});
+
 for (const colorScheme of ['light', 'dark']) {
   for (const width of [1440, 320]) {
     test(`composer fits the viewport and keeps IME input local at ${width} in ${colorScheme}`, async ({
