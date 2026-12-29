@@ -854,6 +854,20 @@ test('missing review policy denies real reads and protected actions without disa
   assert.equal(execution.canAct(demo, true), true);
 });
 
+test('only an explicit boolean grant enables a real start or a protected action', () => {
+  const run = { execution_mode: 'real', state: 'completed' };
+  for (const canRun of [undefined, true, () => 'false', async () => false]) {
+    const policy = { canRun, canReview: () => true };
+    const execution = new WorkExecution(null, null, null, null, policy);
+    assert.equal(execution.canRead(run), true);
+    assert.equal(execution.canAct(run, true), false);
+    assert.throws(() => execution.assertStart('codex'), { code: 'CAPABILITY_DISABLED' });
+  }
+  const execution = new WorkExecution(null, null, null, null, { canRun: () => true, canReview: true });
+  assert.equal(execution.canRead(run), false);
+  assert.equal(execution.canAct(run, true), false);
+});
+
 test('a prior review grant cannot authorize a later read or a different attempt', () => {
   const run = { id: 'first', execution_mode: 'real', state: 'completed' };
   let granted = run.id;

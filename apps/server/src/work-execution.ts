@@ -53,14 +53,21 @@ export class WorkExecution {
   ) {}
 
   canRead(run: Run) {
-    return run.execution_mode === 'mock' || this.options.canReview?.(run) === true;
+    return (
+      run.execution_mode === 'mock' ||
+      (typeof this.options.canReview === 'function' && this.options.canReview(run) === true)
+    );
+  }
+
+  private canRun() {
+    return typeof this.options.canRun === 'function' && this.options.canRun() === true;
   }
 
   canAct(run: Run, requiresAccess: boolean) {
     return (
       run.execution_mode === 'mock' ||
       run.state === 'running' ||
-      (this.canRead(run) && (!requiresAccess || this.options.canRun()))
+      (this.canRead(run) && (!requiresAccess || this.canRun()))
     );
   }
 
@@ -133,7 +140,7 @@ export class WorkExecution {
   }
 
   assertStart(mode: WorkContext['mode']) {
-    if (mode === 'codex' && (typeof this.options.canReview !== 'function' || !this.options.canRun()))
+    if (mode === 'codex' && (typeof this.options.canReview !== 'function' || !this.canRun()))
       throw disabled();
     this.store.assertResourcesAvailable();
     const active = this.store.activeRun();
