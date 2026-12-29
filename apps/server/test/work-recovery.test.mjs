@@ -216,24 +216,31 @@ test('K3.1-1 simultaneous questions keep their own times and a late reply cannot
   record('q1', 4, 'answered');
   record('q2', 5, 'answered');
   record('q3', 6);
+  record('q4', 7);
+  record('q4', 9, 'answered');
   const trace = f.work.trace(id);
   assert.deepEqual(
     trace.events.map((e) => e.seq),
-    [1, 2, 4, 6, 10, 12],
+    [1, 2, 4, 6, 10, 12, 14, 16],
   );
   assert.deepEqual(trace.links.slice(1), [
     { kind: 'replyTo', eventId: run.id + '_6', targetEventId: run.id + '_2' },
     { kind: 'replyTo', eventId: run.id + '_10', targetEventId: run.id + '_4' },
+    { kind: 'replyTo', eventId: run.id + '_16', targetEventId: run.id + '_14' },
   ]);
-  assert.deepEqual(
-    trace.activities.map((a) => a.durationMs),
-    [2000, 3000, null],
-  );
+  assert.deepEqual(trace.activities, [
+    { kind: 'question', startEventId: run.id + '_2', endEventId: run.id + '_6', durationMs: 2000 },
+    { kind: 'question', startEventId: run.id + '_4', endEventId: run.id + '_10', durationMs: 3000 },
+    { kind: 'question', startEventId: run.id + '_12', endEventId: null, durationMs: null },
+    { kind: 'question', startEventId: run.id + '_14', endEventId: run.id + '_16', durationMs: 2000 },
+  ]);
   const seen = [];
-  assert.deepEqual(
-    f.work.trace(id, run.id, (record) => seen.push(record)),
-    trace,
-  );
+  const replay = [];
+  for (const records of [seen, replay]) {
+    const returned = f.work.trace(id, run.id, (record) => records.push(record));
+    assert.deepEqual(returned, trace);
+    returned.activities[0].startEventId = 'edited';
+  }
   assert.deepEqual(
     f.work.trace(id, run.id, () => {
       throw lost;
@@ -244,12 +251,13 @@ test('K3.1-1 simultaneous questions keep their own times and a late reply cannot
     f.work.trace(id, run.id, () => new Promise(() => {})),
     trace,
   );
+  assert.deepEqual(f.work.trace(id), trace);
   await Promise.resolve();
   assert.deepEqual(
     seen,
-    [2000, 3000, null].map((durationMs) => ({ attemptId: run.id, kind: 'question', durationMs })),
+    trace.activities.map((activity) => ({ attemptId: run.id, ...activity })),
   );
-  assert.deepEqual(f.work.trace(id), trace);
+  assert.deepEqual(replay, seen);
 });
 
 async function revision(t, cut) {
