@@ -185,6 +185,7 @@ for (const action of ['转为普通文字', '开始演示']) {
     await button('移除').click();
     await expect(input).toHaveValue('另计交通费');
     await expect(button('开始演示')).toBeEnabled();
+    await expect(page.getByRole('alert')).toHaveCount(0);
   });
 }
 
@@ -198,6 +199,7 @@ test('a temporary source read failure can be rechecked without converting the te
   await page.route('**/api/works/*/source?*', (route) => route.abort(), { times: 1 });
   await button('转为普通文字').click();
   await expect(button('开始演示')).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(1);
   await button('重新核对原稿').click();
   await expect(button('转为普通文字')).toBeEnabled();
   await expect(button('开始演示')).toBeEnabled();

@@ -806,6 +806,7 @@ function TextOrigin({
 export function Composer({
   verified,
   openSource,
+  recheckSource,
   convertText,
   projectEnabled,
   projectReady,
@@ -827,6 +828,7 @@ export function Composer({
 }: {
   verified?: TextVersion | null;
   openSource: OpenSource;
+  recheckSource: () => void;
   convertText: (source: TextSource) => void;
   list?: WorkList;
   available: boolean;
@@ -1012,7 +1014,15 @@ export function Composer({
                 移除
               </button>
             </div>
-            {verified === null && <span role="alert">请核对项目和使用权限，或移除材料后继续。</span>}
+            {verified === null && (
+              <span role="alert">
+                请检查原稿的项目和使用权限后
+                <button type="button" className="plain-link" disabled={!!pending} onClick={recheckSource}>
+                  重新核对原稿
+                </button>
+                ，或移除材料后继续。
+              </span>
+            )}
           </div>
         )}
         {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}

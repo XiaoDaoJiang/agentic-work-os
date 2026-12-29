@@ -735,9 +735,16 @@ function App() {
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
       } else if (navigation.current === destination) {
+        const unavailable =
+          error instanceof RequestError &&
+          (error.code === 'TEXT_SOURCE_UNAVAILABLE' || error.code === 'PACKAGE_MISMATCH');
+        const source =
+          choice?.kind === 'convert' ? choice.source : unavailable && 'mode' in data && data.textSource;
         const lost =
           error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError');
-        if (lost && action === 'revise' && 'runId' in data) setActionError({ revisionFrom: data.runId });
+        if (source && sameSource(source, draft.textSource))
+          setVerified((latest) => (latest === verified ? null : latest));
+        else if (lost && action === 'revise' && 'runId' in data) setActionError({ revisionFrom: data.runId });
         else
           setActionError(
             lost && checks > 0 ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error),
@@ -1089,6 +1096,7 @@ function App() {
               draft={draft}
               openSource={openSource}
               verified={verified && !sameSource(draft.textSource, verified) ? null : verified}
+              recheckSource={() => setVerified(undefined)}
               convertText={(source) =>
                 write(
                   `/api/works/${encodeURIComponent(source.workId)}/download`,
