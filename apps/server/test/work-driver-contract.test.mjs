@@ -77,8 +77,9 @@ function fixture(t, driver, scenario) {
       fixturePipelineBudget({ review: true }),
       'driver ' + scenario,
     );
-    assert.equal(store.resourceLock(), null);
-    return store.getRun(id);
+    const run = store.getRun(id);
+    assert.ok(store.resourceLock() === null, `resource lock retained (${run.terminal_reason})`);
+    return run;
   };
   return { store, root, runs, work, executor, settle };
 }
@@ -404,14 +405,16 @@ for (const driver of [codex, neutral]) {
       const { store, runs, work, executor, settle } = host;
       const stages = t.mock.method(executor, 'executeBoundary');
       const input = { mode: 'codex', instruction: '合成行程', requestId: randomUUID() };
+      let beforeCancel;
       if (scenario === 'cancel') {
         const boundary = executor.executeBoundary.bind(executor);
         executor.executeBoundary = async (run, command) => {
           const completed = await boundary(run, command);
           if (command.stage === 'agent') {
-            assert.equal(completed.terminal.exit_code, 0);
-            assert.equal(store.resourceLock().run_id, run.id);
-            executor.cancel(run.id);
+            const exitCode = completed.terminal.exit_code;
+            const ownsLock = store.resourceLock()?.run_id === run.id;
+            beforeCancel = { exitCode, ownsLock };
+            if (exitCode === 0 && ownsLock) executor.cancel(run.id);
           }
           return completed;
         };
@@ -423,7 +426,9 @@ for (const driver of [codex, neutral]) {
       assert.equal(execution.profile_id, driver.id);
       assert.equal((await work.create(input)).current.id, runId);
       if (model === 'questions') await answer(t, host, first, scenario);
-      const run = await settle(runId);
+      const run = await settle(runId).finally(() => {
+        if (beforeCancel) assert.deepEqual(beforeCancel, { exitCode: 0, ownsLock: true });
+      });
       const view = await work.detail(id);
       const state =
         {
