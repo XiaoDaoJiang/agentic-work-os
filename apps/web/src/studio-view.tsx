@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
   TextSource,
@@ -752,17 +752,28 @@ export function sampleFor(draft: Draft, list?: WorkList) {
   return { editedSample, edit, selectedExample: edit ? editedSample?.id : draft.exampleId };
 }
 
+type OpenSource = (source: TextVersion, newTab: boolean, signal: AbortSignal) => Promise<void>;
+
 function TextOrigin({
   source,
   list,
-  navigate,
+  openSource,
 }: {
   source?: TextVersion | null;
   list?: WorkList;
-  navigate: Navigate;
+  openSource: OpenSource;
 }) {
+  const [opening, setOpening] = useState<AbortController>();
+  useLayoutEffect(() => () => opening?.abort(), [opening, source?.attemptId]);
   const work = source && list?.works.find((item) => item.id === source.workId);
-  if (!source || !work) return <span>暂时无法查看原稿</span>;
+  if (!source || !work) return <span role="status">暂时无法查看原稿</span>;
+  function follow(event: MouseEvent<HTMLButtonElement>) {
+    if (opening || !source || event.button > 1) return;
+    const newTab = event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey;
+    const controller = new AbortController();
+    setOpening(controller);
+    void openSource(source, newTab, controller.signal).finally(() => setOpening(undefined));
+  }
   return (
     <div className="text-origin">
       <div>
@@ -774,15 +785,27 @@ function TextOrigin({
           {work.distinction && ' · ' + work.distinction}
         </strong>
       </div>
-      <Link href={workHref(source.workId, source.attemptId)} navigate={navigate} className="plain-link">
+      <button
+        type="button"
+        role="link"
+        className="plain-link"
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault();
+        }}
+        onClick={follow}
+        onAuxClick={follow}
+        aria-busy={!!opening}
+        aria-disabled={!!opening}
+      >
         查看原稿
-      </Link>
+      </button>
     </div>
   );
 }
 
 export function Composer({
   verified,
+  openSource,
   convertText,
   projectEnabled,
   projectReady,
@@ -803,6 +826,7 @@ export function Composer({
   materials,
 }: {
   verified?: TextVersion | null;
+  openSource: OpenSource;
   convertText: (source: TextSource) => void;
   list?: WorkList;
   available: boolean;
@@ -952,7 +976,7 @@ export function Composer({
             {verified === undefined ? (
               <span>正在核对原稿…</span>
             ) : (
-              <TextOrigin source={verified} list={list} navigate={navigate} />
+              <TextOrigin source={verified} list={list} openSource={openSource} />
             )}
             {verified?.project && (
               <label>
@@ -1460,6 +1484,7 @@ function revisionNote(state: WorkState, demo: boolean) {
 
 export function WorkView({
   list,
+  openSource,
   practice,
   detail,
   loadHandoff,
@@ -1477,6 +1502,7 @@ export function WorkView({
 }: {
   list?: WorkList;
   detail: WorkDetail;
+  openSource: OpenSource;
   loadHandoff: HandoffLoader;
   organize: ReactNode;
   onRespond: Respond;
@@ -1697,7 +1723,7 @@ export function WorkView({
               <TextOrigin
                 source={refreshError ? undefined : detail.textMaterial.source}
                 list={list}
-                navigate={navigate}
+                openSource={openSource}
               />
             </div>
           )}

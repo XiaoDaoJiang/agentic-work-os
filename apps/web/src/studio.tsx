@@ -20,6 +20,7 @@ import type {
   WorkList,
   WorkResult,
   WorkReply,
+  WorkTrace,
 } from '../../server/src/work-contract';
 import { isTextSource } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
@@ -257,6 +258,19 @@ async function currentSource(source: TextSource) {
   return current;
 }
 
+async function canOpenSource(source: TextVersion, target: WorkDetail | undefined, signal: AbortSignal) {
+  const matches = (value?: TextVersion) => value?.version === source.version && sameSource(source, value);
+  if (target) {
+    const workId = target.work.id;
+    const runId = target.current.id;
+    const path = `/api/works/${encodeURIComponent(workId)}/trace?runId=${encodeURIComponent(runId)}`;
+    const trace = await json<WorkTrace>(path, { signal });
+    if (trace.workId !== workId || trace.attemptId !== runId || !matches(trace.textMaterial?.source))
+      return false;
+  }
+  return matches(await sourceVersion(source.workId, source.attemptId, signal));
+}
+
 async function checkDownload(source: TextVersion, summary: string) {
   const bytes = new TextEncoder().encode(summary);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -363,7 +377,7 @@ function App() {
 
   useEffect(() => {
     const source = draft.textSource;
-    if (!source || workId || archive || inProject) return;
+    if (!source || workId || archive || inProject || verified !== undefined) return;
     const controller = new AbortController();
     sourceVersion(source.workId, source.attemptId, controller.signal)
       .then((latest) => {
@@ -373,7 +387,27 @@ function App() {
         if (!controller.signal.aborted) setVerified(null);
       });
     return () => controller.abort();
-  }, [draft.textSource, workId, archive, inProject, list]);
+  }, [draft.textSource, workId, archive, inProject, verified]);
+
+  async function openSource(source: TextVersion, newTab: boolean, signal: AbortSignal) {
+    const destination = navigation.current;
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+    const allowed = await canOpenSource(source, current, timeout).catch(() => false);
+    if (signal.aborted || destination !== navigation.current) return;
+    if (!allowed) {
+      if (current) {
+        setDetail((latest) =>
+          latest?.current.id === current.current.id && latest.textMaterial
+            ? { ...latest, textMaterial: { delivery: latest.textMaterial.delivery } }
+            : latest,
+        );
+      } else setVerified(null);
+      return;
+    }
+    const href = workHref(source.workId, source.attemptId);
+    if (newTab) window.open(href, '_blank', 'noopener');
+    else navigate(href);
+  }
 
   function refreshData() {
     reading.current++;
@@ -607,6 +641,7 @@ function App() {
           if (navigation.current !== destination || !current) return;
           const file = result.outputs.find((item) => item.name === choice.name);
           if (choice.name && !file) throw new Error('无法读取选中的文件，请刷新后重试。');
+          let selected: TextVersion | undefined;
           if (file) {
             const existing = fileDrafts.create ?? [];
             const added = await reuseFile(existing, file);
@@ -617,7 +652,7 @@ function App() {
             setFileDrafts({ ...fileDrafts, create: [...existing, added] });
             setDraft({ ...draft, instruction, exampleId: undefined, editedId: undefined });
           } else {
-            const selected = await sourceVersion(current.work.id, current.current.id);
+            selected = await sourceVersion(current.work.id, current.current.id);
             await checkDownload(selected, result.summary);
             if (navigation.current !== destination) return;
             if (
@@ -631,6 +666,7 @@ function App() {
             setDraft({ ...draft, textSource, joinProject: undefined });
           }
           navigate('/');
+          setVerified(selected);
           setFeedback('已加入新工作草稿，请核对内容后再开始。');
         } else await saveResult(result, choice);
       } else next = await json<WorkDetail>(path, options);
@@ -823,7 +859,16 @@ function App() {
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
                 </strong>
                 <p>{entry.data.instruction}</p>
-                {'mode' in entry.data && entry.data.textSource && <p>已选一份文字材料。重试时沿用原版本。</p>}
+                {'mode' in entry.data && entry.data.textSource && (
+                  <p>
+                    {!draft.textSource
+                      ? '当前草稿未选文字材料'
+                      : sameSource(entry.data.textSource, draft.textSource)
+                        ? '与当前草稿是同一份文字材料'
+                        : '与当前草稿的文字材料不同'}
+                    。重试时沿用原提交的材料。
+                  </p>
+                )}
                 {'directories' in entry.data &&
                   entry.data.directories?.map((d) => <p key={d}>工作目录 · {d}</p>)}
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
@@ -993,6 +1038,7 @@ function App() {
                   />
                 }
                 detail={current}
+                openSource={openSource}
                 list={list}
                 loadHandoff={loadHandoff}
                 navigate={navigate}
@@ -1041,6 +1087,7 @@ function App() {
               sessionReady={!!session || !!sessionError}
               unavailable={awaitingRead || !!readError}
               draft={draft}
+              openSource={openSource}
               verified={verified && !sameSource(draft.textSource, verified) ? null : verified}
               convertText={(source) =>
                 write(
