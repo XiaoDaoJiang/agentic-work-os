@@ -49,8 +49,8 @@ const packagePattern = /^[a-f0-9]{64}$/;
 const graphemes = new Intl.Segmenter();
 const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message);
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
-const unavailable = () =>
-  new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
+const unavailable = (message = '当前无法进行此操作，请刷新后查看可用操作') =>
+  new ApiError(409, 'WORK_ACTION_UNAVAILABLE', message);
 type WorkRecord = { task: WorkTask; runs: WorkRun[]; latest: WorkRun; run: WorkRun };
 function fields(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('请提交工作请求');
@@ -305,7 +305,8 @@ export class WorkService {
   async handoff(id: string, runId: string, include?: unknown) {
     if (!runId) throw invalid('请选择要交接的版本。');
     const { run, runs } = this.load(id, runId);
-    if (!this.execution.canRead(run)) throw unavailable();
+    if (!this.execution.canRead(run))
+      throw unavailable('当前配置无法交接这版工作。请恢复对应的本机配置和交付资格后再读取。');
     if (
       include !== undefined &&
       (!include || typeof include !== 'object' || !('runId' in include) || include.runId !== run.id)

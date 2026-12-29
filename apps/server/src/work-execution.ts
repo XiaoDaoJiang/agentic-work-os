@@ -14,9 +14,11 @@ import type {
 import { blocksStart, type Delivery } from './work-domain.js';
 import type { WorkStore, WorkRequest, WorkRun, WorkRunSummary } from './work-store.js';
 
+type ReviewCheck = 'identity' | 'current';
+
 export interface WorkOptions {
   canRun: () => boolean;
-  canReview: (run: Run) => boolean;
+  canReview: (run: Run, check: ReviewCheck) => boolean;
   examples: WorkExample[];
   demoResult: (original: string, revisions: string[], exampleId?: string) => WorkResult;
   demoSteps: (exampleId?: string) => string[];
@@ -58,11 +60,12 @@ export class WorkExecution {
     return { driverName: this.real.driverName?.(id) ?? null };
   }
 
+  private canReview(run: Run, check: ReviewCheck) {
+    return typeof this.options.canReview === 'function' && this.options.canReview(run, check) === true;
+  }
+
   canRead(run: Run) {
-    return (
-      run.execution_mode === 'mock' ||
-      (typeof this.options.canReview === 'function' && this.options.canReview(run) === true)
-    );
+    return run.execution_mode === 'mock' || this.canReview(run, 'current');
   }
 
   private canRun() {
@@ -73,7 +76,7 @@ export class WorkExecution {
     return (
       run.execution_mode === 'mock' ||
       run.state === 'running' ||
-      (this.canRead(run) && (!requiresAccess || this.canRun()))
+      (this.canReview(run, 'identity') && (!requiresAccess || this.canRun()))
     );
   }
 

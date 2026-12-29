@@ -36,6 +36,7 @@ test('old attempts keep their own driver label when the latest driver is unavail
     await expect(latest).toContainText('本机执行');
     await page.getByRole('button', { name: '交接与轨迹' }).press('Enter');
     await expect(page.getByRole('dialog', { name: '交接与轨迹' })).toContainText('本机执行 · 第 2 次');
+    await expect(page.getByRole('dialog', { name: '交接与轨迹' })).toContainText('恢复对应的本机配置');
     await page.keyboard.press('Escape');
     await page.getByRole('link', { name: /第 1 次/ }).press('Enter');
     await expect(badge).toHaveText('本机 Codex');

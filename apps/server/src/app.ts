@@ -88,13 +88,16 @@ export async function createApplication(options: ApplicationOptions) {
   const realExecutor = new RealExecutor(
     store, join(dataDir, 'runs'), profile ?? null, options.diagnostic?.fixtureRoot, reviewGate, directories, codexDriver,
   );
-  const initialReview = options.diagnostic ? reviewGate() : initial?.review;
   const describeRun = (run: Run) => run.execution_mode === 'mock' ? run : {
     ...run, driverName: realExecutor.driverName(run.input_snapshot.execution?.profile_id),
   };
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
-    canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
+    canReview: (run, check) => {
+      const frozen = run.input_snapshot.execution?.review_identity;
+      if (!frozen) return false;
+      return frozen === (check === 'identity' && !options.diagnostic ? profile?.source_identity : reviewGate());
+    },
     examples, demoResult, demoSteps
   });
   const organization = works.organization;
