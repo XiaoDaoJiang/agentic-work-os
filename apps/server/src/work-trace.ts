@@ -2,9 +2,7 @@ import { ApiError } from './contracts.js';
 import type { Handoff, HandoffFact, WorkActivity, WorkTrace } from './work-contract.js';
 import { orderedTrace } from './work-handoff.js';
 
-export type TraceObserver = (
-  activity: Pick<WorkActivity, 'kind' | 'durationMs'> & { attemptId: string },
-) => void;
+export type TraceObserver = (activity: WorkActivity & { attemptId: string }) => void;
 
 function activity(kind: WorkActivity['kind'], start?: HandoffFact, end?: HandoffFact): WorkActivity {
   const elapsed = start && end ? Date.parse(end.at) - Date.parse(start.at) : null;

@@ -317,9 +317,9 @@ export class WorkService {
     const readable = parent && runs.indexOf(parent) < runs.indexOf(run) && this.execution.canRead(parent);
     const trace = projectWorkTrace(pack, this.records.submission(run), readable ? parent.id : undefined);
     if (observe) {
-      for (const { kind, durationMs } of trace.activities) {
+      for (const { kind, startEventId, endEventId, durationMs } of trace.activities) {
         void Promise.resolve()
-          .then(() => observe({ attemptId: run.id, kind, durationMs }))
+          .then(() => observe({ attemptId: run.id, kind, startEventId, endEventId, durationMs }))
           .catch(() => undefined);
       }
     }
