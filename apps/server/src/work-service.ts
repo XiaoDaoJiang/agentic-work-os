@@ -1,12 +1,21 @@
-import { validMaterialName, maxMaterialCount, maxMaterialBytes, exampleEdit } from './work-contract.js';
+import {
+  validMaterialName,
+  maxMaterialCount,
+  maxMaterialBytes,
+  exampleEdit,
+  isTextSource,
+} from './work-contract.js';
 import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
+import { textSha256 } from './work-output.js';
 import { projectHandoff } from './work-handoff.js';
 import { projectWorkTrace, type TraceObserver } from './work-trace.js';
 import type { Store } from './store.js';
 import { WorkOrganization, workDirectories } from './work-organization.js';
 import { WorkPractices } from './work-practices.js';
 import type {
+  TextMaterial,
+  TextSource,
   WorkAction,
   WorkAttempt,
   WorkChange,
@@ -50,6 +59,12 @@ const packagePattern = /^[a-f0-9]{64}$/;
 const graphemes = new Intl.Segmenter();
 const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message);
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
+const sourceUnavailable = () =>
+  new ApiError(
+    409,
+    'TEXT_SOURCE_UNAVAILABLE',
+    '无法核对原稿的项目、版本或使用权限。请重新选用或移除这份材料。',
+  );
 const unavailable = (message = '当前无法进行此操作，请刷新后查看可用操作') =>
   new ApiError(409, 'WORK_ACTION_UNAVAILABLE', message);
 type WorkRecord = { task: WorkTask; runs: WorkRun[]; latest: WorkRun; run: WorkRun };
@@ -143,6 +158,13 @@ function practiceRef(practiceId: unknown) {
   if (practiceId === undefined) return {};
   if (typeof practiceId !== 'string' || !requestPattern.test(practiceId)) throw invalid('请选择有效的做法。');
   return { practiceId };
+}
+
+function textReference(raw: unknown) {
+  if (raw === undefined) return {};
+  if (!isTextSource(raw)) throw invalid('请选择有效的文字材料。');
+  const { workId, attemptId, project, sha256, packageHash } = raw;
+  return { textSource: { workId, attemptId, project, sha256, ...(packageHash ? { packageHash } : {}) } };
 }
 
 function parseRevision(value: Record<string, unknown>) {
@@ -288,7 +310,9 @@ export class WorkService {
             ? `这次未能完成。请检查本机 ${attempt.driverName} 的连接和登录状态，或调整要求后再试。`
             : '这次未能完成。请检查本机执行环境，或调整要求后再试。';
     }
+    const textMaterial = this.material(run);
     return {
+      ...(textMaterial ? { textMaterial } : {}),
       work: this.summary(work.task, latest),
       ...(view.actions.includes('revise')
         ? { nextRequirements: nextRequirements(work.task.goal, run.input_snapshot.task.work!) }
@@ -308,6 +332,77 @@ export class WorkService {
     return projectHandoff(run, history, this.records.handoffTimes(run), result);
   }
 
+  private origin(source: TextSource, targetId?: string) {
+    try {
+      if (targetId && (source.workId === targetId || this.organization.project(targetId) !== source.project))
+        return;
+      if (this.organization.project(source.workId) !== source.project) return;
+      const work = this.load(source.workId, source.attemptId);
+      if (this.execution.canRead(work.run)) return work;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  }
+
+  textSource(workId: string, attemptId: string) {
+    const work = this.load(workId, attemptId);
+    if (!this.execution.canRead(work.run)) throw sourceUnavailable();
+    const { result, actions, packageHash } = this.view(work);
+    if (!result?.summary.trim() || !actions.includes('download')) throw sourceUnavailable();
+    return {
+      workId,
+      attemptId,
+      project: this.organization.project(workId),
+      sha256: textSha256(result.summary),
+      ...(packageHash ? { packageHash } : {}),
+      version: work.runs.indexOf(work.run) + 1,
+    };
+  }
+
+  private material(run: WorkRun, metadataOnly = false): TextMaterial | undefined {
+    const selected = this.records.textSource(run);
+    if (!selected) return;
+    const delivery = this.records.textDelivery(run, selected);
+    if (!this.execution.canRead(run)) return { delivery };
+    const work = this.origin(selected, run.task_id);
+    if (!work) return { delivery };
+    const origin = work.run;
+    if (origin.execution_mode === 'real') {
+      if (
+        origin.decision !== 'accept' ||
+        origin.state !== 'completed' ||
+        origin.decidedHash !== selected.packageHash ||
+        !this.execution.canAct(origin, true) ||
+        this.store.resourceLock() ||
+        this.store.activeRun()
+      )
+        return { delivery };
+    } else if (origin.state !== 'succeeded' || selected.packageHash) return { delivery };
+    if (!this.records.hasTextResult(origin)) return { delivery };
+    if (!metadataOnly && !this.readText(work, selected)) return { delivery };
+    return { delivery, source: { ...selected, version: work.runs.indexOf(origin) + 1 } };
+  }
+
+  private readText(work: WorkRecord, source: TextSource, startingRunId?: string) {
+    const view = this.view(work, startingRunId);
+    const summary = view.result?.summary;
+    if (
+      !view.actions.includes('download') ||
+      view.packageHash !== (source.packageHash ?? null) ||
+      !summary?.trim() ||
+      textSha256(summary) !== source.sha256
+    )
+      return;
+    return { summary, verify: view.verifyDelivery };
+  }
+
+  private checkText(source: TextSource, startingRunId?: string, targetId?: string) {
+    const work = this.origin(source, targetId);
+    const text = work && this.readText(work, source, startingRunId);
+    if (!text) throw sourceUnavailable();
+    return text;
+  }
+
   trace(id: string, runId?: string, observe?: TraceObserver) {
     const work = this.load(id, runId);
     const { run, runs } = work;
@@ -316,6 +411,15 @@ export class WorkService {
     const parent = runs.find((item) => item.id === pack.snapshot.parentRunId);
     const readable = parent && runs.indexOf(parent) < runs.indexOf(run) && this.execution.canRead(parent);
     const trace = projectWorkTrace(pack, this.records.submission(run), readable ? parent.id : undefined);
+    const textMaterial = this.material(run, true);
+    if (textMaterial) {
+      trace.textMaterial = textMaterial;
+      const started = trace.events.find((event) => event.kind === 'attempt.started');
+      if (textMaterial.source && started) {
+        const { workId, attemptId } = textMaterial.source;
+        trace.links.push({ kind: 'selectedFrom', eventId: started.id, workId, attemptId });
+      } else trace.unavailable++;
+    }
     if (observe) {
       for (const { kind, startEventId, endEventId, durationMs } of trace.activities) {
         void Promise.resolve()
@@ -348,6 +452,7 @@ export class WorkService {
       'instruction',
       'requestId',
       'exampleId',
+      'textSource',
       'materials',
       'practiceId',
       'directories',
@@ -367,6 +472,7 @@ export class WorkService {
       instruction: text,
       requestId: requestId(value.requestId),
       ...(example ? { exampleId: example.id } : {}),
+      ...textReference(value.textSource),
       ...readMaterials(value.materials),
       ...practiceRef(value.practiceId),
     };
@@ -379,18 +485,48 @@ export class WorkService {
         const replay = this.records.replayRun(request);
         if (replay) return this.detail(request.task_id, replay);
       }
+      const source = input.textSource;
       const practice = input.practiceId ? this.practices.resolve(input.practiceId, input.mode) : undefined;
+      if (source && practice && practice.project !== source.project) throw sourceUnavailable();
       this.execution.assertStart(input.mode);
+      if (source?.packageHash) {
+        await this.checkText(source).verify();
+        if (practice) this.practices.resolve(practice.id, input.mode);
+        this.execution.assertStart(input.mode);
+      }
+      const summary = source && this.checkText(source).summary;
       if (!request) {
-        const { requestId, directories, materials: _materials, practiceId: _practiceId, ...work } = input;
+        const {
+          requestId,
+          directories,
+          materials: _materials,
+          practiceId: _practiceId,
+          textSource,
+          ...work
+        } = input;
         request = this.records.create(
           requestId,
           { ...work, ...(practice ? { practice } : {}) },
           payload,
           directories,
+          textSource?.project,
         );
       }
-      const started = await this.execution.start(this.store.getTask(request.task_id), request);
+      const taskId = request.task_id;
+      const started = await this.execution.start(
+        this.store.getTask(taskId),
+        request,
+        [],
+        source && summary
+          ? {
+              summary,
+              verify: (id) => {
+                this.execution.assertAuthority(input.mode);
+                this.checkText(source, id, taskId);
+              },
+            }
+          : undefined,
+      );
       return this.detail(started.task_id, started.id);
     });
   }
@@ -555,7 +691,7 @@ export class WorkService {
     };
   }
 
-  private view({ task, run, latest }: WorkRecord) {
+  private view({ task, run, latest }: WorkRecord, startingRunId?: string) {
     const attempt = this.attempt(run);
     const version = this.execution.inspect(run);
     const lock = this.store.resourceLock();
@@ -568,8 +704,8 @@ export class WorkService {
       latestId: latest.id,
       state: attempt.state,
       archived: !!task.archivedAt,
-      active,
-      locked: !!lock,
+      active: active && active.id !== startingRunId ? active : null,
+      locked: !!lock && lock.run_id !== startingRunId,
     });
     const realAccess = this.execution.canAct(run, requiresAccess);
     return {

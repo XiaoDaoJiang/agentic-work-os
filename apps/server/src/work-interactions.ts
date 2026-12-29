@@ -30,6 +30,7 @@ type Outcome = 'answered' | 'denied' | 'withdrawn' | 'expired';
 type Fact = Pick<WorkInteraction, 'id' | 'kind' | 'blocking'> & { at: string; outcome?: Outcome };
 type Entry = { prompt: WorkInteraction; reply?: WorkReply };
 type Session = {
+  confirmText?: (proof: string) => void;
   workId: string;
   runId: string;
   server?: Server;
@@ -76,10 +77,10 @@ export class WorkInteractions {
     ) => void,
   ) {}
 
-  async open(workId: string, runId: string, channel: string) {
+  async open(workId: string, runId: string, channel: string, confirmText?: (proof: string) => void) {
     if (this.active) throw new Error('Interaction channel busy');
     const server = createServer();
-    const session: Session = { workId, runId, entries: new Map() };
+    const session: Session = { workId, runId, confirmText, entries: new Map() };
     this.active = session;
     server.once('connection', (socket) => {
       if (this.active !== session) {
@@ -118,6 +119,16 @@ export class WorkInteractions {
   }
 
   private receive(session: Session, raw: unknown) {
+    if (
+      this.active === session &&
+      raw &&
+      typeof raw === 'object' &&
+      'textReceipt' in raw &&
+      typeof raw.textReceipt === 'string'
+    ) {
+      session.confirmText?.(raw.textReceipt);
+      return;
+    }
     if (
       this.active !== session ||
       !raw ||

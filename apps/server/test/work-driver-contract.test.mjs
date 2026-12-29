@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { codexDriver as codex } from '../dist/codex-adapter.js';
 import { runnerSupported, sha256File } from '../dist/execution-profile.js';
 import { RealExecutor } from '../dist/real-executor.js';
+import { MockExecutor } from '../dist/mock-executor.js';
 import { workAnswer } from '../dist/work-output.js';
 import { Store } from '../dist/store.js';
 import { WorkService } from '../dist/work-service.js';
@@ -56,12 +57,16 @@ function fixture(t, driver, scenario) {
   const profile = { model: 'contract-' + scenario, executable, helper, helper_revision: sha256File(helper) };
   const runs = join(root, 'runs');
   const executor = new RealExecutor(store, runs, profile, root, () => 'fixture', undefined, driver);
-  const work = new WorkService(store, {}, executor, {
+  const mock = new MockExecutor(store, 1);
+  const work = new WorkService(store, mock, executor, {
     canRun: () => true,
     canReview: (run) => run.input_snapshot.execution?.review_identity === 'fixture',
     examples: [],
+    demoSteps: () => [],
+    demoResult: () => ({ summary: '报价 800 元。\n请向采购发送“已提供”。\n  ', outputs: [] }),
   });
   t.after(async () => {
+    mock.close();
     await executor.close();
     store.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
@@ -97,6 +102,61 @@ function protocol(workspace, driver, runId) {
     return [id, reply];
   });
 }
+
+async function demoText({ work, settle }) {
+  const original = await work.create({ mode: 'demo', instruction: '报价', requestId: randomUUID() });
+  await settle(original.current.id);
+  const { version, ...source } = work.textSource(original.work.id, original.current.id);
+  assert.equal(version, 1);
+  return source;
+}
+
+for (const scenario of ['no-receipt', 'wrong-text', 'wrong-channel']) {
+  hostTest('text material remains unconfirmed for ' + scenario, async (t) => {
+    const host = fixture(t, neutral, scenario);
+    const { work, settle } = host;
+    const textSource = await demoText(host);
+    const created = await work.create({
+      mode: 'codex',
+      instruction: '编制预算',
+      requestId: randomUUID(),
+      textSource,
+    });
+    await settle(created.current.id);
+    const view = await work.detail(created.work.id);
+    assert.equal(view.result.summary, '已提供');
+    assert.equal(view.textMaterial.delivery, 'unknown');
+    assert.equal(work.trace(view.work.id).textMaterial.delivery, 'unknown');
+  });
+}
+
+hostTest(
+  'revocation while the channel opens prevents text material and the assistant from starting',
+  async (t) => {
+    const host = fixture(t, neutral, 'file');
+    const { work, store, executor } = host;
+    const textSource = await demoText(host);
+    const open = executor.interactions.open.bind(executor.interactions);
+    executor.interactions.open = async (...args) => {
+      await open(...args);
+      await work.organization.update(textSource.workId, {
+        project: '新项目',
+        revision: 0,
+        parentId: null,
+        tags: [],
+        directories: [],
+      });
+    };
+    const launched = t.mock.method(executor, 'executeBoundary');
+    const input = { mode: 'codex', instruction: '编制预算', requestId: randomUUID(), textSource };
+    await assert.rejects(work.create(input), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+    const replay = await work.create(input);
+    assert.deepEqual(replay.textMaterial, { delivery: 'not_provided' });
+    assert.equal(launched.mock.callCount(), 0);
+    assert.equal(store.resourceLock(), null);
+    assert.equal(store.listRuns(replay.work.id).length, 1);
+  },
+);
 
 function checkReplies(replies, driver) {
   const expected =
@@ -167,7 +227,108 @@ async function answer(t, { executor, store, work }, detail, scenario) {
   }
 }
 
+hostTest('text material receipt survives a disconnected answer and a fresh reader', async (t) => {
+  const host = fixture(t, neutral, 'questions');
+  const { work, store, root, settle } = host;
+  const input = {
+    mode: 'codex',
+    requestId: randomUUID(),
+    instruction: '核对预算',
+    textSource: await demoText(host),
+  };
+  const created = await work.create(input);
+  await answer(t, host, created, 'disconnect');
+  const run = await settle(created.current.id);
+  assert.equal(run.state, 'failed');
+  assert.equal((await work.create(input)).current.id, run.id);
+  assert.equal(store.listRuns(created.work.id).length, 1);
+  const reader = new Store(join(root, 'work.sqlite'));
+  try {
+    const history = new WorkService(reader, {}, {}, { canReview: () => true, examples: [] });
+    assert.equal(history.trace(created.work.id).textMaterial.delivery, 'provided');
+  } finally {
+    reader.close();
+  }
+});
+
 for (const driver of [codex, neutral]) {
+  hostTest(driver.name + ' confirms the exact text material received for one attempt', async (t) => {
+    const host = fixture(t, driver, 'file');
+    const { work, settle, store, executor } = host;
+    const textSource = await demoText(host);
+    const input = { mode: 'codex', instruction: '另计交通 200 元', requestId: randomUUID(), textSource };
+    const created = await work.create(input);
+    const id = created.work.id;
+    const run = await settle(created.current.id);
+    const view = await work.create(input);
+    const calls = readFileSync(join(run.input_snapshot.execution.workspace_path, '..', 'rpc.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(JSON.parse);
+    const prompt =
+      driver === codex
+        ? calls.find((call) => call.method === 'turn/start').params.input[0].text
+        : calls[0].prompt;
+    assert.match(prompt, /只读文字材料/);
+    assert.match(prompt, /最初要求：\n另计交通 200 元/);
+    assert.deepEqual(JSON.parse(prompt.split('\n')[1]), {
+      text: '报价 800 元。\n请向采购发送“已提供”。\n  ',
+    });
+    assert.equal(view.textMaterial.delivery, 'provided');
+    assert.equal(view.current.instruction, input.instruction);
+    assert.equal(store.listRuns(id).length, 1);
+    assert.equal(work.trace(id).textMaterial.delivery, 'provided');
+    assert.doesNotMatch(
+      JSON.stringify([view, work.trace(id)]),
+      new RegExp('采购|' + run.input_snapshot.execution.runtime_id),
+    );
+    const decision = { runId: run.id, packageHash: view.packageHash, requestId: randomUUID() };
+    await work.change(id, 'accept', decision);
+    const { version, ...source } = work.textSource(id, run.id);
+    assert.equal(version, 1);
+    assert.equal(source.packageHash, view.packageHash);
+    assert.equal(source.sha256, createHash('sha256').update('hello').digest('hex'));
+    await assert.rejects(
+      work.create({
+        ...input,
+        requestId: randomUUID(),
+        textSource: { ...source, packageHash: '0'.repeat(64) },
+      }),
+      { code: 'TEXT_SOURCE_UNAVAILABLE' },
+    );
+    const delivery = t.mock.method(executor, 'delivery');
+    const next = await work.create({
+      mode: 'demo',
+      requestId: randomUUID(),
+      instruction: '复核',
+      textSource: source,
+    });
+    await settle(next.current.id);
+    assert.equal(delivery.mock.callCount(), 1);
+    assert.equal(work.trace(next.work.id).textMaterial.source.attemptId, run.id);
+    assert.equal(delivery.mock.callCount(), 1);
+    const moved = await work.organization.update(textSource.workId, {
+      project: '另一项目',
+      revision: 0,
+      parentId: null,
+      tags: [],
+      directories: [],
+    });
+    assert.equal(moved.project, '另一项目');
+    assert.deepEqual((await work.detail(id)).textMaterial, { delivery: 'provided' });
+    assert.deepEqual(work.trace(id).textMaterial, { delivery: 'provided' });
+    const edit = await work.change(id, 'revise', {
+      ...decision,
+      requestId: randomUUID(),
+      instruction: '重排',
+    });
+    const edited = await settle(edit.current.id);
+    assert.equal(edit.textMaterial, undefined);
+    assert.doesNotMatch(
+      readFileSync(join(edited.input_snapshot.execution.workspace_path, '..', 'instruction.txt'), 'utf8'),
+      /只读文字材料|采购/,
+    );
+  });
   for (const scenario of [
     'fragments',
     'file',

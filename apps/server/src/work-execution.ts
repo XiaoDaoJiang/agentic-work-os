@@ -90,6 +90,12 @@ export class WorkExecution {
       : this.real.inspectWork(run);
     const { pkg } = output;
     const delivery: Delivery = demo ? 'preview' : deliveryState(output, run);
+    const verifyDelivery = async (cleanup = false) => {
+      if (!pkg) throw new ApiError(409, 'PACKAGE_MISMATCH', '无法核对交付成果。');
+      const sent = await this.real.delivery(run.id, cleanup);
+      if (sent.package.sha256 !== pkg.sha256 || sent.package.id !== pkg.id)
+        throw new ApiError(409, 'PACKAGE_MISMATCH', '交付成果版本已变化，请刷新后重试');
+    };
     const apply = async (action: WorkAction, request: WorkRequest, note = '') => {
       if (action === 'cancel') {
         if (demo) this.mock.cancel(run.id);
@@ -100,10 +106,7 @@ export class WorkExecution {
       if (!pkg)
         throw new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
       if (action === 'download' || action === 'cleanup') {
-        const sent = await this.real.delivery(run.id, action === 'cleanup');
-        if (sent.package.sha256 !== pkg.sha256 || sent.package.id !== pkg.id)
-          throw new ApiError(409, 'PACKAGE_MISMATCH', '交付成果版本已变化，请刷新后重试');
-        return;
+        return verifyDelivery(action === 'cleanup');
       }
       await this.real.review(run.id, {
         request_id: request.operation_id,
@@ -121,6 +124,7 @@ export class WorkExecution {
       packageHash: pkg?.sha256 ?? null,
       cleaned: output.cleaned || (!demo && run.decision === 'accept' && this.records.cleaned(run.id)),
       apply,
+      verifyDelivery,
     };
   }
 
@@ -147,9 +151,13 @@ export class WorkExecution {
     }));
   }
 
-  assertStart(mode: WorkContext['mode']) {
+  assertAuthority(mode: WorkContext['mode']) {
     if (mode === 'codex' && (typeof this.options.canReview !== 'function' || !this.canRun()))
       throw disabled();
+  }
+
+  assertStart(mode: WorkContext['mode']) {
+    this.assertAuthority(mode);
     this.store.assertResourcesAvailable();
     const active = this.store.activeRun();
     if (active && blocksStart(active)) {
@@ -164,12 +172,23 @@ export class WorkExecution {
     if (mode === 'demo') this.mock.assertHealthy();
   }
 
-  async start(task: Task, request: WorkRequest, history: Run[] = []) {
+  async start(
+    task: Task,
+    request: WorkRequest,
+    history: Run[] = [],
+    text?: { summary: string; verify: (runId: string) => void },
+  ) {
     if (task.work!.mode === 'codex') {
-      const { run } = await this.real.start(task.id, request.operation_id, {
-        verify: true,
-        expected_task_revision: task.revision,
-      });
+      const { run } = await this.real.start(
+        task.id,
+        request.operation_id,
+        {
+          verify: true,
+          expected_task_revision: task.revision,
+        },
+        undefined,
+        text,
+      );
       this.records.complete(request);
       return run;
     }

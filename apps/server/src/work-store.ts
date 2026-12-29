@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { Store } from './store.js';
-import type { PracticeRating, WorkAction, WorkContext, WorkResult } from './work-contract.js';
+import {
+  isTextSource,
+  type TextMaterial,
+  type TextSource,
+  type PracticeRating,
+  type WorkAction,
+  type WorkContext,
+  type WorkResult,
+} from './work-contract.js';
+import { textProof } from './work-output.js';
 
 export interface WorkRequest {
   request_id: string;
@@ -75,6 +84,58 @@ export class WorkStore {
         ON w.task_id=r.task_id AND w.operation_id=r.request_id
         WHERE r.task_id=? AND r.id=? AND w.action IN ('create','revise')`)
       .get(run.task_id, run.id)?.request_id as string | undefined;
+  }
+
+  textSource(run: Run) {
+    const value = this.store.db
+      .prepare(`SELECT json_extract(w.input_json, '$.textSource') AS source
+      FROM work_requests w JOIN runs r ON r.request_id=w.operation_id AND r.task_id=w.task_id
+      WHERE r.id=? AND w.action='create' AND json_type(w.input_json,'$.textSource')='object'`)
+      .get(run.id)?.source;
+    if (typeof value !== 'string') return;
+    const source: unknown = JSON.parse(value);
+    if (isTextSource(source)) return source;
+  }
+
+  hasTextResult(run: WorkRun) {
+    if (run.execution_mode === 'mock')
+      return !!this.store.db
+        .prepare(`SELECT 1 FROM runs r JOIN work_requests w ON r.request_id=w.operation_id
+        WHERE r.id=? AND w.demo_result_json IS NOT NULL`)
+        .get(run.id);
+    return !!this.store.db
+      .prepare(`SELECT 1 FROM artifacts a JOIN verification_results v ON v.run_id=a.run_id
+      WHERE a.run_id=? AND a.type='change_package' AND a.id=? AND a.sha256=?
+      AND json_extract(v.result_json, '$.version_match')='match'`)
+      .get(run.id, run.decidedPackageId, run.decidedHash);
+  }
+
+  confirmText(run: Run, proof: string) {
+    const source = this.textSource(run);
+    const channel = run.input_snapshot.execution?.runtime_id;
+    if (!source || !channel || proof !== textProof(channel, source.sha256)) return;
+    this.store.db
+      .prepare(`INSERT INTO events(run_id,sequence,type,payload_json)
+      SELECT ?,COALESCE(MAX(sequence),0)+1,'material.received',? FROM events WHERE run_id=?
+      HAVING count(*) FILTER (WHERE type='material.received')=0`)
+      .run(run.id, JSON.stringify({ attemptId: run.id, proof }), run.id);
+  }
+
+  textDelivery(run: WorkRun, source: TextSource): TextMaterial['delivery'] {
+    if (
+      run.execution_mode === 'mock' ||
+      run.terminal_reason === 'text_source_unavailable' ||
+      run.terminal_reason === 'preparation_resources_unknown'
+    )
+      return 'not_provided';
+    const channel = run.input_snapshot.execution?.runtime_id;
+    const received =
+      channel &&
+      this.store.db
+        .prepare(`SELECT 1 FROM events WHERE run_id=? AND type='material.received'
+      AND json_extract(payload_json,'$.attemptId')=? AND json_extract(payload_json,'$.proof')=?`)
+        .get(run.id, run.id, textProof(channel, source.sha256));
+    return received ? 'provided' : 'unknown';
   }
 
   handoffTimes(run: WorkRun) {
@@ -156,14 +217,20 @@ export class WorkStore {
       ) as unknown as WorkRequest;
   }
 
-  create(id: string, work: WorkContext, input: string, directories: string[] = []) {
+  create(
+    id: string,
+    work: WorkContext,
+    input: string,
+    directories: string[] = [],
+    project = work.practice?.project ?? '',
+  ) {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
       this.store.insertTask(taskId, { goal: work.instruction, work });
-      if (work.practice?.project || directories.length)
+      if (project || directories.length)
         this.store.db
           .prepare("INSERT INTO work_organization VALUES (?,NULL,?,'[]',?,1)")
-          .run(taskId, work.practice?.project ?? '', JSON.stringify(directories));
+          .run(taskId, project, JSON.stringify(directories));
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }

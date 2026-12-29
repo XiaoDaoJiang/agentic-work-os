@@ -41,6 +41,43 @@ export interface WorkResult {
   outputs: { name: string; mimeType: string; base64: string }[];
 }
 
+export interface TextSource {
+  workId: string;
+  attemptId: string;
+  project: string;
+  sha256: string;
+  packageHash?: string;
+}
+
+export interface TextMaterial {
+  source?: TextVersion;
+  delivery: 'not_provided' | 'provided' | 'unknown';
+}
+
+export type TextVersion = TextSource & { version: number };
+
+export function isTextSource(value: unknown): value is TextSource {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const { workId, attemptId, project, sha256, packageHash } = value as Record<string, unknown>;
+  const id = /^[A-Za-z0-9_-]{8,100}$/;
+  const hash = /^[a-f0-9]{64}$/;
+  return (
+    Object.keys(value).every((key) =>
+      ['workId', 'attemptId', 'project', 'sha256', 'packageHash'].includes(key),
+    ) &&
+    typeof workId === 'string' &&
+    id.test(workId) &&
+    typeof attemptId === 'string' &&
+    id.test(attemptId) &&
+    typeof project === 'string' &&
+    project === project.trim() &&
+    !project.includes('\0') &&
+    typeof sha256 === 'string' &&
+    hash.test(sha256) &&
+    (packageHash === undefined || (typeof packageHash === 'string' && hash.test(packageHash)))
+  );
+}
+
 export interface WorkSummary {
   id: string;
   driverName?: string | null;
@@ -165,7 +202,12 @@ export interface Handoff {
 export type WorkTraceLink =
   | { kind: 'requestedBy'; eventId: string; requestId: string }
   | { kind: 'replyTo'; eventId: string; targetEventId: string }
-  | { kind: 'decisionOn' | 'revisedFrom'; eventId: string; workId: string; attemptId: string };
+  | {
+      kind: 'decisionOn' | 'revisedFrom' | 'selectedFrom';
+      eventId: string;
+      workId: string;
+      attemptId: string;
+    };
 
 export interface WorkActivity {
   kind: 'demo' | 'execution' | 'review' | 'question' | 'permission';
@@ -175,6 +217,7 @@ export interface WorkActivity {
 }
 
 export interface WorkTrace {
+  textMaterial?: TextMaterial;
   workId: string;
   attemptId: string;
   events: HandoffFact[];
@@ -197,6 +240,7 @@ export type HandoffReply =
   | { status: 'invalid_query' | 'invalid_pack' | 'unbound' | 'unavailable' };
 
 export interface WorkDetail {
+  textMaterial?: TextMaterial;
   interactions?: WorkInteractionsView;
   work: WorkSummary;
   nextRequirements?: string;
@@ -234,6 +278,7 @@ export interface WorkInteractionsView {
 }
 
 export interface WorkInput {
+  textSource?: TextSource;
   directories?: string[];
   practiceId?: string;
   mode: WorkMode;

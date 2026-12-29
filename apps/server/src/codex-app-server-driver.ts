@@ -5,6 +5,7 @@ import { streamText } from 'ai';
 import { createCodexAppServer } from 'ai-sdk-provider-codex-cli';
 import { codexInvocation, promptHash } from './codex-adapter.js';
 import { codexQuestions } from './codex-questions.js';
+import { receivedText } from './work-output.js';
 
 async function emit(value: unknown) {
   if (!process.stdout.write(JSON.stringify(value) + '\n')) await once(process.stdout, 'drain');
@@ -22,6 +23,7 @@ async function main() {
   const abort=new AbortController();
   const rejectProtocol = () => { protocolWarning = true; process.exitCode = 1; abort.abort(); };
   const questions=await codexQuestions(input.interactionId,abort);
+  const receipt = fromFile && input.interactionId && receivedText(prompt, input.interactionId);
   const provider = createCodexAppServer({ defaultSettings: {
     codexPath: input.executable, cwd: input.cwd, threadMode: 'stateless',
     approvalPolicy: 'never', sandboxPolicy: 'workspace-write', autoApprove: false,
@@ -51,6 +53,7 @@ async function main() {
         }
         if (event.method === 'turn/started' || event.method === 'turn/completed') {
           const turn = event.params?.turn;
+          if (receipt && event.method === 'turn/started' && event.params?.threadId && turn?.id) questions.confirmText(receipt);
           await emit({ type: event.method.replace('/', '.'), thread_id: event.params?.threadId, turn_id: turn?.id, status: turn?.status });
           if (event.method === 'turn/completed') completed = turn?.status === 'completed';
         }

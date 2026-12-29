@@ -143,6 +143,54 @@ for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
   });
 }
 
+test('K3.1-2 text material checks delivery once and replay needs no new access or launch', async (t) => {
+  const f = fixture(t);
+  const origin = await f.work.create({ ...create(), instruction: '旧报价' });
+  const { id } = origin.work;
+  const attempt = origin.current.id;
+  await f.work.change(id, 'accept', target(origin));
+  const { version, ...textSource } = f.work.textSource(id, attempt);
+  const input = { ...create(), textSource };
+  f.drift = true;
+  await assert.rejects(f.work.create(input), { code: 'CHECK_FAILED' });
+  f.drift = false;
+  f.revoked = attempt;
+  const reads = f.reads;
+  await assert.rejects(f.work.create(input), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+  assert.equal(f.reads, reads);
+  assert.equal(f.starts, 1);
+  f.revoked = undefined;
+  f.cut = 'sealed';
+  await assert.rejects(f.work.create(input), lost);
+  f.reopen();
+  const budget = f.records.request(input.requestId).task_id;
+  const snapshot = () => [
+    f.starts,
+    f.reads,
+    f.deliveries,
+    f.store.db.prepare('SELECT total_changes() AS n').get().n,
+  ];
+  const before = snapshot();
+  assert.deepEqual(f.work.trace(budget).textMaterial, {
+    delivery: 'unknown',
+    source: { ...textSource, version },
+  });
+  assert.equal(f.work.list().works.length, 2);
+  assert.deepEqual(snapshot(), before);
+  f.unavailable.add(attempt);
+  assert.deepEqual((await f.work.detail(budget)).textMaterial, { delivery: 'unknown' });
+  f.revoked = attempt;
+  const recovered = await f.work.create(input);
+  assert.equal(recovered.work.id, budget);
+  assert.deepEqual(recovered.textMaterial, { delivery: 'unknown' });
+  assert.doesNotMatch(
+    JSON.stringify(f.work.trace(budget)),
+    new RegExp([id, attempt, textSource.sha256, '旧报价'].join('|')),
+  );
+  assert.equal(f.starts, 2);
+  assert.equal(f.deliveries, 2);
+});
+
 test('K3.1-1 reading the original submission, draft and decision rechecks access without opening results', async (t) => {
   const f = fixture(t);
   const input = create();

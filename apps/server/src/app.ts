@@ -204,6 +204,9 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (workMatch?.[2] === 'source' && method === 'GET') {
+      send(res, 200, works.textSource(workMatch[1]!, url.searchParams.get('runId') ?? '')); return;
+    }
     if (workMatch?.[2] === 'trace' && method === 'GET') {
       const attempts = url.searchParams.getAll('runId');
       if (attempts.length !== url.searchParams.size || attempts.length > 1 || attempts[0] === '')

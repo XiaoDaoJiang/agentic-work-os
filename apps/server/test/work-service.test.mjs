@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,6 +138,119 @@ test('W1 W2 identical goals are separate work unless the original request is rep
   assert.notEqual(second.current.id, first.current.id);
   assert.equal((await work.create(input)).current.id, first.current.id);
   assert.equal(work.list().works.length, 2);
+});
+
+test('text material retains the selected work, version and submission across retries and reopening', async (t) => {
+  const { reopen } = fixture(t);
+  let { work, store } = reopen();
+  const quote = async () => {
+    const first = await work.create({
+      mode: 'demo',
+      instruction: '场租 800 元。请通知采购。',
+      requestId: randomUUID(),
+    });
+    const { result } = await settled(work, first.work.id);
+    return {
+      workId: first.work.id,
+      attemptId: first.current.id,
+      project: '',
+      sha256: createHash('sha256').update(result.summary).digest('hex'),
+    };
+  };
+  const a = await quote();
+  const b = await quote();
+  assert.equal(a.sha256, b.sha256);
+  await work.change(b.workId, 'revise', change({ id: b.attemptId }, { instruction: '改为 950 元' }));
+  await settled(work, b.workId);
+  const data = { mode: 'demo', requestId: randomUUID(), instruction: '另计交通', textSource: b };
+  const [first, replay] = await Promise.all([work.create(data), work.create(data)]);
+  const id = first.work.id;
+  assert.equal(first.current.id, replay.current.id);
+  await settled(work, id);
+  ({ work, store } = reopen());
+  const history = await work.create(data);
+  assert.equal(history.current.id, first.current.id);
+  assert.equal(history.current.instruction, data.instruction);
+  assert.equal(history.result.summary, data.instruction);
+  assert.deepEqual(history.textMaterial, { delivery: 'not_provided', source: { ...b, version: 1 } });
+  assert.equal(store.listRuns(id).length, 1);
+  await assert.rejects(work.create({ ...data, textSource: a }), { code: 'IDEMPOTENCY_CONFLICT' });
+  const body = t.mock.method(WorkStore.prototype, 'demoResult');
+  const trace = work.trace(id);
+  assert.deepEqual(trace.textMaterial, history.textMaterial);
+  assert.deepEqual(
+    trace.links.map((link) => link.kind),
+    ['requestedBy', 'selectedFrom'],
+  );
+  assert.equal(trace.links[0].requestId, data.requestId);
+  assert.equal(trace.links[1].workId, b.workId);
+  assert.equal(trace.links[1].attemptId, b.attemptId);
+  assert.equal(body.mock.callCount(), 0);
+  assert.doesNotMatch(JSON.stringify(await work.handoff(id, first.current.id)), new RegExp(b.workId));
+  await work.organization.update(b.workId, {
+    project: '其他项目',
+    revision: 0,
+    parentId: null,
+    tags: [],
+    directories: [],
+  });
+  const hidden = await work.create(data);
+  assert.deepEqual(hidden.textMaterial, { delivery: 'not_provided' });
+  const redacted = work.trace(id);
+  assert.equal(redacted.unavailable, 1);
+  assert.doesNotMatch(
+    JSON.stringify([hidden, redacted]),
+    new RegExp([b.workId, b.attemptId, b.sha256, '采购'].join('|')),
+  );
+  assert.equal(store.listRuns(id).length, 1);
+  const next = await work.change(id, 'revise', change(first.current, { instruction: '核对交通' }));
+  assert.equal(next.textMaterial, undefined);
+  assert.equal(work.trace(id).textMaterial, undefined);
+  assert.equal((await work.detail(id, first.current.id)).textMaterial.delivery, 'not_provided');
+});
+
+test('text material refuses a forged source, wrong project or edited content before starting', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  const { work: origin, current } = await work.create({
+    mode: 'demo',
+    requestId: randomUUID(),
+    instruction: '原报价',
+  });
+  const first = await settled(work, origin.id);
+  const source = {
+    workId: origin.id,
+    attemptId: current.id,
+    project: '',
+    sha256: createHash('sha256').update('原报价').digest('hex'),
+  };
+  assert.equal(first.textMaterial, undefined);
+  const create = (extra) =>
+    work.create({
+      mode: 'demo',
+      requestId: randomUUID(),
+      instruction: '另计交通',
+      textSource: { ...source, ...extra },
+    });
+  for (const extra of [{ summary: '新报价' }, { version: 2 }, { delivery: 'provided' }, { sha256: '' }])
+    await assert.rejects(create(extra), { code: 'INVALID_INPUT' });
+  for (const extra of [
+    { workId: randomUUID() },
+    { attemptId: randomUUID() },
+    { project: '读书会' },
+    { sha256: '0'.repeat(64) },
+  ])
+    await assert.rejects(create(extra), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+  await work.organization.update(origin.id, {
+    project: '读书会',
+    revision: 0,
+    parentId: null,
+    tags: [],
+    directories: [],
+  });
+  await assert.rejects(create({}), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+  assert.equal(store.listRuns().length, 1);
+  const selected = await create({ project: '读书会' });
+  assert.equal(work.organization.get(selected.work.id).project, '读书会');
 });
 
 test('W4 W7 empty or malformed saved results cannot be accepted, downloaded or reused', async (t) => {

@@ -124,6 +124,9 @@ export async function codexQuestions(channel: string | undefined, abort: AbortCo
   };
   return {
     handlers,
+    confirmText(textReceipt: string) {
+      socket?.write(JSON.stringify({ textReceipt }) + '\n');
+    },
     resolved(params: unknown) {
       if (!object(params)) return;
       const address = key(params.threadId, params.requestId);
