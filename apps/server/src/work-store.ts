@@ -3,7 +3,7 @@ import { ApiError, type Run, type Task } from './contracts.js';
 import type { Store } from './store.js';
 import {
   isTextSource,
-  type TextMaterial,
+  type TextReceipt,
   type TextSource,
   type PracticeRating,
   type WorkAction,
@@ -121,21 +121,37 @@ export class WorkStore {
       .run(run.id, JSON.stringify({ attemptId: run.id, proof, at: new Date().toISOString() }), run.id);
   }
 
-  textDelivery(run: WorkRun, source: TextSource): TextMaterial['delivery'] {
+  textDelivery(
+    run: WorkRun,
+    source: TextSource,
+  ):
+    | { delivery: 'not_provided' | 'unknown'; textReceipt?: never }
+    | { delivery: 'provided'; textReceipt: TextReceipt } {
     if (
       run.execution_mode === 'mock' ||
       run.terminal_reason === 'text_source_unavailable' ||
       run.terminal_reason === 'preparation_resources_unknown'
     )
-      return 'not_provided';
+      return { delivery: 'not_provided' };
     const channel = run.input_snapshot.execution?.runtime_id;
     const received =
       channel &&
       this.store.db
-        .prepare(`SELECT 1 FROM events WHERE run_id=? AND type='material.received'
-      AND json_extract(payload_json,'$.attemptId')=? AND json_extract(payload_json,'$.proof')=?`)
+        .prepare(`SELECT sequence, json_extract(payload_json,'$.at') AS at
+      FROM events WHERE run_id=? AND type='material.received'
+      AND json_extract(payload_json,'$.attemptId')=? AND json_extract(payload_json,'$.proof')=?
+      ORDER BY sequence LIMIT 1`)
         .get(run.id, run.id, textProof(channel, source.sha256));
-    return received ? 'provided' : 'unknown';
+    if (!received) return { delivery: 'unknown' };
+    const { sequence, at } = received;
+    return {
+      delivery: 'provided',
+      textReceipt: {
+        id: run.id + '_material_' + sequence,
+        kind: 'material.received',
+        at: typeof at === 'string' && new Date(at).toJSON() === at ? at : null,
+      },
+    };
   }
 
   handoffTimes(run: WorkRun) {

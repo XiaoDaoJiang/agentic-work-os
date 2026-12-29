@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ApiError } from '../dist/contracts.js';
 import { Store } from '../dist/store.js';
+import { textProof } from '../dist/work-output.js';
 import { WorkService } from '../dist/work-service.js';
 import { WorkStore } from '../dist/work-store.js';
 
@@ -41,7 +42,7 @@ function fixture(t) {
         const { run } = store.startRealRun(
           id,
           key,
-          { review_identity: 'fixture' },
+          { review_identity: 'fixture', runtime_id: f.channel },
           selection.expected_task_revision,
           selection,
         );
@@ -190,6 +191,37 @@ test('K3.1-2 text material checks delivery once and replay needs no new access o
   assert.equal(f.starts, 2);
   assert.equal(f.deliveries, 2);
 });
+
+for (const at of [undefined, 'channel 1']) {
+  test('text material matches the receipt despite ' + (at ? 'invalid' : 'missing') + ' time', async (t) => {
+    const f = fixture(t);
+    const origin = await f.work.create(create());
+    await f.work.change(origin.work.id, 'accept', target(origin));
+    const { version: _version, ...textSource } = f.work.textSource(origin.work.id, origin.current.id);
+    const input = { ...create(), textSource };
+    f.channel = randomUUID();
+    f.cut = 'registered';
+    await assert.rejects(f.work.create(input), lost);
+    const id = f.records.request(input.requestId).task_id;
+    const [run] = f.store.listRuns(id);
+    const proof = textProof(f.channel, textSource.sha256);
+    const row = { attemptId: run.id, proof, at };
+    const insert = f.store.db.prepare(
+      "INSERT INTO events(run_id,sequence,type,payload_json) VALUES (?,?,'material.received',?)",
+    );
+    insert.run(run.id, 1, JSON.stringify({ ...row, attemptId: 'another-run' }));
+    insert.run(run.id, 2, JSON.stringify({ ...row, proof: 'wrong-proof' }));
+    const unconfirmed = f.work.trace(id);
+    assert.equal(unconfirmed.textMaterial.delivery, 'unknown');
+    assert.equal(unconfirmed.textReceipt, undefined);
+    insert.run(run.id, 3, JSON.stringify(row));
+    insert.run(run.id, 4, JSON.stringify({ ...row, at: '2026-01-01T00:00:00.000Z' }));
+    f.reopen();
+    const trace = f.work.trace(id);
+    assert.equal(trace.textMaterial.delivery, 'provided');
+    assert.deepEqual(trace.textReceipt, { id: run.id + '_material_3', kind: 'material.received', at: null });
+  });
+}
 
 test('K3.1-1 reading the original submission, draft and decision rechecks access without opening results', async (t) => {
   const f = fixture(t);

@@ -136,7 +136,9 @@ for (const scenario of ['no-receipt', 'wrong-text', 'wrong-channel', 'wrong-inst
     const view = await work.detail(created.work.id);
     assert.equal(view.result.summary, '已提供');
     assert.equal(view.textMaterial.delivery, 'unknown');
-    assert.equal(work.trace(view.work.id).textMaterial.delivery, 'unknown');
+    const trace = work.trace(view.work.id);
+    assert.equal(trace.textMaterial.delivery, 'unknown');
+    assert.equal(trace.textReceipt, undefined);
   });
 }
 
@@ -260,12 +262,23 @@ hostTest('text material receipt survives a disconnected answer and a fresh reade
   assert.equal(receipt.attemptId, run.id);
   assert.equal(new Date(receipt.at).toISOString(), receipt.at);
   assert.ok(!events[0].payload_json.includes(run.input_snapshot.execution.runtime_id));
+  const trace = work.trace(created.work.id);
+  assert.equal(trace.textMaterial.delivery, 'provided');
+  assert.deepEqual(trace.textReceipt, {
+    id: run.id + '_material_' + events[0].sequence,
+    kind: 'material.received',
+    at: receipt.at,
+  });
+  assert.deepEqual(trace.events, (await work.handoff(created.work.id, run.id)).trace);
+  assert.ok(!trace.events.some((event) => event.kind === 'material.received'));
   assert.equal((await work.create(input)).current.id, run.id);
   assert.equal(store.listRuns(created.work.id).length, 1);
   const reader = new Store(join(root, 'work.sqlite'));
   try {
     const history = new WorkService(reader, {}, {}, { canReview: () => true, examples: [] });
-    assert.equal(history.trace(created.work.id).textMaterial.delivery, 'provided');
+    const reopened = history.trace(created.work.id);
+    assert.equal(reopened.textMaterial.delivery, 'provided');
+    assert.deepEqual(reopened.textReceipt, trace.textReceipt);
     assert.deepEqual(receipts(reader.db), events);
   } finally {
     reader.close();
@@ -297,9 +310,12 @@ for (const driver of [codex, neutral]) {
     assert.equal(view.textMaterial.delivery, 'provided');
     assert.equal(view.current.instruction, input.instruction);
     assert.equal(store.listRuns(id).length, 1);
-    assert.equal(work.trace(id).textMaterial.delivery, 'provided');
+    const trace = work.trace(id);
+    assert.equal(trace.textMaterial.delivery, 'provided');
+    assert.equal(trace.textReceipt.kind, 'material.received');
+    assert.equal(view.textReceipt, undefined);
     assert.doesNotMatch(
-      JSON.stringify([view, work.trace(id)]),
+      JSON.stringify([view, trace]),
       new RegExp('采购|' + run.input_snapshot.execution.runtime_id),
     );
     const decision = { runId: run.id, packageHash: view.packageHash, requestId: randomUUID() };
@@ -325,7 +341,9 @@ for (const driver of [codex, neutral]) {
     });
     await settle(next.current.id);
     assert.equal(delivery.mock.callCount(), 1);
-    assert.equal(work.trace(next.work.id).textMaterial.source.attemptId, run.id);
+    const demo = work.trace(next.work.id);
+    assert.equal(demo.textMaterial.source.attemptId, run.id);
+    assert.equal(demo.textReceipt, undefined);
     assert.equal(delivery.mock.callCount(), 1);
     if (driver === neutral) {
       delivery.mock.resetCalls();
@@ -351,7 +369,13 @@ for (const driver of [codex, neutral]) {
     });
     assert.equal(moved.project, '另一项目');
     assert.deepEqual((await work.detail(id)).textMaterial, { delivery: 'provided' });
-    assert.deepEqual(work.trace(id).textMaterial, { delivery: 'provided' });
+    const hidden = work.trace(id);
+    assert.deepEqual(hidden.textMaterial, { delivery: 'provided' });
+    assert.deepEqual(hidden.textReceipt, trace.textReceipt);
+    assert.doesNotMatch(
+      JSON.stringify(hidden),
+      new RegExp([textSource.workId, textSource.attemptId, textSource.sha256, '采购'].join('|')),
+    );
     const edit = await work.change(id, 'revise', {
       ...decision,
       requestId: randomUUID(),

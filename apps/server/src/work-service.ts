@@ -26,6 +26,7 @@ import type {
   WorkResult,
   WorkSearchHits,
   WorkSummary,
+  WorkTrace,
 } from './work-contract.js';
 import {
   attemptState,
@@ -310,7 +311,7 @@ export class WorkService {
             ? `这次未能完成。请检查本机 ${attempt.driverName} 的连接和登录状态，或调整要求后再试。`
             : '这次未能完成。请检查本机执行环境，或调整要求后再试。';
     }
-    const textMaterial = this.material(run);
+    const { textMaterial } = this.material(run);
     return {
       ...(textMaterial ? { textMaterial } : {}),
       work: this.summary(work.task, latest),
@@ -359,13 +360,15 @@ export class WorkService {
     };
   }
 
-  private material(run: WorkRun, metadataOnly = false): TextMaterial | undefined {
+  private material(run: WorkRun, metadataOnly = false): Pick<WorkTrace, 'textMaterial' | 'textReceipt'> {
     const selected = this.records.textSource(run);
-    if (!selected) return;
-    const delivery = this.records.textDelivery(run, selected);
-    if (!this.execution.canRead(run)) return { delivery };
+    if (!selected) return {};
+    const { delivery, textReceipt } = this.records.textDelivery(run, selected);
+    const textMaterial: TextMaterial = { delivery };
+    const material = { textMaterial, textReceipt };
+    if (!this.execution.canRead(run)) return material;
     const work = this.origin(selected, run.task_id);
-    if (!work) return { delivery };
+    if (!work) return material;
     const origin = work.run;
     if (origin.execution_mode === 'real') {
       if (
@@ -376,11 +379,12 @@ export class WorkService {
         this.store.resourceLock() ||
         this.store.activeRun()
       )
-        return { delivery };
-    } else if (origin.state !== 'succeeded' || selected.packageHash) return { delivery };
-    if (!this.records.hasTextResult(origin)) return { delivery };
-    if (!metadataOnly && !this.readText(work, selected)) return { delivery };
-    return { delivery, source: { ...selected, version: work.runs.indexOf(origin) + 1 } };
+        return material;
+    } else if (origin.state !== 'succeeded' || selected.packageHash) return material;
+    if (!this.records.hasTextResult(origin)) return material;
+    if (!metadataOnly && !this.readText(work, selected)) return material;
+    textMaterial.source = { ...selected, version: work.runs.indexOf(origin) + 1 };
+    return material;
   }
 
   private readText(work: WorkRecord, source: TextSource, startingRunId?: string) {
@@ -411,7 +415,8 @@ export class WorkService {
     const parent = runs.find((item) => item.id === pack.snapshot.parentRunId);
     const readable = parent && runs.indexOf(parent) < runs.indexOf(run) && this.execution.canRead(parent);
     const trace = projectWorkTrace(pack, this.records.submission(run), readable ? parent.id : undefined);
-    const textMaterial = this.material(run, true);
+    const { textMaterial, textReceipt } = this.material(run, true);
+    if (textReceipt) trace.textReceipt = textReceipt;
     if (textMaterial) {
       trace.textMaterial = textMaterial;
       const started = trace.events.find((event) => event.kind === 'attempt.started');

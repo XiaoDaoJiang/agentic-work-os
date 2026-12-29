@@ -54,6 +54,12 @@ export interface TextMaterial {
   delivery: 'not_provided' | 'provided' | 'unknown';
 }
 
+export interface TextReceipt {
+  id: string;
+  kind: 'material.received';
+  at: string | null;
+}
+
 export type TextVersion = TextSource & { version: number };
 
 export function isTextSource(value: unknown): value is TextSource {
@@ -218,6 +224,7 @@ export interface WorkActivity {
 
 export interface WorkTrace {
   textMaterial?: TextMaterial;
+  textReceipt?: TextReceipt;
   workId: string;
   attemptId: string;
   events: HandoffFact[];
