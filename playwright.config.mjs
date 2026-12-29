@@ -1,6 +1,7 @@
 import { chromium, defineConfig } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { liveCases } from './tools/test-levels.mjs';
 
 const chrome = join(process.env.ProgramFiles ?? 'C:/Program Files', 'Google/Chrome/Application/chrome.exe');
 const executablePath =
@@ -11,6 +12,7 @@ const executablePath =
 
 export default defineConfig({
   testDir: 'tests/e2e',
+  testIgnore: [...new Set(Object.values(liveCases).map(({ file }) => '**/' + file))],
   timeout: 30000,
   workers: 1,
   retries: 0,

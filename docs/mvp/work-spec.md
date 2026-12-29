@@ -1,5 +1,7 @@
 # 普通工作可执行规格
 
+测试入口与真实模型使用条件见[测试分层与 Agent 验收](agent-testing.md)。
+
 | 场景 | 测试 |
 | --- | --- |
 | 成果封存与重放 | [封存](../../apps/server/test/artifact-store.test.mjs) · [版本采集](../../apps/server/test/git-result-tree.test.mjs) · [独立重放](../../apps/server/test/change-package-replay.test.mjs) · [验收完整性](../../apps/server/test/delivery-integrity-change-package.test.mjs) |

@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { offlineEnvironment } from './test-levels.mjs';
 import { fileURLToPath } from 'node:url';
 
 const suites = ['server', 'studio', 'engineering'];
@@ -34,6 +35,7 @@ function changes(base) {
     'apps',
     'tools',
     'tests/e2e',
+    '.node-version',
     'package.json',
     'package-lock.json',
     'playwright.config.mjs',
@@ -55,7 +57,11 @@ function changes(base) {
 }
 
 function run(...args) {
-  const child = spawnSync(process.execPath, args, { stdio: 'inherit', windowsHide: true });
+  const child = spawnSync(process.execPath, args, {
+    stdio: 'inherit',
+    windowsHide: true,
+    env: offlineEnvironment(),
+  });
   if (child.error) throw child.error;
   if (child.status !== 0) process.exit(child.status ?? 1);
 }
@@ -71,16 +77,16 @@ function check(args) {
   const all = args[0] === '--all';
   const { files, added } = all ? { files: [], added: [] } : changes(args[1] ?? 'HEAD');
   const selected = all ? suites : affectedChecks(files);
-  for (const name of ['WORKOS_G1_EVIDENCE', 'WORKOS_G2_EVIDENCE', 'WORKOS_TEST_LOCAL_CODEX'])
-    delete process.env[name];
   console.log('离线检查 · lint、格式、规则自测、类型', selected.join(' · '));
   run('--run', 'lint');
   run('--run', 'fmt:check');
   if (added.length) run('node_modules/oxfmt/bin/oxfmt', '--check', ...added);
   run('--run', 'test:quality');
+  run('--test', 'tools/test-levels.test.mjs');
   run('--run', 'typecheck');
   if (!selected.length) return;
   run('--run', 'build');
+  run('--test', 'tools/test-routing.test.mjs');
   if (selected.includes('server')) {
     run('tools/test-server.mjs');
     run('--run', 'test:runner');
@@ -94,5 +100,9 @@ function check(args) {
     );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+if (
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+)
   check(process.argv.slice(2));
