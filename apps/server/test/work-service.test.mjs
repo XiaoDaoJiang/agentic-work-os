@@ -449,10 +449,21 @@ test('W5 W7 revisions skip a damaged middle version and never replace its origin
   assert.equal((await settled(work, id)).result.summary, '换书会 / 增加雨天安排');
 });
 
+test('W3 missing review policy blocks a real start before reserving the request', async (t) => {
+  const start = t.mock.fn(() => assert.fail('real start without a review policy'));
+  const { work, store } = fixture(t, { canRun: () => true }, () => ({ start })).reopen();
+  const input = { mode: 'codex', instruction: '整理行程', requestId: randomUUID() };
+  await assert.rejects(work.create(input), { code: 'CAPABILITY_DISABLED' });
+  assert.equal(start.mock.callCount(), 0);
+  assert.equal(new WorkStore(store).request(input.requestId), undefined);
+  const demo = await work.create({ ...input, mode: 'demo' });
+  assert.equal((await settled(work, demo.work.id)).current.state, 'ready');
+});
+
 test('W2 W3 a safely failed preflight can retry the same request and locked history stays readable', async (t) => {
   let launches = 0;
   const canRun = t.mock.fn(() => true);
-  const { reopen } = fixture(t, { canRun }, (store) => ({
+  const { reopen } = fixture(t, { canRun, canReview: () => false }, (store) => ({
     inspectWork: () => ({ progress: [], result: null }),
     cancel: (id) => store.getRun(id),
     async start(id, requestId, selection) {
@@ -526,6 +537,7 @@ test('W2 W3 a safely failed preflight can retry the same request and locked hist
 test('W6 W7 W8 real review and delivery keep the same package across rejection, retry and visible history', async (t) => {
   let starts = 0;
   let executionOpen = true;
+  const canRun = t.mock.fn(() => executionOpen);
   let reviewOpen = true;
   let resultReadable = true;
   let deliverySafe = true;
@@ -536,7 +548,7 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   const { reopen } = fixture(
     t,
     {
-      canRun: () => executionOpen,
+      canRun,
       canReview: () => reviewOpen,
     },
     (store) => ({
@@ -625,7 +637,9 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
       packageHash: first.packageHash,
       ...(action === 'revise' ? { instruction: '再整理一次' } : {}),
     });
-    await assert.rejects(work.change(id, action, request), { code: 'WORK_ACTION_UNAVAILABLE' });
+    await assert.rejects(work.change(id, action, request), {
+      code: action === 'revise' ? 'CAPABILITY_DISABLED' : 'WORK_ACTION_UNAVAILABLE',
+    });
   }
   assert.equal(store.getReviewDecision(first.current.id), null);
   assert.equal(starts, 1);
@@ -728,6 +742,11 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   );
   const history = await work.detail(id, second.current.id);
   assert.equal(history.current.state, 'accepted');
+  const beforeReads = canRun.mock.callCount();
+  assert.equal((await work.detail(id)).current.id, third.current.id);
+  assert.deepEqual((await work.detail(id, second.current.id)).current, history.current);
+  await work.handoff(id, second.current.id);
+  assert.equal(canRun.mock.callCount() - beforeReads, 2);
   assert.deepEqual(history.progress, [{ label: '完成检查 3', status: 'complete' }]);
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
@@ -769,6 +788,21 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   reviewOpen = false;
   assert.equal((await work.detail(id, second.current.id)).result.summary, '按文件名排序');
   await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
+  for (const policy of [
+    { canRun: () => true },
+    { canRun: () => true, canReview: (run) => run.input_snapshot.execution.review_identity === 'other' },
+    { canRun: () => false, canReview: () => false },
+  ]) {
+    ({ work, store } = reopen(policy));
+    const saved = await work.detail(id, second.current.id);
+    assert.equal(saved.current.state, 'accepted');
+    assert.deepEqual(saved.actions, []);
+    await assert.rejects(work.handoff(id, second.current.id), { code: 'WORK_ACTION_UNAVAILABLE' });
+    await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
+    assert.equal(store.getReviewDecision(second.current.id).change_package_sha256, second.packageHash);
+  }
+  reviewOpen = true;
+  assert.equal((await reopen().work.change(id, 'download', download)).summary, '按文件名排序');
 });
 
 test('W1 W2 work materials reach only the selected attempt, without leaking into history', async (t) => {
@@ -779,7 +813,7 @@ test('W1 W2 work materials reach only the selected attempt, without leaking into
   };
   const input = { mode: 'codex', instruction: '阅读材料', materials: [original], requestId: randomUUID() };
   const received = [];
-  const { work, store } = fixture(t, { canRun: () => true }, (db) => ({
+  const { work, store } = fixture(t, { canRun: () => true, canReview: () => true }, (db) => ({
     async start(taskId, operationId) {
       received.push(new WorkStore(db).materials(taskId, operationId));
       throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture');

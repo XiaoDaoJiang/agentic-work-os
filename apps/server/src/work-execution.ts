@@ -132,7 +132,8 @@ export class WorkExecution {
   }
 
   assertStart(mode: WorkContext['mode']) {
-    if (mode === 'codex' && !this.options.canRun()) throw disabled();
+    if (mode === 'codex' && (typeof this.options.canReview !== 'function' || !this.options.canRun()))
+      throw disabled();
     this.store.assertResourcesAvailable();
     const active = this.store.activeRun();
     if (active && blocksStart(active)) {
