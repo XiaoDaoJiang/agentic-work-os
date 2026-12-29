@@ -25,6 +25,14 @@ const test = base.extend({
   },
 });
 
+async function moveWork(page, project) {
+  await page.getByRole('button', { name: '归属与关联' }).click();
+  await page.getByLabel('所属项目').fill(project);
+  await page.getByRole('button', { name: '保存归属' }).click();
+  await expect(page.getByText('已保存工作归属')).toBeVisible();
+  await page.keyboard.press('Escape');
+}
+
 test('text material requires joining its project and a lost reply cannot clear a different draft', async ({
   page,
 }) => {
@@ -37,14 +45,7 @@ test('text material requires joining its project and a lost reply cannot clear a
   await start.click();
   await expect(button('引用到新工作')).toBeEnabled();
   const origin = page.url();
-  const move = async (project) => {
-    await button('归属与关联').click();
-    await page.getByLabel('所属项目').fill(project);
-    await button('保存归属').click();
-    await expect(page.getByText('已保存工作归属')).toBeVisible();
-    await page.keyboard.press('Escape');
-  };
-  await move('读书会');
+  await moveWork(page, '读书会');
   await button('引用到新工作').click();
   const goal = '交通另计';
   await input.fill(goal);
@@ -72,7 +73,12 @@ test('text material requires joining its project and a lost reply cannot clear a
   await expect(join).toBeChecked();
   expect(posts[0].instruction).toBe(goal);
   expect(Object.keys(posts[0].textSource).sort()).toEqual(['attemptId', 'project', 'sha256', 'workId']);
+  const recovery = page.getByRole('region', { name: '未确认的提交' });
+  await expect(recovery).toContainText('与当前草稿是同一份文字材料');
+  await expect(recovery).not.toContainText(posts[0].requestId);
+  await expect(recovery).not.toContainText(quote);
   await button('移除').click();
+  await expect(recovery).toContainText('当前草稿未选文字材料');
   await retry.click();
   await expect(page).toHaveURL(new RegExp(created.work.id));
   const material = page.getByRole('group', { name: '本次文字材料' });
@@ -80,7 +86,7 @@ test('text material requires joining its project and a lost reply cannot clear a
   await expect(material).toContainText('尚未提供');
   expect(posts).toEqual([posts[0], posts[0]]);
   const budget = page.url();
-  await move('新项目');
+  await moveWork(page, '新项目');
   await expect(material).toContainText('无法查看原稿');
   await expect(material.getByRole('link')).toHaveCount(0);
   await home.click();
@@ -90,7 +96,7 @@ test('text material requires joining its project and a lost reply cannot clear a
   await button('引用到新工作').click();
   await expect(join).toBeVisible();
   await page.goto(origin);
-  await move('其他项目');
+  await moveWork(page, '其他项目');
   await home.click();
   await expect(input).toHaveValue(goal);
   await expect(page.getByRole('group', { name: '选用的文字材料' })).toContainText('无法查看原稿');
@@ -101,6 +107,57 @@ test('text material requires joining its project and a lost reply cannot clear a
   await expect(material).toContainText('尚未提供');
   await expect(material).not.toContainText(quote);
   await expect(material.getByRole('link')).toHaveCount(0);
+});
+
+test('draft and history links stop opening an original moved to another project in a different tab', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const title = '图书馆场地报价';
+  await page.locator('#instruction').fill(title);
+  await button('开始演示').click();
+  await button('继续修改').click();
+  await page.locator('#revision').fill('附上押金');
+  await button('开始修改（演示）').click();
+  await expect(page.getByRole('link', { name: /第 2 次/ })).toBeVisible();
+  const editor = await page.context().newPage();
+  await editor.goto(page.url());
+  await page.getByRole('link', { name: /第 1 次/ }).click();
+  await expect(page.getByRole('link', { name: '查看最新版本' })).toBeVisible();
+  const original = page.url();
+  await button('引用到新工作').click();
+  await page.locator('#instruction').fill('计算交通费');
+  await button('开始演示').click();
+  const history = page.getByRole('group', { name: '本次文字材料' });
+  const link = history.getByRole('link', { name: '查看原稿' });
+  await expect(link).toBeVisible();
+  const budget = page.url();
+  await link.press('Enter');
+  await expect(page).toHaveURL(original);
+  await page.goBack();
+  await expect(link).toBeVisible();
+
+  const draft = await page.context().newPage();
+  await draft.goto(original);
+  await draft.getByRole('button', { name: '引用到新工作' }).click();
+  await draft.locator('#instruction').fill('待核对的预算');
+  const selected = draft.getByRole('group', { name: '选用的文字材料' });
+  await expect(selected).toContainText(title);
+  await moveWork(editor, '另一个项目');
+  await link.press('Enter');
+  await expect(history).toContainText('无法查看原稿');
+  await expect(history).toContainText('尚未提供');
+  await expect(history).not.toContainText(title);
+  await expect(link).toHaveCount(0);
+  await expect(page).toHaveURL(budget);
+  await selected.getByRole('link', { name: '查看原稿' }).click({ button: 'middle' });
+  await expect(selected).toContainText('无法查看原稿');
+  await expect(selected).not.toContainText(title);
+  await expect(draft.locator('#instruction')).toHaveValue('待核对的预算');
+  await expect(draft.getByRole('button', { name: '开始演示' })).toBeDisabled();
+  expect(page.context().pages()).toHaveLength(3);
+  await draft.close();
+  await editor.close();
 });
 
 for (const colorScheme of ['light', 'dark']) {

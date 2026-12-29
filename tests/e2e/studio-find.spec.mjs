@@ -432,7 +432,9 @@ for (const width of [1280, 1440]) {
     await expect(input).toHaveValue(previous);
     const material = page.getByRole('group', { name: '选用的文字材料' });
     await expect(material).toContainText('第 1 次');
-    await expect(material.getByRole('link', { name: '查看原稿' })).toHaveAttribute('href', /runId=/);
+    const original = material.getByRole('link', { name: '查看原稿' });
+    await expect(original).toBeVisible();
+    await expect(original).not.toHaveAttribute('href', /work=/);
     expect(posts).toHaveLength(1);
     expect(posts[0]).toMatch(/\/download$/);
     await page.reload();
