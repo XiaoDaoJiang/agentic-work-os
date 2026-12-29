@@ -940,6 +940,14 @@ kbd {
   flex-shrink: 0;
   padding-block: 5px;
 }
+.text-material .plain-link:disabled,
+.text-material .plain-link[aria-disabled='true'] {
+  color: var(--muted);
+  text-decoration: none;
+}
+.text-material-actions {
+  flex-wrap: wrap;
+}
 .text-material input {
   vertical-align: middle;
   margin-right: 6px;

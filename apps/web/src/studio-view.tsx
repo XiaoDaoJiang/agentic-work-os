@@ -993,7 +993,13 @@ export function Composer({
                 同意将新工作加入「{verified.project}」
               </label>
             )}
+            {verified === null && <span role="alert">请检查原稿的项目和权限，或移除材料后继续。</span>}
             <div className="text-material-actions">
+              {verified === null && (
+                <button type="button" className="plain-link" disabled={!!pending} onClick={recheckSource}>
+                  重新核对原稿
+                </button>
+              )}
               <button
                 type="button"
                 className="plain-link"
@@ -1014,15 +1020,6 @@ export function Composer({
                 移除
               </button>
             </div>
-            {verified === null && (
-              <span role="alert">
-                请检查原稿的项目和使用权限后
-                <button type="button" className="plain-link" disabled={!!pending} onClick={recheckSource}>
-                  重新核对原稿
-                </button>
-                ，或移除材料后继续。
-              </span>
-            )}
           </div>
         )}
         {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}
