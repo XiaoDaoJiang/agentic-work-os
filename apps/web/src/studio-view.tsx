@@ -1,6 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
+  TextSource,
+  TextVersion,
   WorkAction,
   WorkAttempt,
   WorkChange,
@@ -737,7 +739,8 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
 }
 
 type ProjectDraft = { location: NonNullable<TaskInput['workspace_mode']>; requestId?: string };
-export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories'> & {
+export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories' | 'textSource'> & {
+  joinProject?: true;
   previous?: string;
   editedId?: string;
   project?: ProjectDraft;
@@ -749,7 +752,38 @@ export function sampleFor(draft: Draft, list?: WorkList) {
   return { editedSample, edit, selectedExample: edit ? editedSample?.id : draft.exampleId };
 }
 
+function TextOrigin({
+  source,
+  list,
+  navigate,
+}: {
+  source?: TextVersion | null;
+  list?: WorkList;
+  navigate: Navigate;
+}) {
+  const work = source && list?.works.find((item) => item.id === source.workId);
+  if (!source || !work) return <span>暂时无法查看原稿</span>;
+  return (
+    <div className="text-origin">
+      <div>
+        <small>
+          第 {source.version} 次成果{source.project && ' · ' + source.project}
+        </small>
+        <strong>
+          {workTitle(work.title)}
+          {work.distinction && ' · ' + work.distinction}
+        </strong>
+      </div>
+      <Link href={workHref(source.workId, source.attemptId)} navigate={navigate} className="plain-link">
+        查看原稿
+      </Link>
+    </div>
+  );
+}
+
 export function Composer({
+  verified,
+  convertText,
   projectEnabled,
   projectReady,
   onProject,
@@ -768,6 +802,8 @@ export function Composer({
   recovery,
   materials,
 }: {
+  verified?: TextVersion | null;
+  convertText: (source: TextSource) => void;
   list?: WorkList;
   available: boolean;
   practice: PracticeTools;
@@ -786,12 +822,12 @@ export function Composer({
   onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock') => void;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const { instruction, exampleId, previous } = draft;
+  const { instruction, exampleId, previous, textSource, joinProject } = draft;
   const project = draft.project;
   const folders = draft.directories ?? [];
   const selected = folders.map((path) => path.trim()).filter(Boolean);
   function selectFolder(path?: string) {
-    if (pending || (path && path === folders[0])) return;
+    if (pending || textSource || (path && path === folders[0])) return;
     setIssue(undefined);
     onDraft({ ...draft, directories: path ? [path] : undefined, project: undefined });
     input.current?.focus();
@@ -833,6 +869,7 @@ export function Composer({
   const valid =
     !locked &&
     !selection.blocked &&
+    (!textSource || (!!verified && (!textSource.project || !!joinProject))) &&
     (!folders.length || !!project?.location) &&
     validInstruction(instruction) &&
     (mode === 'demo' || enabled) &&
@@ -844,6 +881,7 @@ export function Composer({
     if (project) return saveProject(false);
     onStart({
       instruction: instruction.trim(),
+      ...(textSource ? { textSource } : {}),
       ...(selected.length ? { directories: selected } : {}),
       mode,
       ...(mode === 'demo' && selectedExample ? { exampleId: selectedExample } : {}),
@@ -861,7 +899,7 @@ export function Composer({
             disabled={!!pending}
             type="button"
             onClick={() => {
-              onDraft({ instruction: previous, directories: draft.directories });
+              onDraft({ instruction: previous, directories: draft.directories, textSource, joinProject });
               input.current?.focus();
             }}
           >
@@ -897,6 +935,8 @@ export function Composer({
             setIssue(undefined);
             onDraft({
               instruction: event.target.value,
+              textSource,
+              joinProject,
               previous,
               editedId: exampleId ?? draft.editedId,
               project: draft.project && { location: draft.project.location },
@@ -906,6 +946,51 @@ export function Composer({
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
+        {textSource && (
+          <div className="text-material" role="group" aria-label="选用的文字材料">
+            <span>选用的材料{mode === 'demo' && ' · 演示不会提供给助手'}</span>
+            {verified === undefined ? (
+              <span>正在核对原稿…</span>
+            ) : (
+              <TextOrigin source={verified} list={list} navigate={navigate} />
+            )}
+            {verified?.project && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!joinProject}
+                  disabled={!!pending}
+                  onChange={(event) =>
+                    onDraft({ ...draft, joinProject: event.target.checked ? true : undefined })
+                  }
+                />
+                同意将新工作加入「{verified.project}」
+              </label>
+            )}
+            <div className="text-material-actions">
+              <button
+                type="button"
+                className="plain-link"
+                disabled={!!pending || !verified}
+                onClick={() => convertText(textSource)}
+              >
+                转为普通文字
+              </button>
+              <button
+                type="button"
+                className="plain-link"
+                disabled={!!pending}
+                onClick={() => {
+                  onDraft({ ...draft, textSource: undefined, joinProject: undefined });
+                  input.current?.focus();
+                }}
+              >
+                移除
+              </button>
+            </div>
+            {verified === null && <span role="alert">请核对项目和使用权限，或移除材料后继续。</span>}
+          </div>
+        )}
         {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}
         <div className="compose-inputs">
           {selection.picker}
@@ -913,7 +998,7 @@ export function Composer({
             <FolderButton
               path={folders[0]}
               icon={<Icon name="folder" />}
-              disabled={!!pending || !!practice.selected}
+              disabled={!!pending || !!practice.selected || !!textSource}
               onChoose={selectFolder}
             />
             {folders.length > 0 && (
@@ -1036,6 +1121,8 @@ export function Composer({
             onClick={() => {
               onDraft({
                 directories: draft.directories,
+                textSource,
+                joinProject,
                 instruction: editedSample.instruction,
                 exampleId: editedSample.id,
                 previous: previous ?? instruction,
@@ -1078,6 +1165,8 @@ export function Composer({
                   onClick={() => {
                     onDraft({
                       directories: draft.directories,
+                      textSource,
+                      joinProject,
                       instruction: item.instruction,
                       exampleId: item.id,
                       previous: previous ?? (!exampleId && instruction ? instruction : undefined),
@@ -1370,6 +1459,7 @@ function revisionNote(state: WorkState, demo: boolean) {
 }
 
 export function WorkView({
+  list,
   practice,
   detail,
   loadHandoff,
@@ -1385,6 +1475,7 @@ export function WorkView({
   options,
   onOptions,
 }: {
+  list?: WorkList;
   detail: WorkDetail;
   loadHandoff: HandoffLoader;
   organize: ReactNode;
@@ -1591,6 +1682,25 @@ export function WorkView({
               </p>
             )}
           </details>
+          {detail.textMaterial && (
+            <div className="text-material" role="group" aria-label="本次文字材料">
+              <span>
+                已选文字材料 ·{' '}
+                {
+                  {
+                    not_provided: '尚未提供给助手',
+                    provided: '已提供给助手',
+                    unknown: '无法确认是否已提供给助手',
+                  }[detail.textMaterial.delivery]
+                }
+              </span>
+              <TextOrigin
+                source={refreshError ? undefined : detail.textMaterial.source}
+                list={list}
+                navigate={navigate}
+              />
+            </div>
+          )}
           {version > 1 && (
             <p className="revision-caption">
               <strong>本次要求</strong>

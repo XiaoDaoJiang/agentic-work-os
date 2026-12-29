@@ -25,6 +25,84 @@ const test = base.extend({
   },
 });
 
+test('text material requires joining its project and a lost reply cannot clear a different draft', async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  const start = button('开始演示');
+  const home = page.getByRole('link', { name: '新工作', exact: true });
+  const quote = '图书馆报价';
+  await input.fill(quote);
+  await start.click();
+  await expect(button('引用到新工作')).toBeEnabled();
+  const origin = page.url();
+  const move = async (project) => {
+    await button('归属与关联').click();
+    await page.getByLabel('所属项目').fill(project);
+    await button('保存归属').click();
+    await expect(page.getByText('已保存工作归属')).toBeVisible();
+    await page.keyboard.press('Escape');
+  };
+  await move('读书会');
+  await button('引用到新工作').click();
+  const goal = '交通另计';
+  await input.fill(goal);
+  const join = page.getByRole('checkbox', { name: '同意将新工作加入「读书会」' });
+  await expect(join).not.toBeChecked();
+  await expect(start).toBeDisabled();
+  await join.press('Space');
+  await page.getByRole('button', { name: /海边换书会海报/ }).click();
+  await button('恢复原文').click();
+  await expect(join).toBeChecked();
+  await expect(input).toHaveValue(goal);
+  const posts = [];
+  let created;
+  await page.route('**/api/works', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts.push(route.request().postDataJSON());
+    if (posts.length !== 1) return route.continue();
+    created = await (await route.fetch()).json();
+    await route.abort('connectionreset');
+  });
+  await start.click();
+  const retry = button('重试上次提交');
+  await expect(retry).toBeEnabled();
+  await page.reload();
+  await expect(join).toBeChecked();
+  expect(posts[0].instruction).toBe(goal);
+  expect(Object.keys(posts[0].textSource).sort()).toEqual(['attemptId', 'project', 'sha256', 'workId']);
+  await button('移除').click();
+  await retry.click();
+  await expect(page).toHaveURL(new RegExp(created.work.id));
+  const material = page.getByRole('group', { name: '本次文字材料' });
+  await expect(material).toContainText(quote);
+  await expect(material).toContainText('尚未提供');
+  expect(posts).toEqual([posts[0], posts[0]]);
+  const budget = page.url();
+  await move('新项目');
+  await expect(material).toContainText('无法查看原稿');
+  await expect(material.getByRole('link')).toHaveCount(0);
+  await home.click();
+  await expect(input).toHaveValue(goal);
+  await expect(button('转为普通文字')).toHaveCount(0);
+  await page.goto(origin);
+  await button('引用到新工作').click();
+  await expect(join).toBeVisible();
+  await page.goto(origin);
+  await move('其他项目');
+  await home.click();
+  await expect(input).toHaveValue(goal);
+  await expect(page.getByRole('group', { name: '选用的文字材料' })).toContainText('无法查看原稿');
+  await expect(start).toBeDisabled();
+  await button('移除').click();
+  await expect(start).toBeEnabled();
+  await page.goto(budget);
+  await expect(material).toContainText('尚未提供');
+  await expect(material).not.toContainText(quote);
+  await expect(material.getByRole('link')).toHaveCount(0);
+});
+
 for (const colorScheme of ['light', 'dark']) {
   for (const width of [1440, 320]) {
     test(`composer fits the viewport and keeps IME input local at ${width} in ${colorScheme}`, async ({

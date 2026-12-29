@@ -11,6 +11,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   Handoff,
+  TextSource,
+  TextVersion,
   WorkAction,
   WorkChange,
   WorkDetail,
@@ -19,6 +21,7 @@ import type {
   WorkResult,
   WorkReply,
 } from '../../server/src/work-contract';
+import { isTextSource } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import {
   forgetUnused,
@@ -101,6 +104,8 @@ function draftShape(value: unknown): value is Draft {
   return (
     object(value) &&
     typeof value.instruction === 'string' &&
+    (value.textSource === undefined || (isTextSource(value.textSource) && value.project === undefined)) &&
+    (value.joinProject === undefined || value.joinProject === true) &&
     (value.directories === undefined ||
       (Array.isArray(value.directories) && value.directories.every((p) => typeof p === 'string'))) &&
     (value.project === undefined ||
@@ -187,6 +192,7 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
 }
 
 const knownRejection = new Set([
+  'TEXT_SOURCE_UNAVAILABLE',
   'PRACTICE_UNAVAILABLE',
   'INVALID_INPUT',
   'IDEMPOTENCY_CONFLICT',
@@ -226,6 +232,38 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
 const packageChecks: Partial<Record<WorkAction | 'create', number>> = { accept: 1, download: 1, cleanup: 2 };
 const packageCheckWaitMs = 150_000;
 
+function sourceVersion(workId: string, attemptId: string, signal?: AbortSignal) {
+  return json<TextVersion>(
+    `/api/works/${encodeURIComponent(workId)}/source?runId=${encodeURIComponent(attemptId)}`,
+    {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
+    },
+  );
+}
+
+function sameSource(a?: TextSource, b?: TextSource) {
+  return (
+    a?.workId === b?.workId &&
+    a?.attemptId === b?.attemptId &&
+    a?.project === b?.project &&
+    a?.sha256 === b?.sha256 &&
+    a?.packageHash === b?.packageHash
+  );
+}
+
+async function currentSource(source: TextSource) {
+  const current = await sourceVersion(source.workId, source.attemptId);
+  if (!sameSource(source, current)) throw new Error('原稿或所属项目已变化，请重新选用。');
+  return current;
+}
+
+async function checkDownload(source: TextVersion, summary: string) {
+  const bytes = new TextEncoder().encode(summary);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (source.sha256 !== sha256) throw new Error('原稿已变化，请刷新后重试。');
+}
+
 const practiceRequest: PracticeTools['request'] = async (workId, command) => {
   const path = '/api/works/' + encodeURIComponent(workId) + '/practices';
   const signal = AbortSignal.timeout(30000);
@@ -240,6 +278,7 @@ function App() {
   );
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
   const project = draft.project;
+  const [verified, setVerified] = useState<TextVersion | null>();
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
   const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
@@ -278,6 +317,7 @@ function App() {
   const focusPage = useRef(false);
   const projects = useProjects(() => {
     focusPage.current = true;
+    setVerified(undefined);
     navigation.current++;
     reading.current++;
     setActionError('');
@@ -320,6 +360,20 @@ function App() {
       ? stop
       : undefined;
   const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
+
+  useEffect(() => {
+    const source = draft.textSource;
+    if (!source || workId || archive || inProject) return;
+    const controller = new AbortController();
+    sourceVersion(source.workId, source.attemptId, controller.signal)
+      .then((latest) => {
+        if (!controller.signal.aborted) setVerified(sameSource(source, latest) ? latest : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVerified(null);
+      });
+    return () => controller.abort();
+  }, [draft.textSource, workId, archive, inProject, list]);
 
   function refreshData() {
     reading.current++;
@@ -427,7 +481,7 @@ function App() {
   }, [route, refresh]);
 
   async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save') {
-    if (inFlight.current || !project) return;
+    if (inFlight.current || !project || draft.textSource) return;
     const requestId = project.requestId ?? crypto.randomUUID();
     setDraft({ ...draft, project: { ...project, requestId } });
     const destination = navigation.current;
@@ -468,11 +522,15 @@ function App() {
     path: string,
     data: WriteData,
     action: WorkAction | 'create',
-    choice?: DownloadChoice,
+    choice?: DownloadChoice | { kind: 'convert'; source: TextSource },
     retry?: Submission,
   ) {
-    if (choice?.kind === 'reuse' && project) {
+    if (choice?.kind === 'reuse' && (project || draft.directories?.length)) {
       setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再引用成果。');
+      return;
+    }
+    if (choice?.kind === 'reuse' && !choice.name && draft.textSource) {
+      setActionError('新工作已有一份文字材料。请先移除原来的材料，再引用这份。');
       return;
     }
     const stopping =
@@ -511,7 +569,12 @@ function App() {
     setActionError('');
     setFeedback('');
     const destination = navigation.current;
-    const checks = current?.work.mode === 'codex' ? (packageChecks[action] ?? 0) : 0;
+    const checks =
+      ('mode' in data && data.textSource?.packageHash) || choice?.kind === 'convert'
+        ? 1
+        : current?.work.mode === 'codex'
+          ? (packageChecks[action] ?? 0)
+          : 0;
     try {
       if (previous) resetSession();
       const value = await openSession();
@@ -525,28 +588,48 @@ function App() {
       };
       let next: WorkDetail | undefined;
       if (choice) {
+        if (choice.kind === 'convert') await currentSource(choice.source);
         const result = await json<WorkResult>(path, options);
-        if (choice.kind === 'reuse') {
+        if (choice.kind === 'convert') {
+          const latest = await currentSource(choice.source);
+          await checkDownload(latest, result.summary);
+          if (destination !== navigation.current) return;
+          setDraft({
+            ...draft,
+            textSource: undefined,
+            joinProject: undefined,
+            exampleId: undefined,
+            editedId: undefined,
+            instruction: [draft.instruction, result.summary].filter(Boolean).join('\n\n'),
+          });
+          document.getElementById('instruction')?.focus();
+        } else if (choice.kind === 'reuse') {
           if (navigation.current !== destination || !current) return;
           const file = result.outputs.find((item) => item.name === choice.name);
           if (choice.name && !file) throw new Error('无法读取选中的文件，请刷新后重试。');
-          const existing = fileDrafts.create ?? [];
-          const added = file && (await reuseFile(existing, file));
-          if (navigation.current !== destination) return;
-          const version = current.history.findIndex((item) => item.id === current.current.id) + 1;
-          const source =
-            '【引用「' +
-            current.work.title +
-            '」第 ' +
-            version +
-            ' 次' +
-            (added ? ' · ' + added.name : '') +
-            '】';
-          const instruction = [draft.instruction, source, added ? '' : result.summary]
-            .filter(Boolean)
-            .join('\n\n');
-          if (added) setFileDrafts({ ...fileDrafts, create: [...existing, added] });
-          setDraft({ instruction, previous: draft.previous, directories: draft.directories });
+          if (file) {
+            const existing = fileDrafts.create ?? [];
+            const added = await reuseFile(existing, file);
+            if (navigation.current !== destination) return;
+            const version = current.history.findIndex((item) => item.id === current.current.id) + 1;
+            const label = `【引用「${current.work.title}」第 ${version} 次 · ${added.name}】`;
+            const instruction = [draft.instruction, label].filter(Boolean).join('\n\n');
+            setFileDrafts({ ...fileDrafts, create: [...existing, added] });
+            setDraft({ ...draft, instruction, exampleId: undefined, editedId: undefined });
+          } else {
+            const selected = await sourceVersion(current.work.id, current.current.id);
+            await checkDownload(selected, result.summary);
+            if (navigation.current !== destination) return;
+            if (
+              selected.workId !== current.work.id ||
+              selected.attemptId !== current.current.id ||
+              current.result?.summary !== result.summary ||
+              selected.packageHash !== (current.packageHash ?? undefined)
+            )
+              throw new Error('原稿已变化，请刷新后重试。');
+            const { version: _version, ...textSource } = selected;
+            setDraft({ ...draft, textSource, joinProject: undefined });
+          }
           navigate('/');
           setFeedback('已加入新工作草稿，请核对内容后再开始。');
         } else await saveResult(result, choice);
@@ -561,6 +644,8 @@ function App() {
         matchesDraft &&
         'mode' in data &&
         !project &&
+        sameSource(data.textSource, draft.textSource) &&
+        (!data.textSource?.project || draft.joinProject) &&
         JSON.stringify(draft.directories?.map((d) => d.trim()).filter(Boolean) ?? []) ===
           JSON.stringify(data.directories ?? []) &&
         draft.instruction.trim() === data.instruction &&
@@ -596,6 +681,7 @@ function App() {
         }
         if (choice?.kind === 'copy')
           setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
+        else if (choice?.kind === 'convert') setFeedback('已将原文加入工作要求，并解除引用。');
         else if (action !== 'create' && choice?.kind !== 'reuse') setFeedback(actionMessages[action] ?? '');
       }
       refreshData();
@@ -698,7 +784,11 @@ function App() {
       else delete next[materialKey];
       setPracticeDrafts(next);
     },
-    begin({ id, sourceWorkId, mode }) {
+    begin({ id, sourceWorkId, mode, project: practiceProject }) {
+      if (draft.textSource && draft.textSource.project !== practiceProject) {
+        setActionError('这条做法与已选文字材料的项目不同。请先移除材料或选用同一项目的做法。');
+        return;
+      }
       if (project) {
         setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再选用做法。');
         return;
@@ -733,6 +823,7 @@ function App() {
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
                 </strong>
                 <p>{entry.data.instruction}</p>
+                {'mode' in entry.data && entry.data.textSource && <p>已选一份文字材料。重试时沿用原版本。</p>}
                 {'directories' in entry.data &&
                   entry.data.directories?.map((d) => <p key={d}>工作目录 · {d}</p>)}
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
@@ -801,7 +892,7 @@ function App() {
         navigate={navigate}
         organization={organization}
         openFolder={
-          project || pending || projects.busy
+          project || draft.textSource || pending || projects.busy
             ? undefined
             : (path) => {
                 if (!navigate('/')) return;
@@ -893,12 +984,16 @@ function App() {
                     index={organization.index}
                     read={json}
                     write={post}
-                    refresh={organization.refresh}
+                    refresh={() => {
+                      organization.refresh();
+                      if (current.textMaterial) refreshData();
+                    }}
                     frozen={refreshError || !!pending || current.current.id !== current.work.latestRunId}
                     navigate={navigate}
                   />
                 }
                 detail={current}
+                list={list}
                 loadHandoff={loadHandoff}
                 navigate={navigate}
                 pending={currentStop && !currentStop.error ? 'cancel' : pending}
@@ -946,6 +1041,15 @@ function App() {
               sessionReady={!!session || !!sessionError}
               unavailable={awaitingRead || !!readError}
               draft={draft}
+              verified={verified && !sameSource(draft.textSource, verified) ? null : verified}
+              convertText={(source) =>
+                write(
+                  `/api/works/${encodeURIComponent(source.workId)}/download`,
+                  { runId: source.attemptId, packageHash: source.packageHash ?? null },
+                  'download',
+                  { kind: 'convert', source },
+                )
+              }
               recovery={recovery}
               materials={materials}
               onDraft={setDraft}

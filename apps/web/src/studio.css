@@ -904,6 +904,47 @@ kbd {
   display: grid;
   gap: 24px;
 }
+.text-material {
+  display: grid;
+  gap: 6px;
+  padding: 10px 13px;
+  margin-bottom: 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--rail);
+  font-size: 13px;
+  color: var(--soft-ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.compose-form > .text-material {
+  margin: 5px 12px;
+}
+.text-origin,
+.text-material-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.text-origin {
+  justify-content: space-between;
+}
+.text-origin strong {
+  display: block;
+  color: var(--ink);
+}
+.text-origin small {
+  font-size: 12px;
+}
+.text-material .plain-link {
+  flex-shrink: 0;
+  padding-block: 5px;
+}
+.text-material input {
+  vertical-align: middle;
+  margin-right: 6px;
+  accent-color: var(--accent);
+}
 .request-panel {
   margin-bottom: 11px;
   border: 1px solid var(--line);
