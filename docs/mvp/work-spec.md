@@ -14,6 +14,7 @@
 | 同时待验收与执行占用 | [执行位置](../../apps/server/test/work-slots.test.mjs) |
 | 查明原提交、起稿与验收决定 | [独立轨迹查询、v1 续读与冲突](../../apps/server/test/work-handoff.test.mjs) · [并发提问、重开、撤权与观察故障](../../apps/server/test/work-recovery.test.mjs) |
 | 交接与撤权 | [版本](../../apps/server/test/work-handoff.test.mjs) · [授权](../../apps/server/test/work-link.test.mjs) |
+| 用一份文字成果开始新工作 | [同文异源、权限与改稿](../../apps/server/test/work-service.test.mjs) · [受控驱动接收与断线](../../apps/server/test/work-driver-contract.test.mjs) · [选用、移除、改写](../../tests/e2e/studio-find.spec.mjs) · [跨页变更和重试](../../tests/e2e/studio-input.spec.mjs) |
 | 归属、提问与做法 | [组织](../../apps/server/test/work-organization.test.mjs) · [交互](../../apps/server/test/work-interactions.test.mjs) · [评估](../../apps/server/test/work-evaluation.test.mjs) |
 | 主目录、Local 和 Worktree | [执行位置与工作树](../../apps/server/test/real-preflight.test.mjs) · [单一输入、目录与草稿](../../tests/e2e/studio-placement.spec.mjs) · [目录分组与重试](../../tests/e2e/studio-project.spec.mjs) |
 | 页面、键盘与跨页冲突 | [浏览器用例](../../tests/e2e/) |
