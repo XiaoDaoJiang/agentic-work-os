@@ -144,6 +144,45 @@ for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
   });
 }
 
+test('checking a text submission reads the original attempt without starting or completing it', async (t) => {
+  const f = fixture(t);
+  const original = create();
+  const quote = await f.work.create(original);
+  await f.work.change(quote.work.id, 'accept', target(quote));
+  const source = f.work.textSource(quote.work.id, quote.current.id);
+  const { version: _version, ...textSource } = source;
+  const input = { ...create(), textSource };
+  const check = () => f.work.textSubmission(input.requestId);
+  const changes = () => f.store.db.prepare('SELECT total_changes() AS n').get().n;
+  assert.deepEqual(check(), { status: 'absent' });
+  assert.throws(() => f.work.textSubmission(original.requestId), { code: 'NOT_FOUND' });
+  f.cut = 'input';
+  await assert.rejects(f.work.create(input), lost);
+  f.reopen();
+  const before = changes();
+  assert.deepEqual(check(), { status: 'pending', source });
+  f.revoked = quote.current.id;
+  assert.deepEqual(check(), { status: 'pending' });
+  assert.equal(changes(), before);
+  assert.equal(f.starts, 1);
+  f.revoked = undefined;
+  f.cut = 'sealed';
+  await assert.rejects(f.work.create(input), lost);
+  f.reopen();
+  const workId = f.records.request(input.requestId).task_id;
+  const attemptId = f.store.listRuns(workId)[0].id;
+  const started = { status: 'started', workId, attemptId };
+  const after = changes();
+  assert.deepEqual(check(), { ...started, source });
+  f.revoked = quote.current.id;
+  assert.deepEqual(check(), started);
+  f.revoked = attemptId;
+  assert.throws(check, { code: 'NOT_FOUND' });
+  assert.equal(changes(), after);
+  assert.equal(f.starts, 2);
+  assert.equal(f.records.request(input.requestId).completed_at, null);
+});
+
 test('K3.1-2 text material checks delivery once and replay needs no new access or launch', async (t) => {
   const f = fixture(t);
   const origin = await f.work.create({ ...create(), instruction: '旧报价' });

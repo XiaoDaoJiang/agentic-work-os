@@ -76,7 +76,9 @@ test('text material requires joining its project and a lost reply cannot clear a
   const recovery = page.getByRole('region', { name: '未确认的提交' });
   await expect(recovery).toContainText('与当前草稿是同一份文字材料');
   await expect(recovery).not.toContainText(posts[0].requestId);
-  await expect(recovery).not.toContainText(quote);
+  await expect(recovery).toContainText(quote);
+  await expect(recovery).toContainText('读书会');
+  await expect(recovery).toContainText('第 1 次成果');
   await button('移除').click();
   await expect(recovery).toContainText('当前草稿未选文字材料');
   await retry.click();
@@ -107,6 +109,94 @@ test('text material requires joining its project and a lost reply cannot clear a
   await expect(material).toContainText('尚未提供');
   await expect(material).not.toContainText(quote);
   await expect(material.getByRole('link')).toHaveCount(0);
+});
+
+test('pending budgets identify their own quotes after reload and only recover a hidden source if started', async ({
+  page,
+}, info) => {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  const home = page.getByRole('link', { name: '新工作', exact: true });
+  const quote = '图书馆场租 800 元';
+  const projects = ['海滨读书会', '江北读书会'];
+  const originals = [];
+  for (const project of projects) {
+    await input.fill(quote);
+    await button('开始演示').click();
+    await moveWork(page, project);
+    originals.push(page.url());
+    await home.click();
+  }
+  const posts = [];
+  let accepted;
+  await page.route('**/api/works', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts.push(route.request().postDataJSON());
+    if (posts.length === 1) accepted = await (await route.fetch()).json();
+    if (posts.length <= 2) return route.abort('connectionreset');
+    return route.continue();
+  });
+  const pending = page.getByRole('region', { name: '未确认的提交' });
+  const rows = pending.getByRole('listitem');
+  const goals = ['计算预算', '列出明细'];
+  for (const [i, url] of originals.entries()) {
+    await page.goto(url);
+    await button('引用到新工作').click();
+    await input.fill(goals[i]);
+    await page.getByRole('checkbox', { name: /同意将新工作/ }).check();
+    await button('开始演示').click();
+    await expect(rows).toHaveCount(i + 1);
+    await button('移除').click();
+  }
+  await input.fill('留给下一份预算的草稿');
+  await page.reload();
+  const [first, second] = goals.map((hasText) => rows.filter({ hasText }));
+  for (const [i, row] of [first, second].entries()) {
+    await expect(row).toContainText(projects[i]);
+    await expect(row).not.toContainText(projects[1 - i]);
+    await expect(row).toContainText(quote);
+    await expect(row).toContainText('同名第 ' + (i + 1) + ' 项');
+    await expect(row).toContainText('第 1 次成果');
+    await expect(row).not.toContainText(posts[i].textSource.workId);
+    await expect(row).not.toContainText(posts[i].textSource.attemptId);
+  }
+  await expect(pending).toContainText('已开始会找回，未开始将按原要求开始');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(second.getByRole('button', { name: /重试/ })).toBeEnabled();
+  expect(await pending.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('pending.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(posts).toHaveLength(2);
+
+  await page.goto(originals[1]);
+  await moveWork(page, '新项目');
+  await home.click();
+  await expect(second).toContainText('无法查看原稿');
+  await expect(second).not.toContainText(projects[1]);
+  await expect(second).not.toContainText(quote);
+  await expect(second.getByRole('button', { name: /重试|核对原提交/ })).toHaveCount(0);
+  await page.goto(originals[1]);
+  await moveWork(page, projects[1]);
+  await home.click();
+  await expect(second).toContainText(projects[1]);
+  await second.getByRole('button', { name: /重试/ }).click();
+  await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText(projects[1]);
+  expect(posts).toEqual([posts[0], posts[1], posts[1]]);
+  await page.goto(originals[0]);
+  await moveWork(page, '新项目');
+  await home.click();
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await expect(first).toContainText('无法查看原稿');
+  await expect(first).not.toContainText(projects[0]);
+  await expect(first).not.toContainText(quote);
+  await first.getByRole('button', { name: '核对原提交' }).click();
+  await expect(page).toHaveURL(new RegExp(accepted.work.id));
+  await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText('无法查看原稿');
+  await home.click();
+  await expect(input).toHaveValue('留给下一份预算的草稿');
+  await expect(pending).toHaveCount(0);
+  expect(posts).toHaveLength(3);
 });
 
 test('draft and history links stop opening an original moved to another project in a different tab', async ({
