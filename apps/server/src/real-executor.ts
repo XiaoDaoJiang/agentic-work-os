@@ -25,7 +25,7 @@ import type { WorkOutput } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
 type CaptureEntry=CapturedVersion['entries'][number]&{bytes?:Buffer};
-type TextInput = { summary: string; verify: (runId: string) => void };
+export type WorkTextInput = { summary: string; recheckSource: (runId: string) => void };
 interface ExecutionDriver {
     readonly id: string;
     readonly name: string;
@@ -109,7 +109,7 @@ export class RealExecutor {
         private directories?: WorkspaceDirectories,
         private readonly driver: ExecutionDriver = codexDriver,
     ) { }
-    async start(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number, text?: TextInput) {
+    async start(taskId: string, requestId: string, selection: VerificationSelection = {verify:false}, seenRevision?: number, text?: WorkTextInput) {
         if(!this.profile)throw new ApiError(403,'CAPABILITY_DISABLED','真实执行未开放');
         if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId))
             throw new ApiError(400, 'INVALID_INPUT', '需要 8–100 位幂等请求 ID');
@@ -240,7 +240,6 @@ export class RealExecutor {
                 this.store.finishRealRun(result.run.id, 'interrupted', 'preparation_resources_unknown', { resource_state: 'unknown', resource_lock: 'held', reason: 'git_preparation_failed_no_agent_spawned' }, false);
                 return { run: this.store.getRun(result.run.id), replay: false };
             }
-            // Work authorization can change while the interaction channel opens.
             if (text) {
                 const { run } = result;
                 try {
@@ -252,7 +251,7 @@ export class RealExecutor {
                         },
                     });
                     if (this.closing) throw new ApiError(503, 'CLOSING', '服务关闭期间不再启动执行');
-                    text.verify(run.id);
+                    text.recheckSource(run.id);
                     writeFileSync(join(directory,'instruction.txt'),prompt,{flag:'wx'});
                 } catch (error) {
                     this.interactions.close(run.id);

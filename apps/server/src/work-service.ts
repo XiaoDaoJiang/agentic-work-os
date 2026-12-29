@@ -525,7 +525,7 @@ export class WorkService {
         source && summary
           ? {
               summary,
-              verify: (id) => {
+              recheckSource: (id) => {
                 this.execution.assertAuthority(input.mode);
                 this.checkText(source, id, taskId);
               },

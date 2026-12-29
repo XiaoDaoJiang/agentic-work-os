@@ -45,8 +45,8 @@ export function projectWorkTrace(pack: Handoff, requestId?: string, readablePare
       const kind = event.kind === 'question.opened' ? 'question' : 'permission';
       activities.push(activity(kind, event, replies.get(event.id)));
     } else if (event.kind === 'execution.ended') {
-      // v1 的 attempt.started 只证明受理。执行前中断也会留下终态。
-      if (mode === 'demo' || event.outcome === 'success')
+      const hasExecutionEvidence = mode === 'demo' || event.outcome === 'success';
+      if (hasExecutionEvidence)
         activities.push(activity(mode === 'demo' ? 'demo' : 'execution', undefined, event));
       if (event.outcome === 'success') activities.push(activity('review', event, decision));
     }

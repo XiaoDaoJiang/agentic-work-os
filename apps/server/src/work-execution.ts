@@ -1,6 +1,6 @@
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { MockExecutor } from './mock-executor.js';
-import type { RealExecutor } from './real-executor.js';
+import type { RealExecutor, WorkTextInput } from './real-executor.js';
 import type { Store } from './store.js';
 
 import type {
@@ -172,12 +172,7 @@ export class WorkExecution {
     if (mode === 'demo') this.mock.assertHealthy();
   }
 
-  async start(
-    task: Task,
-    request: WorkRequest,
-    history: Run[] = [],
-    text?: { summary: string; verify: (runId: string) => void },
-  ) {
+  async start(task: Task, request: WorkRequest, history: Run[] = [], text?: WorkTextInput) {
     if (task.work!.mode === 'codex') {
       const { run } = await this.real.start(
         task.id,
