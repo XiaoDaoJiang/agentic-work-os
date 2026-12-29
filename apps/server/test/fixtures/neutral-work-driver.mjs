@@ -13,22 +13,24 @@ const {
 const record = (event) => appendFileSync('../rpc.jsonl', JSON.stringify(event) + '\n');
 record({ prompt });
 
-const material = prompt.startsWith('以下 JSON 是只读文字材料');
 async function interact() {
   const socket = createConnection(interactionPipe(channel));
   await once(socket, 'connect');
   const send = (message) => socket.write(JSON.stringify(message) + '\n');
-  if (material) {
-    const { text } = JSON.parse(prompt.split('\n')[1]);
-    const hash = (value) => createHash('sha256').update(value).digest('hex');
-    const sha = hash(scenario === 'wrong-text' ? '另一报价' : text);
-    send({ textReceipt: hash((scenario === 'wrong-channel' ? 'other' : channel) + '\0' + sha) });
-    if (scenario !== 'questions') {
-      socket.end();
-      await once(socket, 'close');
-      return;
-    }
+  const receipt = {
+    kind: 'input.received',
+    id: scenario === 'wrong-channel' ? 'other' : channel,
+    promptHash: createHash('sha256')
+      .update(scenario === 'wrong-text' ? '另一报价' : prompt)
+      .digest('hex'),
+  };
+  send(receipt);
+  if (scenario !== 'questions') {
+    socket.end();
+    await once(socket, 'close');
+    return;
   }
+  send(receipt);
   const input = createInterface({ input: socket });
   send({
     kind: 'question',
@@ -57,12 +59,16 @@ async function interact() {
   if (pending.size) throw new Error('disconnected');
 }
 
-if (scenario === 'questions' || (material && scenario !== 'no-receipt')) await interact();
+if (channel && scenario !== 'no-receipt') await interact();
 if (scenario === 'file') writeFileSync('trip.txt', 'day one');
 if (scenario === 'fragments') console.log(JSON.stringify({ type: 'activity', text: '整理行程' }));
 if (scenario !== 'empty') {
   const text =
-    scenario === 'fragments' ? '第一段\n\n第二段' : material && scenario !== 'file' ? '已提供' : 'hello';
+    scenario === 'fragments'
+      ? '第一段\n\n第二段'
+      : ['no-receipt', 'wrong-text', 'wrong-channel', 'wrong-instructions'].includes(scenario)
+        ? '已提供'
+        : 'hello';
   const frame = JSON.stringify({ type: 'answer', text });
   process.stdout.write(frame.slice(0, 10));
   process.stdout.write(frame.slice(10) + '\n');

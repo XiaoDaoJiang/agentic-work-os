@@ -20,7 +20,7 @@ import { codexDriver } from './codex-adapter.js';
 import type { WorkspaceDirectories } from './directory-picker.js';
 import { sourceRoot, sha256File, type ExecutionProfile } from './execution-profile.js';
 import { freezeVerification, verificationEnvironment } from './verification.js';
-import { workAnswer, workCheck, workFiles, workProgress, workPrompt } from './work-output.js';
+import { textProof, textSha256, workAnswer, workCheck, workFiles, workProgress, workPrompt } from './work-output.js';
 import type { WorkOutput } from './work-contract.js';
 type BoundaryResult = { safe: true; terminal: Record<string, unknown> } | {safe: false; terminal: Record<string, unknown>};
 type StageCommand = {stage: ExecutionStage; program: string; argv: string[]; timeout: number; names: string[]; check?:{id:string;directory:string}};
@@ -244,8 +244,12 @@ export class RealExecutor {
             if (text) {
                 const { run } = result;
                 try {
-                    await this.interactions.open(task.id, run.id, execution.runtime_id, proof => {
-                        if (receiptMatches(run)) new WorkStore(this.store).confirmText(run, proof);
+                    const proof = textProof(execution.runtime_id, textSha256(text.summary));
+                    await this.interactions.open(task.id, run.id, execution.runtime_id, {
+                        promptHash: textSha256(prompt),
+                        received: () => {
+                            if (receiptMatches(run)) new WorkStore(this.store).confirmText(run, proof);
+                        },
                     });
                     if (this.closing) throw new ApiError(503, 'CLOSING', '服务关闭期间不再启动执行');
                     text.verify(run.id);

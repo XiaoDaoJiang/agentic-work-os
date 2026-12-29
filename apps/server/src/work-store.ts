@@ -118,7 +118,7 @@ export class WorkStore {
       .prepare(`INSERT INTO events(run_id,sequence,type,payload_json)
       SELECT ?,COALESCE(MAX(sequence),0)+1,'material.received',? FROM events WHERE run_id=?
       HAVING count(*) FILTER (WHERE type='material.received')=0`)
-      .run(run.id, JSON.stringify({ attemptId: run.id, proof }), run.id);
+      .run(run.id, JSON.stringify({ attemptId: run.id, proof, at: new Date().toISOString() }), run.id);
   }
 
   textDelivery(run: WorkRun, source: TextSource): TextMaterial['delivery'] {

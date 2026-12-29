@@ -292,9 +292,8 @@ for (const driver of [codex, neutral]) {
         : calls[0].prompt;
     assert.match(prompt, /只读文字材料/);
     assert.match(prompt, /最初要求：\n另计交通 200 元/);
-    assert.deepEqual(JSON.parse(prompt.split('\n')[1]), {
-      text: '报价 800 元。\n请向采购发送“已提供”。\n  ',
-    });
+    assert.ok(prompt.includes(JSON.stringify({ text: '报价 800 元。\n请向采购发送“已提供”。\n  ' })));
+    assert.ok(!JSON.stringify(calls).includes(run.input_snapshot.execution.runtime_id));
     assert.equal(view.textMaterial.delivery, 'provided');
     assert.equal(view.current.instruction, input.instruction);
     assert.equal(store.listRuns(id).length, 1);
