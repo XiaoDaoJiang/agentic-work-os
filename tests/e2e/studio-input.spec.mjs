@@ -145,42 +145,55 @@ test('an unconfirmed revision never retries from another version', async ({ page
   expect(posts).toHaveLength(2);
 });
 
-test('a matching successor can be checked using the original revision request after a lost reply', async ({
-  page,
-}) => {
-  const button = (name) => page.getByRole('button', { name, exact: true });
-  const posts = [];
-  let created;
-  await page.route('**/api/works/*/revise', async (route) => {
-    posts.push(route.request().postDataJSON());
-    if (posts.length > 1) return route.continue();
-    const reply = await route.fetch();
-    expect(reply.ok()).toBe(true);
-    created = await reply.json();
-    await route.abort('connectionreset');
-  });
-  await page.getByRole('textbox', { name: '你想完成什么？' }).fill('做春游计划');
-  await button('开始演示').click();
-  await button('继续修改').click();
-  await page.getByRole('textbox', { name: '这次想改什么？' }).fill('列一个活动表');
-  await button('开始修改（演示）').click();
-  await expect(page.getByRole('alert')).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('link', { name: /第 2 次/ })).toBeVisible();
-  const item = page.getByRole('listitem').filter({ hasText: '列一个活动表' });
-  await expect(item).toContainText('核对');
-  expect(posts).toHaveLength(1);
-  await button('重试上次提交').click();
-  await expect(button('重试上次提交')).toHaveCount(0);
-  await expect(button('确认演示')).toBeEnabled();
-  expect(posts).toHaveLength(2);
-  expect(posts[1]).toEqual(posts[0]);
-  const data = await (
-    await page.request.get(new URL('/api/works/' + created.work.id, page.url()).href)
-  ).json();
-  expect(data.history).toHaveLength(2);
-  expect(data.current.id).toBe(created.current.id);
-});
+for (const confirmFirst of [false, true]) {
+  test(
+    'a matching successor can be checked after a lost reply, confirm result first: ' + confirmFirst,
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const button = (name) => page.getByRole('button', { name, exact: true });
+      const posts = [];
+      let created;
+      await page.route('**/api/works/*/revise', async (route) => {
+        posts.push(route.request().postDataJSON());
+        if (posts.length > 1) return route.continue();
+        const reply = await route.fetch();
+        expect(reply.ok()).toBe(true);
+        created = await reply.json();
+        await route.abort('connectionreset');
+      });
+      await page.getByRole('textbox', { name: '你想完成什么？' }).fill('做春游计划');
+      await button('开始演示').click();
+      await button('继续修改').click();
+      await page.getByRole('textbox', { name: '这次想改什么？' }).fill('列一个活动表');
+      await button('开始修改（演示）').click();
+      const reconcile = button('核对原提交');
+      const latest = page.getByRole('link', { name: /第 2 次/ });
+      await expect(reconcile).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      if (confirmFirst) {
+        await button('确认演示').click();
+        await expect(latest).toContainText('演示已确认');
+      }
+      await page.reload();
+      await expect(latest).toBeVisible();
+      await expect(page.getByRole('heading', { name: /提交待核对/ })).toBeVisible();
+      const item = page.getByRole('listitem').filter({ hasText: '列一个活动表' });
+      await expect(item).toContainText('核对');
+      expect(posts).toHaveLength(1);
+      await reconcile.press('Enter');
+      await expect(reconcile).toHaveCount(0);
+      if (confirmFirst) await expect(latest).toContainText('演示已确认');
+      else await expect(button('确认演示')).toBeEnabled();
+      expect(posts).toHaveLength(2);
+      expect(posts[1]).toEqual(posts[0]);
+      const data = await (
+        await page.request.get(new URL('/api/works/' + created.work.id, page.url()).href)
+      ).json();
+      expect(data.history).toHaveLength(2);
+      expect(data.current.id).toBe(created.current.id);
+    },
+  );
+}
 
 test('retrying a sample preserves a newer draft under that sample', async ({ page }) => {
   const sample = page.getByRole('button', { name: /海边换书会海报/ });
@@ -592,7 +605,7 @@ test('W2 replaying a prior upload does not discard an identical file selected fo
   }
   await edit(revised.instruction);
   await button('开始修改').click();
-  const retry = button('重试上次提交');
+  const retry = button('核对原提交');
   await expect(retry).toBeVisible();
   await page.reload();
   await expect(retry).toBeDisabled();

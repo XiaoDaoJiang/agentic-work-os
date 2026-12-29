@@ -83,7 +83,12 @@ function recoveryTarget(data: WriteData, detail?: WorkDetail) {
     data.once === current.once &&
     data.practiceId === current.practice?.id
   ) {
-    return { ...target, canRetry: true, message: `第 ${index + 2} 次的要求相同，可重试原提交核对结果。` };
+    return {
+      ...target,
+      canRetry: true,
+      checkOnly: true,
+      message: `第 ${index + 2} 次的要求相同。核对原提交不会再生成一版。`,
+    };
   }
   return { ...target, canRetry: false, message: '已有新版，旧要求无法重试。' };
 }
@@ -258,7 +263,7 @@ function App() {
   const [readError, setReadError] = useState('');
   const [detailError, setDetailError] = useState('');
   const [sessionError, setSessionError] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<string | { revisionFrom: string }>('');
   const [feedback, setFeedback] = useState('');
   const [pending, setPending] = useState<string>();
   const [stop, setStop] = useState<{ workId: string; runId: string; error?: string }>();
@@ -341,7 +346,13 @@ function App() {
     focusPage.current = false;
   }, [route, inProject, workId, archive, projects.task, projects.resourcesReady, projects.editButton]);
 
+  const receivedRevision =
+    typeof actionError !== 'string' && !!current && current.current.id !== actionError.revisionFrom;
   useEffect(() => {
+    if (receivedRevision) {
+      focusMain();
+      return;
+    }
     if (
       !pending &&
       (actionError || feedback) &&
@@ -350,7 +361,7 @@ function App() {
     ) {
       actionFocus.current.focus({ preventScroll: true });
     }
-  }, [pending, actionError, feedback]);
+  }, [pending, actionError, feedback, receivedRevision]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -602,10 +613,13 @@ function App() {
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
       } else if (navigation.current === destination) {
-        const unconfirmed =
-          checks > 0 &&
-          (error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError'));
-        setActionError(unconfirmed ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error));
+        const lost =
+          error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError');
+        if (lost && action === 'revise' && 'runId' in data) setActionError({ revisionFrom: data.runId });
+        else
+          setActionError(
+            lost && checks > 0 ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error),
+          );
       }
       if (!hasSession()) {
         setSession(undefined);
@@ -703,7 +717,7 @@ function App() {
     : !archive && !awaitingRead;
   const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
     <section className="recovery" aria-label="未确认的提交">
-      <h2 aria-live="polite">{unconfirmed.length} 份提交尚未确认</h2>
+      <h2 aria-live="polite">{unconfirmed.length} 份提交待核对</h2>
       <p>重试会沿用原要求。忽略提示不会取消工作。</p>
       <ul>
         {unconfirmed.map((entry) => {
@@ -739,7 +753,11 @@ function App() {
                     aria-describedby={description}
                     onClick={() => retrySubmission(entry)}
                   >
-                    {unconfirmed.length === 1 ? '重试上次提交' : '重试这份提交'}
+                    {'checkOnly' in target
+                      ? '核对原提交'
+                      : unconfirmed.length === 1
+                        ? '重试上次提交'
+                        : '重试这份提交'}
                   </button>
                 )}
                 <button
@@ -759,7 +777,11 @@ function App() {
   );
   const operationError = currentStop?.error
     ? currentStop.error + (refreshError ? '' : '可再次选择「停止工作」。')
-    : actionError;
+    : typeof actionError === 'string'
+      ? actionError
+      : receivedRevision
+        ? ''
+        : '没有收到这次修改的提交结果。请核对后重试。';
   return (
     <div className="studio-shell">
       <a
