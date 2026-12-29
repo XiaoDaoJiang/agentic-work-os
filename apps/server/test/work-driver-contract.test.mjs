@@ -111,10 +111,20 @@ async function demoText({ work, settle }) {
   return source;
 }
 
-for (const scenario of ['no-receipt', 'wrong-text', 'wrong-channel']) {
+for (const scenario of ['no-receipt', 'wrong-text', 'wrong-channel', 'wrong-instructions']) {
   hostTest('text material remains unconfirmed for ' + scenario, async (t) => {
     const host = fixture(t, neutral, scenario);
-    const { work, settle } = host;
+    const { work, settle, executor } = host;
+    if (scenario === 'wrong-instructions') {
+      const boundary = executor.executeBoundary.bind(executor);
+      executor.executeBoundary = async (run, command) => {
+        if (command.stage === 'agent') {
+          const path = join(run.input_snapshot.execution.workspace_path, '..', 'instruction.txt');
+          writeFileSync(path, readFileSync(path, 'utf8').replace('编制预算', '发送预算'));
+        }
+        return boundary(run, command);
+      };
+    }
     const textSource = await demoText(host);
     const created = await work.create({
       mode: 'codex',
@@ -240,12 +250,23 @@ hostTest('text material receipt survives a disconnected answer and a fresh reade
   await answer(t, host, created, 'disconnect');
   const run = await settle(created.current.id);
   assert.equal(run.state, 'failed');
+  const receipts = (db) =>
+    db
+      .prepare("SELECT sequence,payload_json FROM events WHERE run_id=? AND type='material.received'")
+      .all(run.id);
+  const events = receipts(store.db);
+  assert.equal(events.length, 1);
+  const receipt = JSON.parse(events[0].payload_json);
+  assert.equal(receipt.attemptId, run.id);
+  assert.equal(new Date(receipt.at).toISOString(), receipt.at);
+  assert.ok(!events[0].payload_json.includes(run.input_snapshot.execution.runtime_id));
   assert.equal((await work.create(input)).current.id, run.id);
   assert.equal(store.listRuns(created.work.id).length, 1);
   const reader = new Store(join(root, 'work.sqlite'));
   try {
     const history = new WorkService(reader, {}, {}, { canReview: () => true, examples: [] });
     assert.equal(history.trace(created.work.id).textMaterial.delivery, 'provided');
+    assert.deepEqual(receipts(reader.db), events);
   } finally {
     reader.close();
   }
@@ -307,6 +328,21 @@ for (const driver of [codex, neutral]) {
     assert.equal(delivery.mock.callCount(), 1);
     assert.equal(work.trace(next.work.id).textMaterial.source.attemptId, run.id);
     assert.equal(delivery.mock.callCount(), 1);
+    if (driver === neutral) {
+      delivery.mock.resetCalls();
+      const request = { ...input, requestId: randomUUID(), textSource: source };
+      const target = await work.create(request);
+      const received = await settle(target.current.id);
+      const rpc = join(received.input_snapshot.execution.workspace_path, '..', 'rpc.jsonl');
+      assert.ok(JSON.parse(readFileSync(rpc, 'utf8')).prompt.includes(JSON.stringify({ text: 'hello' })));
+      assert.deepEqual((await work.create(request)).textMaterial, {
+        delivery: 'provided',
+        source: { ...source, version },
+      });
+      assert.equal(delivery.mock.callCount(), 1);
+      assert.equal(delivery.mock.calls[0].arguments[0], run.id);
+      assert.equal(store.listRuns(target.work.id).length, 1);
+    }
     const moved = await work.organization.update(textSource.workId, {
       project: '另一项目',
       revision: 0,
