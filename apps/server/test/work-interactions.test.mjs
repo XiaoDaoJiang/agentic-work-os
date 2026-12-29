@@ -84,10 +84,11 @@ test('two simultaneous questions and one permission reach only their own native 
   assert.equal(count.blocking, false);
   assert.equal(permit.kind, 'permission');
   const send = (id, data) => bridge.respond('work_one', { runId, id, ...data });
-  const answers = ['室内', '19:00'];
+  const timeAnswer = '周六晚上七点';
+  const answers = ['室内', timeAnswer];
   assert.throws(() => bridge.respond('work_other', { runId, id: site.id, answers }), { status: 409 });
   assert.throws(() => bridge.respond('work_one', { runId: 'other', id: site.id, answers }), { status: 409 });
-  assert.throws(() => send(site.id, { answers: ['不是选项', '19:00'] }), { status: 400 });
+  assert.throws(() => send(site.id, { answers: ['不是选项', timeAnswer] }), { status: 400 });
   assert.throws(() => send(permit.id, { decision: 'allow' }), { status: 400 });
   assert.throws(() => send(permit.id, { answers }), { status: 400 });
   assert.throws(() => send(site.id, { decision: 'decline' }), { status: 400 });
@@ -109,7 +110,7 @@ test('two simultaneous questions and one permission reach only their own native 
     [
       { answers: { short: { answers: ['100'] } } },
       { decision: 'decline' },
-      { answers: { where: { answers: ['室内'] }, when: { answers: ['19:00'] } } },
+      { answers: { where: { answers: ['室内'] }, when: { answers: [timeAnswer] } } },
     ],
   );
   assert.equal(events.filter((e) => e.type === 'interaction.opened').length, 3);
@@ -117,7 +118,9 @@ test('two simultaneous questions and one permission reach only their own native 
     events.filter((e) => e.type === 'interaction.closed').map((e) => e.fact.outcome),
     ['answered', 'denied', 'answered'],
   );
-  assert.doesNotMatch(JSON.stringify(events) + driver.text(), /19:00|unrelated-path|雨天去哪里/);
+  const logged = JSON.stringify(events) + driver.text();
+  assert.ok(!logged.includes(timeAnswer));
+  assert.doesNotMatch(logged, /unrelated-path|雨天去哪里/);
   assert.throws(() => send(site.id, { answers }), { status: 409 });
 });
 
