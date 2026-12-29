@@ -41,7 +41,6 @@ function changes(base) {
     'playwright.config.mjs',
     '.oxlintrc.json',
     '.oxfmtrc.json',
-    '.github/workflows/quality.yml',
   ];
   const diff = git('diff', '--no-renames', '--name-status', '-z', ref, '--', ...roots).split('\0');
   const untracked = git('ls-files', '--others', '--exclude-standard', '-z', '--', ...roots)

@@ -19,7 +19,7 @@ T0–T3 不调用真实模型。T1 包含离线浏览器回归，定位单一 UI
 
 ## 2. 默认离线，真实调用逐项授权
 
-1. 日常执行 `npm run check:changed`，已提交的分支比较用 `npm run check:changed -- --base <ref>`。核对输出实际选择了 server、studio、engineering 中哪些套件。交付候选运行 `npm run check`，现有 Windows/Linux CI 同样走该入口。[增量路由](../../tools/check.mjs)保留现有业务套件，额外运行分层和浏览器路由自测。
+1. 日常执行 `npm run check:changed`，已提交的分支比较用 `npm run check:changed -- --base <ref>`。核对输出实际选择了 server、studio、engineering 中哪些套件。交付候选运行 `npm run check`。[增量路由](../../tools/check.mjs)保留现有业务套件，额外运行分层和浏览器路由自测。
 2. 首次搭建、协议升级或准备调用真实 Agent 时，先跑 `node tools/test-levels.mjs preflight`。它覆盖 G1 的三份离线前置测试、T3 与 Node Runner。任何失败先解决；关键平台用例跳过时查明原因。预检不生成 G1/G2，不承诺登录、模型或工具可用。
 3. 真实场景只在用户明确授权的环境里运行。按任务核对下表的资格与成本，使用一次性仓库、合成附件、临时数据目录。为当前进程提供匹配的 `WORKOS_G1_EVIDENCE`，需要交付时另给 `WORKOS_G2_EVIDENCE`。使用产生证据时的 Node 绝对路径；即使版本号相同，换用另一个 fnm 安装也可能不匹配。
 4. 只执行授权的一行，例如 `node tools/test-levels.mjs T4 attachment --live`。未指定场景、层级错误、缺证据或身份不匹配均应停止。只核对选择器时，先构建，再用 `node tools/test-e2e.mjs --live attachment --list`。该预览仅做 Playwright 收集，不运行模型。
