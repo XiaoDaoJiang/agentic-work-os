@@ -221,6 +221,28 @@ test('W2 W5 W6 W7 retries keep the chosen version, practice, materials and prior
   assert.equal(interrupted.result, null);
 });
 
+test('W2 W5 a 2.0 reader can replay revisions from the latest or an explicit source', async (t) => {
+  const f = fixture(t);
+  const first = await f.work.create(create());
+  const id = first.work.id;
+  let latest = first;
+  for (const sourceRunId of [undefined, first.current.id]) {
+    const request = {
+      runId: latest.current.id,
+      requestId: randomUUID(),
+      packageHash: latest.packageHash,
+      instruction: '加一天',
+      sourceRunId,
+    };
+    latest = await f.work.change(id, 'revise', request);
+    const stored = f.store.db
+      .prepare('SELECT input_json FROM work_requests WHERE request_id=?')
+      .get(request.requestId);
+    assert.equal(stored.input_json, JSON.stringify(request), '2.0 compares the original JSON verbatim');
+    assert.equal(latest.current.parentRunId, first.current.id);
+  }
+});
+
 test('W5 a retry cannot silently choose an older draft when the original source is unreadable', async (t) => {
   const f = fixture(t);
   const first = await f.work.create(create());

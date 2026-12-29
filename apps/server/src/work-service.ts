@@ -405,9 +405,10 @@ export class WorkService {
       if (action === 'revise') this.execution.assertStart(work.task.work.mode);
       if (!view.actions.includes(action)) throw unavailable();
       if (action === 'revise') {
-        const legacyRetry = request && request.parentRunId === undefined && !input.sourceRunId;
-        const source =
-          legacyRetry && work.runs.length > 1 ? run.id : (input.sourceRunId ?? request?.parentRunId);
+        const autoFallback = !input.sourceRunId && !view.result && work.runs.length > 1;
+        const source = input.sourceRunId ?? request?.parentRunId;
+        if (autoFallback && request && source === undefined)
+          throw invalid('无法确定上次使用的起稿版本，请重新选择。');
         const parentRunId =
           source === null ? undefined : revisionSource(this.recent(work.runs, view.result, source));
         if (source && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
@@ -422,7 +423,7 @@ export class WorkService {
           id,
           action,
           run.id,
-          JSON.stringify({ ...input, parentRunId: parentRunId ?? null }),
+          autoFallback ? JSON.stringify({ ...input, parentRunId: parentRunId ?? null }) : payload,
         );
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
