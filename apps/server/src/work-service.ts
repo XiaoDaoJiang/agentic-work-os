@@ -283,8 +283,8 @@ export class WorkService {
       notice =
         run.terminal_reason === 'agent_timeout'
           ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
-          : view.driverName
-            ? `这次未能完成。请检查本机 ${view.driverName} 的连接和登录状态，或调整要求后再试。`
+          : attempt.driverName
+            ? `这次未能完成。请检查本机 ${attempt.driverName} 的连接和登录状态，或调整要求后再试。`
             : '这次未能完成。请检查本机执行环境，或调整要求后再试。';
     }
     return {
@@ -497,13 +497,14 @@ export class WorkService {
     return { task, runs, latest, run };
   }
 
-  private summary(task: WorkTask, latest: WorkRunSummary): WorkSummary {
+  private summary(task: WorkTask, latest: WorkRunSummary | WorkRun): WorkSummary {
     const ranAt = latest.finished_at ?? latest.created_at;
     return {
       id: task.id,
       title: this.examples.find((item) => item.id === task.work.exampleId)?.title ?? summaryTitle(task.goal),
       state: attemptState(latest.state, latest.execution_mode === 'mock', latest.decision),
       mode: task.work.mode,
+      ...this.execution.driverInfo(latest),
       archivedAt: task.archivedAt,
       latestRunId: latest.id,
       createdAt: task.created_at,
@@ -515,6 +516,7 @@ export class WorkService {
     const { instruction, parentRunId, requirements, once, practice } = run.input_snapshot.task.work!;
     return {
       id: run.id,
+      ...this.execution.driverInfo(run),
       instruction,
       ...(parentRunId ? { parentRunId } : {}),
       ...(requirements ? { requirements } : {}),

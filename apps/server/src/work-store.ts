@@ -24,7 +24,7 @@ export type WorkRun = Run & {
 export type WorkRunSummary = Pick<
   WorkRun,
   'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'
->;
+> & { profileId: string | null };
 
 const workTasks = `
   SELECT t.*,
@@ -198,7 +198,8 @@ export class WorkStore {
   latestByTask() {
     const rows = this.store.db
       .prepare(`
-      SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
+      SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision},
+        json_extract(r.input_snapshot, '$.execution.profile_id') AS profileId
       ${runsWithDecisions} WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
       AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`)
       .all() as WorkRunSummary[];

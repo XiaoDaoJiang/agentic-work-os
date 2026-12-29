@@ -43,6 +43,7 @@ export interface WorkResult {
 
 export interface WorkSummary {
   id: string;
+  driverName?: string | null;
   pendingRequests?: { questions: number; permissions: number };
   title: string;
   distinction?: string;
@@ -68,6 +69,7 @@ export interface WorkSearchHits {
 
 export interface WorkAttempt {
   id: string;
+  driverName?: string | null;
   practice?: WorkPractice;
   rating?: PracticeRating;
   instruction: string;
@@ -85,7 +87,6 @@ export interface WorkStep {
 }
 
 export interface WorkOutput {
-  driverName?: string;
   result: WorkResult | null;
   progress: WorkStep[];
   pkg?: { id: string; sha256: string };

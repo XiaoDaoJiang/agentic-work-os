@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
-import { ApiError, parseReviewRequest } from './contracts.js';
+import { ApiError, parseReviewRequest, type Run } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexDriver, codexProfile } from './codex-adapter.js';
 import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
@@ -89,6 +89,9 @@ export async function createApplication(options: ApplicationOptions) {
     store, join(dataDir, 'runs'), profile ?? null, options.diagnostic?.fixtureRoot, reviewGate, directories, codexDriver,
   );
   const initialReview = options.diagnostic ? reviewGate() : initial?.review;
+  const describeRun = (run: Run) => run.execution_mode === 'mock' ? run : {
+    ...run, driverName: realExecutor.driverName(run.input_snapshot.execution?.profile_id),
+  };
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
     canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
@@ -246,16 +249,16 @@ export async function createApplication(options: ApplicationOptions) {
         if (!profile || (!options.diagnostic && !readLocalAccess(options.g1EvidencePath, undefined, profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
         if (Object.keys(input).some(key => !['execution_mode', 'request_id', 'verify', 'expected_task_revision'].includes(key)) || !('request_id' in input) || typeof input.request_id !== 'string') throw new ApiError(400, 'INVALID_INPUT', '真实执行输入字段不合法');
         const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>), taskRevision(req));
-        send(res, result.replay ? 200 : 201, result); return;
+        send(res, result.replay ? 200 : 201, { ...result, run: describeRun(result.run) }); return;
       }
       executor.assertHealthy();
       const result = store.startRun(startMatch[1]!, input, taskRevision(req));
       if (!result.replay) executor.start(result.run);
       send(res, result.replay ? 200 : 201, result); return;
     }
-    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work)); return; }
+    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work).map(describeRun)); return; }
     const runMatch = /^\/api\/runs\/([^/]+)$/.exec(path);
-    if (runMatch && method === 'GET') { send(res, 200, store.getRun(runMatch[1]!)); return; }
+    if (runMatch && method === 'GET') { send(res, 200, describeRun(store.getRun(runMatch[1]!))); return; }
     const logMatch = /^\/api\/runs\/([^/]+)\/logs$/.exec(path);
     const evidenceMatch = /^\/api\/runs\/([^/]+)\/evidence$/.exec(path);
     if (evidenceMatch && method === 'GET') {send(res,200,store.getRunEvidence(evidenceMatch[1]!));return;}
@@ -268,7 +271,7 @@ export async function createApplication(options: ApplicationOptions) {
     }
     const reviewMatch=/^\/api\/runs\/([^/]+)\/review$/.exec(path);
     if(reviewMatch&&method==='GET'){send(res,200,await realExecutor.reviewContext(reviewMatch[1]!));return;}
-    if(reviewMatch&&method==='POST'){const result=await realExecutor.review(reviewMatch[1]!,parseReviewRequest(await readJson(req)));send(res,result.replay?200:201,result);return;}
+    if(reviewMatch&&method==='POST'){const result=await realExecutor.review(reviewMatch[1]!,parseReviewRequest(await readJson(req)));send(res,result.replay?200:201,{...result,run:describeRun(result.run)});return;}
     const deliveryMatch=/^\/api\/runs\/([^/]+)\/(delivery|cleanup-workspace)$/.exec(path);
     if(deliveryMatch&&method==='POST'){
       if(!reviewGate())throw new ApiError(403,'CAPABILITY_DISABLED','当前 G2 未开放交付');
@@ -283,8 +286,7 @@ export async function createApplication(options: ApplicationOptions) {
       await readJson(req);
       const run = store.getRun(cancelMatch[1]!);
       if (run.execution_mode === 'real') {
-        if (!profile) { send(res, 200, run); return; }
-        send(res, 200, realExecutor.cancel(run.id)); return;
+        send(res, 200, describeRun(profile ? realExecutor.cancel(run.id) : run)); return;
       }
       send(res, 200, executor.cancel(run.id)); return;
     }

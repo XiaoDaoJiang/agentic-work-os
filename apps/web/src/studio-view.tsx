@@ -27,6 +27,7 @@ import {
   ancestors,
   arrange,
   groups,
+  modeLabel,
   pathOf,
   type Organizing,
   type Group,
@@ -344,7 +345,7 @@ function FindWork({
             recordLabel(work),
             pendingLabel(work),
             work.state === 'ready' && work.mode ? decisionPrompt(work.mode) : '',
-            !work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex',
+            modeLabel(work.mode, work.driverName),
             work.archivedAt ? '已归档' : '',
           ]
             .join(' ')
@@ -493,8 +494,7 @@ function FindWork({
                         work.id === current && <b>当前 · </b>
                       )}
                       {work.archivedAt ? '已归档 · ' : ''}
-                      {!work.mode ? '项目' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
-                      {dateLabel(work.updatedAt)}
+                      {modeLabel(work.mode, work.driverName) || '项目'} · {dateLabel(work.updatedAt)}
                       {index.get(work.id)?.project && ' · ' + index.get(work.id)?.project}
                       {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
@@ -672,7 +672,7 @@ export const Sidebar = memo(function Sidebar({
                         <span>{work.location === 'local' ? 'Local' : 'Worktree'}</span>
                       )}
                       {work.mode === 'codex'
-                        ? '本机 Codex'
+                        ? modeLabel(work.mode, work.driverName)
                         : work.mode && work.state !== 'accepted' && work.state !== 'finished' && '演示'}
                       {recordStatus(work)}
                     </span>
@@ -711,8 +711,8 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
                     <Distinction work={work} />
                   </strong>
                   <small>
-                    {!work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
-                    {work.archivedAt && dateLabel(work.archivedAt)} 归档
+                    {modeLabel(work.mode, work.driverName)} · {work.archivedAt && dateLabel(work.archivedAt)}{' '}
+                    归档
                   </small>
                 </span>
                 {status(work.state, work.mode)}
@@ -1495,7 +1495,7 @@ export function WorkView({
       <div className="work-heading">
         <HandoffPanel key={current.state} detail={detail} version={version} busy={busy} load={loadHandoff} />
         <div className="work-meta" role="status">
-          <span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>
+          <span className="mode-flag">{modeLabel(work.mode, current.driverName)}</span>
           {status(current.state, work.mode, canAccept && !editing && !refreshError)}
           {current.state === 'accepted' && !can('download') && <span className="work-state">暂不可下载</span>}
           {work.archivedAt && (

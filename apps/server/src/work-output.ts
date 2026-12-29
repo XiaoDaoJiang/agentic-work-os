@@ -109,7 +109,7 @@ export function workFiles(entries: Entry[]): WorkResult['outputs'] {
   );
 }
 
-export function workProgress(run: Run, frames: Frames, driverName?: string): WorkStep[] {
+export function workProgress(run: Run, frames: Frames, driverName?: string | null): WorkStep[] {
   const steps: WorkStep[] = [{ label: '已收到要求', status: 'complete' }];
   for (const { type, text } of messages(frames)) {
     if (type === 'activity' && text) steps.push({ label: text.slice(0, 180), status: 'complete' });

@@ -1,4 +1,5 @@
 import { FolderButton, WorkspaceSelect } from './studio-folder';
+import { modeLabel } from './studio-grouping';
 import React, { useEffect, useRef, useState } from 'react';
 // Pure shared contract only; no server/runtime module is bundled into the browser.
 import { ApiError, agentTimeoutMs, type CodeTask as Task, type TaskInput, type CodeRun as Run, type RunLog, type Scenario, type RunEvidence, type ReviewContext } from '../../server/src/contracts';
@@ -42,7 +43,21 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : '操作失败，请刷新后查看工作记录。';
 }
 const states: Record<Run['state'], string> = { waiting_review:'待审核', completed:'审核完成', running: '模拟运行中', succeeded: '模拟成功', failed: '模拟失败', cancelled: '模拟取消', interrupted: '模拟中断' };
-const stateLabel = (run: Run) => run.execution_mode === 'mock' ? states[run.state] : run.input_snapshot.task.workspace_mode === 'local' && run.state === 'succeeded' ? '执行结束' : run.input_snapshot.verification ? ({waiting_review:'等待人工审核',completed:'审核完成',running:'执行与验证中',succeeded:'执行已结束',failed:'运行失败',cancelled:'已确认取消',interrupted:'停止状态未知 · 资源保持锁定'})[run.state] : ({ waiting_review:'等待人工审核',completed:'审核完成', running: 'Codex 执行中', succeeded: 'Agent 已退出 · 尚未验证', failed: '运行失败', cancelled: '已确认取消', interrupted:'停止状态未知 · 资源保持锁定' })[run.state];
+function stateLabel(run: Run) {
+  if (run.execution_mode === 'mock') return states[run.state];
+  if (run.state === 'succeeded') {
+    if (run.input_snapshot.task.workspace_mode === 'local') return '执行结束';
+    return run.input_snapshot.verification ? '执行已结束' : 'Agent 已退出 · 尚未验证';
+  }
+  if (run.state === 'running') {
+    if (run.input_snapshot.verification) return '执行与验证中';
+    return run.driverName === null ? '执行中' : (run.driverName ?? 'Codex') + ' 执行中';
+  }
+  return {
+    waiting_review: '等待人工审核', completed: '审核完成', failed: '运行失败',
+    cancelled: '已确认取消', interrupted: '停止状态未知 · 资源保持锁定',
+  }[run.state];
+}
 const phases = ['prepare', 'agent', 'test', 'review', 'complete'] as const;
 type ResourceLock = {run_id:string|null;task_id:string|null;facts:unknown}|null;
 type StartAttempt = {taskId: string; revision: number; mode: Run['execution_mode']; scenario: Scenario; id: string};
@@ -280,6 +295,8 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
   }, [runId, running, uncertain]);
   if (!run) return null;
   const selectedPhase = chosenPhase ?? run.phase;
+  const driver = run.driverName === undefined ? 'Codex' : run.driverName;
+  const logTitle = run.execution_mode === 'mock' ? '演示记录' : run.input_snapshot.verification ? '执行和验证记录' : driver ? `${driver} 执行日志` : '执行日志';
   const local = run.input_snapshot.task.workspace_mode === 'local';
   const sections = local ? views.filter(item => item === '输出' || item === '概览') : views;
   const view = chosenView ?? (local ? '输出' : initialView(run));
@@ -290,7 +307,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
   const verified = awaitProof && !error && evidence?.verification?.outcome === 'passed' && evidence.verification.version_match === 'match';
   return <section aria-label="运行结果">
     <div className="section-heading run-heading"><h2>本版要求</h2>
-      <span data-testid="current-phase" className="hint">{run.execution_mode === 'mock' ? '演示' : '本机 Codex'} · 当前阶段 · {phaseLabels[run.phase]}</span>
+      <span data-testid="current-phase" className="hint">{modeLabel(run.execution_mode === 'mock' ? 'demo' : 'codex', run.driverName)} · 当前阶段 · {phaseLabels[run.phase]}</span>
       <span data-testid="run-state" className={`badge ${awaitProof && !verified ? 'muted' : run.state}`}>{verified ? '验证命令通过 · 捕获版本一致' : stateLabel(run)}</span></div>
     <section aria-label="本次冻结目标">
       {run.input_snapshot.task.material_names?.length && <p>本次材料 · {run.input_snapshot.task.material_names.join('、')}</p>}
@@ -301,7 +318,7 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     {run.execution_mode === 'real' && run.state === 'failed' && <FailureEvidence run={run} evidence={evidence} stale={!!error}/>}
     {run.state!=='completed'&&<p data-testid="next-step" className="next-step">下一步 · {!resourcesReady?'等待本地服务恢复读取，当前资源状态无法确认。':resourceLock?'先检查当前持锁对象与受控进程，保留本次记录。':run.state==='running'?'观察执行，或请求取消并等待停止确认。':run.state==='waiting_review'?'核对本次目标、变更和验证结果，再作出人工决定。':run.execution_mode==='mock'?'本次演示没有真实交付。可调整目标后再次运行。':run.state==='interrupted'?'停止事实未知，保留历史并核对受控进程，不要自动重试。':run.input_snapshot.task.workspace_mode === 'local'?'在原目录查看结果，或编辑要求后继续。已写入的改动不会自动撤销。':'保留证据，调整任务后显式发起下一次尝试。'}</p>}
     {run.state === 'running' && cancelStatus && <p role="status" data-testid="cancel-status">{cancelStatus}</p>}
-    {run.state === 'running' && <button type="button" className="danger" onClick={requestCancel} disabled={busy}>{run.execution_mode === 'mock' ? '停止演示' : '请求取消 Codex'}</button>}
+    {run.state === 'running' && <button type="button" className="danger" onClick={requestCancel} disabled={busy}>{run.execution_mode === 'mock' ? '停止演示' : driver ? `请求取消 ${driver}` : '请求取消'}</button>}
     {run.execution_mode === 'mock' && run.state === 'interrupted' && <p className="warning">服务重启时演示尚未结束。这次演示已中断，可以手动再试一次。</p>}
     <nav className="evidence-nav" aria-label="证据导航">{sections.map(item =>
       <button type="button" key={item} aria-current={view === item ? 'page' : undefined}
@@ -327,8 +344,8 @@ function RunDetail({ run, onCancel, busy, onChanged, resourcesReady, resourceLoc
     {!loaded&&!error&&<p role="status">正在读取执行证据与日志…</p>}
     {error&&<p role="alert" className="error">执行证据暂不可更新，旧记录已过期。{error}</p>}
     {(view === '输出' || view === '概览') && <details key={view} open={chosenView === '输出'}><summary>执行日志 · {loaded?`${logs.length} 条`:'正在读取'}</summary>
-    <div className="log-heading"><h3>{run.execution_mode === 'mock' ? '演示记录' : run.input_snapshot.verification ? '执行和验证记录' : 'Codex 执行日志'}</h3><span>{logs.length} 条{running && ' · 自动刷新'}</span></div>
-    <div role="log" aria-label={run.execution_mode === 'mock' ? '演示记录' : run.input_snapshot.verification ? '执行和验证记录' : 'Codex 执行日志'} aria-live="polite" className="logs">{logs.map(log => <p key={log.sequence}><time dateTime={log.created_at}>{new Date(log.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</time><span>{log.message}</span></p>)}</div></details>}
+    <div className="log-heading"><h3>{logTitle}</h3><span>{logs.length} 条{running && ' · 自动刷新'}</span></div>
+    <div role="log" aria-label={logTitle} aria-live="polite" className="logs">{logs.map(log => <p key={log.sequence}><time dateTime={log.created_at}>{new Date(log.created_at).toLocaleTimeString('zh-CN', { hour12: false })}</time><span>{log.message}</span></p>)}</div></details>}
     {view === '输出' && <OutputFrames rows={evidence?.output} label="阶段输出"/>}
     <details className="project-diagnostics">
     <summary>执行详情</summary>

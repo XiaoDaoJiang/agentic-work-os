@@ -12,7 +12,7 @@ import type {
   WorkStep,
 } from './work-contract.js';
 import { blocksStart, type Delivery } from './work-domain.js';
-import type { WorkStore, WorkRequest, WorkRun } from './work-store.js';
+import type { WorkStore, WorkRequest, WorkRun, WorkRunSummary } from './work-store.js';
 
 export interface WorkOptions {
   canRun: () => boolean;
@@ -26,7 +26,7 @@ const disabled = () => new ApiError(403, 'CAPABILITY_DISABLED', '当前本机配
 
 export type WorkDrivers = [
   mock: Pick<MockExecutor, 'assertHealthy' | 'start' | 'cancel'>,
-  real: Pick<RealExecutor, 'inspectWork' | 'start' | 'cancel' | 'delivery' | 'review'>,
+  real: Pick<RealExecutor, 'driverName' | 'inspectWork' | 'start' | 'cancel' | 'delivery' | 'review'>,
   options: WorkOptions,
 ];
 
@@ -51,6 +51,12 @@ export class WorkExecution {
     private readonly real: WorkDrivers[1],
     private readonly options: WorkOptions,
   ) {}
+
+  driverInfo(run: WorkRun | WorkRunSummary) {
+    if (run.execution_mode === 'mock') return {};
+    const id = 'input_snapshot' in run ? run.input_snapshot.execution?.profile_id : run.profileId;
+    return { driverName: this.real.driverName?.(id) ?? null };
+  }
 
   canRead(run: Run) {
     return (
@@ -105,7 +111,6 @@ export class WorkExecution {
       });
     };
     return {
-      driverName: output.driverName,
       progress: output.progress,
       result: output.result,
       check: output.check,

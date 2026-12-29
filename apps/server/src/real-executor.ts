@@ -403,11 +403,13 @@ export class RealExecutor {
         }
         return {...result,diff,summary};
     }
+    driverName(profileId?: string | null) {
+        return profileId === this.driver.id ? this.driver.name : null;
+    }
     inspectWork(run: Run): WorkOutput {
         const evidence=this.store.getRunEvidence(run.id);
-        const driverName = run.input_snapshot.execution?.profile_id === this.driver.id ? this.driver.name : undefined;
-        const status = { driverName, progress: workProgress(run, evidence.output, driverName) };
-        if (run.state!=='waiting_review' && run.state!=='completed') return {...status,result:null};
+        const progress=workProgress(run, evidence.output, this.driverName(run.input_snapshot.execution?.profile_id));
+        if (run.state!=='waiting_review' && run.state!=='completed') return {progress,result:null};
         const rows=this.store.artifacts(run.id);
         const pkg=rows.find(row=>row.type==='change_package');
         const checked=evidence.verification;
@@ -416,13 +418,13 @@ export class RealExecutor {
         try {
             const {summary, manifest}=this.sealed(run,evidence,rows);
             return {
-                ...status,pkg,cleaned,
+                progress,pkg,cleaned,
                 check: checked?.version_match!=='match'?'changed':checked.outcome==='passed'?'passed':'failed',
                 result:{summary:summary || '文件已生成，请查看本次成果。', outputs:workFiles(manifest.entries)}
             };
         } catch(error) {
             if (!(error instanceof ApiError)) throw error;
-            return {...status, result:null, pkg:error.code==='EVIDENCE_INVALID'?pkg:undefined};
+            return {progress, result:null, pkg:error.code==='EVIDENCE_INVALID'?pkg:undefined};
         }
     }
     async reviewContext(id:string):Promise<ReviewContext> {

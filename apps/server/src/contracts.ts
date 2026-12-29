@@ -69,7 +69,7 @@ export interface RealSnapshot {
   helper_revision?: string;
   review_identity?: string;
 }
-export type CodeRun = Run<CodeTask>;
+export type CodeRun = Run<CodeTask> & { driverName?: string | null };
 export interface Run<T extends Task = Task> {
   id: string; task_id: string; execution_mode: 'mock' | 'real'; scenario: Scenario;
   state: RunState; phase: Phase; created_at: string; finished_at: string | null;
