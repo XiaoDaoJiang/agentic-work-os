@@ -324,7 +324,7 @@ function validEvent(fact: HandoffFact, seen: Map<string, HandoffFact>) {
   }
 }
 
-function orderedTrace(pack: Handoff) {
+export function orderedTrace(pack: Handoff) {
   if (!Array.isArray(pack.trace)) return;
   const { workId, attemptId, state, mode, references } = pack.snapshot;
   if (!pack.trace.length) return references.length ? undefined : [];

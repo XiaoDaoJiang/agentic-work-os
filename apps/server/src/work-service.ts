@@ -2,6 +2,7 @@ import { validMaterialName, maxMaterialCount, maxMaterialBytes, exampleEdit } fr
 import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
 import { projectHandoff } from './work-handoff.js';
+import { projectWorkTrace, type TraceObserver } from './work-trace.js';
 import type { Store } from './store.js';
 import { WorkOrganization, workDirectories } from './work-organization.js';
 import { WorkPractices } from './work-practices.js';
@@ -302,9 +303,33 @@ export class WorkService {
     };
   }
 
+  private project({ run, runs }: WorkRecord, result?: WorkResult) {
+    const history = runs.slice(0, runs.indexOf(run) + 1).map((item) => this.attempt(item));
+    return projectHandoff(run, history, this.records.handoffTimes(run), result);
+  }
+
+  trace(id: string, runId?: string, observe?: TraceObserver) {
+    const work = this.load(id, runId);
+    const { run, runs } = work;
+    if (!this.execution.canRead(run)) throw missing();
+    const pack = this.project(work);
+    const parent = runs.find((item) => item.id === pack.snapshot.parentRunId);
+    const readable = parent && runs.indexOf(parent) < runs.indexOf(run) && this.execution.canRead(parent);
+    const trace = projectWorkTrace(pack, this.records.submission(run), readable ? parent.id : undefined);
+    if (observe) {
+      for (const { kind, durationMs } of trace.activities) {
+        void Promise.resolve()
+          .then(() => observe({ attemptId: run.id, kind, durationMs }))
+          .catch(() => undefined);
+      }
+    }
+    return trace;
+  }
+
   async handoff(id: string, runId: string, include?: unknown) {
     if (!runId) throw invalid('请选择要交接的版本。');
-    const { run, runs } = this.load(id, runId);
+    const work = this.load(id, runId);
+    const { run } = work;
     if (!this.execution.canRead(run))
       throw unavailable('当前配置无法交接这版工作。请恢复对应的本机配置和交付资格后再读取。');
     if (
@@ -314,8 +339,7 @@ export class WorkService {
       throw invalid('交接版本不一致。');
     const result = include ? await this.change(id, 'download', include) : undefined;
     if (result && !('outputs' in result)) throw unavailable();
-    const history = runs.slice(0, runs.indexOf(run) + 1).map((item) => this.attempt(item));
-    return projectHandoff(run, history, this.records.handoffTimes(run), result);
+    return this.project(work, result);
   }
 
   async create(raw: unknown): Promise<WorkDetail> {

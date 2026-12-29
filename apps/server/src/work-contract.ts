@@ -162,6 +162,27 @@ export interface Handoff {
   results: Record<string, WorkResult>;
 }
 
+export type WorkTraceLink =
+  | { kind: 'requestedBy'; eventId: string; requestId: string }
+  | { kind: 'replyTo'; eventId: string; targetEventId: string }
+  | { kind: 'decisionOn' | 'revisedFrom'; eventId: string; workId: string; attemptId: string };
+
+export interface WorkActivity {
+  kind: 'demo' | 'execution' | 'review' | 'question' | 'permission';
+  startEventId: string | null;
+  endEventId: string | null;
+  durationMs: number | null;
+}
+
+export interface WorkTrace {
+  workId: string;
+  attemptId: string;
+  events: HandoffFact[];
+  links: WorkTraceLink[];
+  activities: WorkActivity[];
+  unavailable: number;
+}
+
 export type HandoffQuery =
   | { op: 'current' }
   | { op: 'show'; workId: string }

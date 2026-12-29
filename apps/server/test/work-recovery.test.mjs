@@ -22,7 +22,7 @@ const target = ({ current, packageHash }, options) => ({
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'work-recovery-'));
-  const f = { reopen, starts: 0, reviews: 0, deliveries: 0, unavailable: new Set() };
+  const f = { reopen, starts: 0, reads: 0, reviews: 0, deliveries: 0, unavailable: new Set() };
   function stop(point) {
     if (f.cut === point) throw lost;
   }
@@ -65,6 +65,7 @@ function fixture(t) {
         return { run: store.getRun(run.id) };
       },
       inspectWork(run) {
+        f.reads++;
         return {
           progress: [],
           pkg: pkg(run.id),
@@ -115,6 +116,7 @@ for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
       f.reopen();
       await assert.rejects(f.work.create({ ...input, instruction: '替换行程' }), collision);
       if (!f.store.listRuns(id).length) {
+        assert.throws(() => f.work.trace(id), { code: 'NOT_FOUND' });
         assert.deepEqual(f.work.list().works, []);
         assert.deepEqual(f.work.organization.list(), []);
         assert.deepEqual(f.work.matchingGoals('行程'), {});
@@ -129,6 +131,7 @@ for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
       if (run) assert.equal(view.current.id, run.id);
       assert.equal(view.current.state, cut === 'registered' ? 'interrupted' : 'ready');
       if (cut === 'registered') {
+        assert.deepEqual(f.work.trace(id).activities, []);
         assert.equal(f.store.resourceLock().run_id, run.id);
         await assert.rejects(f.work.create(create()), held);
       }
@@ -139,6 +142,115 @@ for (const cut of ['input', 'reserved', 'registered', 'sealed', 'reply']) {
     assert.equal(f.starts, ['registered', 'reserved'].includes(cut) ? 0 : 1);
   });
 }
+
+test('K3.1-1 reading the original submission, draft and decision rechecks access without opening results', async (t) => {
+  const f = fixture(t);
+  const input = create();
+  const first = await f.work.create(input);
+  const id = first.work.id;
+  const source = first.current.id;
+  await f.work.change(id, 'accept', target(first));
+  const request = target(first, { instruction: '第二版', sourceRunId: source });
+  const second = await f.work.change(id, 'revise', request);
+  const other = await f.work.create(create());
+  f.reopen();
+  const effects = () => [
+    f.store.db.prepare('SELECT total_changes() AS n').get().n,
+    f.starts,
+    f.reads,
+    f.deliveries,
+  ];
+  const baseline = effects();
+  const original = f.work.trace(id, source);
+  const [received, sealed, ended, decided] = original.events;
+  assert.equal(sealed.kind, 'result.sealed');
+  assert.equal(decided.outcome, 'accepted');
+  assert.deepEqual(original.links, [
+    { kind: 'requestedBy', eventId: received.id, requestId: input.requestId },
+    { kind: 'decisionOn', eventId: decided.id, workId: id, attemptId: source },
+  ]);
+  assert.deepEqual(original.activities[0], {
+    kind: 'execution',
+    startEventId: null,
+    endEventId: ended.id,
+    durationMs: null,
+  });
+  const trace = f.work.trace(id);
+  assert.equal(trace.attemptId, second.current.id);
+  assert.equal(trace.links[0].requestId, request.requestId);
+  assert.equal(trace.links[1].attemptId, source);
+  assert.equal(trace.activities.at(-1).kind, 'review');
+  assert.equal(trace.activities.at(-1).durationMs, null);
+  assert.throws(() => f.work.trace(id, other.current.id), { code: 'NOT_FOUND' });
+  f.revoked = source;
+  assert.throws(() => f.work.trace(id, source), { code: 'NOT_FOUND' });
+  const redacted = f.work.trace(id);
+  assert.equal(redacted.unavailable, 1);
+  assert.deepEqual(redacted.links, [trace.links[0]]);
+  for (const hidden of [source, input.requestId, input.instruction, request.instruction])
+    assert.ok(!JSON.stringify(redacted).includes(hidden));
+  f.revoked = undefined;
+  assert.deepEqual(f.work.trace(id), trace);
+  assert.deepEqual(effects(), baseline);
+});
+
+test('K3.1-1 simultaneous questions keep their own times and a late reply cannot close a new question', async (t) => {
+  const f = fixture(t);
+  const input = create();
+  f.cut = 'registered';
+  await assert.rejects(f.work.create(input), lost);
+  const id = f.records.request(input.requestId).task_id;
+  const [run] = f.store.listRuns(id);
+  function record(key, seconds, outcome) {
+    f.store.recordInteraction(run.id, outcome ? 'interaction.closed' : 'interaction.opened', {
+      kind: 'question',
+      id: key,
+      blocking: true,
+      outcome,
+      at: '2026-12-28T10:00:0' + seconds + 'Z',
+    });
+  }
+  record('q1', 1);
+  record('q2', 2);
+  record('q1', 3, 'expired');
+  record('q1', 4, 'answered');
+  record('q2', 5, 'answered');
+  record('q3', 6);
+  const trace = f.work.trace(id);
+  assert.deepEqual(
+    trace.events.map((e) => e.seq),
+    [1, 2, 4, 6, 10, 12],
+  );
+  assert.deepEqual(trace.links.slice(1), [
+    { kind: 'replyTo', eventId: run.id + '_6', targetEventId: run.id + '_2' },
+    { kind: 'replyTo', eventId: run.id + '_10', targetEventId: run.id + '_4' },
+  ]);
+  assert.deepEqual(
+    trace.activities.map((a) => a.durationMs),
+    [2000, 3000, null],
+  );
+  const seen = [];
+  assert.deepEqual(
+    f.work.trace(id, run.id, (record) => seen.push(record)),
+    trace,
+  );
+  assert.deepEqual(
+    f.work.trace(id, run.id, () => {
+      throw lost;
+    }),
+    trace,
+  );
+  assert.deepEqual(
+    f.work.trace(id, run.id, () => new Promise(() => {})),
+    trace,
+  );
+  await Promise.resolve();
+  assert.deepEqual(
+    seen,
+    [2000, 3000, null].map((durationMs) => ({ attemptId: run.id, kind: 'question', durationMs })),
+  );
+  assert.deepEqual(f.work.trace(id), trace);
+});
 
 async function revision(t, cut) {
   const f = fixture(t);

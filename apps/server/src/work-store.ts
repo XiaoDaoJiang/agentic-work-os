@@ -69,6 +69,14 @@ export class WorkStore {
       .iterate();
   }
 
+  submission(run: WorkRun) {
+    return this.store.db
+      .prepare(`SELECT w.request_id FROM runs r JOIN work_requests w
+        ON w.task_id=r.task_id AND w.operation_id=r.request_id
+        WHERE r.task_id=? AND r.id=? AND w.action IN ('create','revise')`)
+      .get(run.task_id, run.id)?.request_id as string | undefined;
+  }
+
   handoffTimes(run: WorkRun) {
     if (run.execution_mode === 'mock') {
       const row = this.store.db

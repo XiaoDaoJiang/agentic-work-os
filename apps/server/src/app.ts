@@ -204,6 +204,13 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (workMatch?.[2] === 'trace' && method === 'GET') {
+      const attempts = url.searchParams.getAll('runId');
+      if (attempts.length !== url.searchParams.size || attempts.length > 1 || attempts[0] === '')
+        throw new ApiError(400, 'INVALID_INPUT', '可指定一次尝试，或省略 runId 查看最近一次。');
+      send(res, 200, works.trace(workMatch[1]!, attempts[0]));
+      return;
+    }
     if (workMatch?.[2] === 'practices' && (method === 'GET' || method === 'POST')) {
       const id=workMatch[1]!;
       send(res,200,method==='GET'?works.practices.list(id):works.practices.update(id,await readJson(req)));return;
