@@ -9,6 +9,8 @@
 | 从新建到重开 | [本机请求](../../apps/server/test/work-journey.test.mjs) |
 | 状态、接续版本与可用操作 | [领域规则](../../apps/server/test/work-domain.test.mjs) |
 | 重试、改稿、历史、验收与交付 | [工作服务](../../apps/server/test/work-service.test.mjs) |
+| 请求已经写入，回包前重启 | [各断点重开两次，核对起稿版本、材料、决定和资源锁](../../apps/server/test/work-recovery.test.mjs) · [核对原提交和确认成果](../../tests/e2e/studio-input.spec.mjs) |
+| 更换执行驱动后，哪些规则仍由工作台决定 | [Codex 合成服务与中性驱动的共用用例](../../apps/server/test/work-driver-contract.test.mjs) · [进度和回答](../../apps/server/test/work-output.test.mjs) |
 | 同时待验收与执行占用 | [执行位置](../../apps/server/test/work-slots.test.mjs) |
 | 交接与撤权 | [版本](../../apps/server/test/work-handoff.test.mjs) · [授权](../../apps/server/test/work-link.test.mjs) |
 | 归属、提问与做法 | [组织](../../apps/server/test/work-organization.test.mjs) · [交互](../../apps/server/test/work-interactions.test.mjs) · [评估](../../apps/server/test/work-evaluation.test.mjs) |
