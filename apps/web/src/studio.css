@@ -542,6 +542,12 @@ kbd {
   align-items: center;
   gap: 4px 12px;
 }
+.recovery li:focus {
+  padding-inline-start: 8px;
+  background: var(--accent-tint);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .recovery li > :first-child {
   min-width: 0;
   flex: 1 1 250px;

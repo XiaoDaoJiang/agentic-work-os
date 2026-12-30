@@ -1012,7 +1012,9 @@ export function Composer({
                 同意将新工作加入「{verified.project}」
               </label>
             )}
-            {verified === null && <span role="alert">请检查原稿的项目和权限，或移除材料后继续。</span>}
+            {verified === null && (
+              <span role="alert">请先重新核对原稿。若仍无法查看，请检查项目和权限，或移除材料后继续。</span>
+            )}
             <div className="text-material-actions">
               {verified === null && (
                 <button type="button" className="plain-link" disabled={!!pending} onClick={recheckSource}>

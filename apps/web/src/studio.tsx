@@ -635,16 +635,19 @@ function App() {
             (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
           )
         : undefined);
-    if (
-      tracked &&
-      !previous &&
-      unconfirmed.some(
+    if (tracked && !previous) {
+      const conflict = unconfirmed.find(
         (entry) =>
           entry.data.instruction === data.instruction && (action === 'create' || !!entry.files?.length),
-      )
-    ) {
-      setActionError('这份要求已按其他方式提交。请重试原提交，或忽略对应提示后再开始。');
-      return;
+      );
+      if (conflict) {
+        setFeedback('');
+        setActionError(
+          '这份要求已按其他方式提交。请核对高亮的提交。若要另行提交，请先点该条的「忽略提示」。',
+        );
+        document.getElementById(`submission-${conflict.requestId}`)?.closest('li')?.focus();
+        return;
+      }
     }
     const key = JSON.stringify([path, data]);
     const requestId = (tracked ? previous?.requestId : retryIds.current.get(key)) ?? crypto.randomUUID();
@@ -683,6 +686,10 @@ function App() {
         if (result?.status === 'started' && (!result.source || retry?.lookup)) {
           clearSubmission(requestId);
           navigate(workHref(result.workId, result.attemptId));
+          return;
+        }
+        if (result?.status === 'pending' && !result.source && sameSource(data.textSource, draft.textSource)) {
+          setVerified((latest) => (latest === verified ? null : latest));
           return;
         }
         if (!result?.source) throw new Error('无法核对原提交或原稿，请稍后再试。');
@@ -952,7 +959,7 @@ function App() {
           const lookup = check?.status === 'started' && (!origin || disabled || !!missing);
           const description = `submission-${entry.requestId}`;
           return (
-            <li key={entry.requestId}>
+            <li key={entry.requestId} tabIndex={-1}>
               <div id={description}>
                 <strong>
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}

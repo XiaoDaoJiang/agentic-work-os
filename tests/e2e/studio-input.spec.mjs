@@ -156,7 +156,8 @@ test('pending budgets identify their own quotes after reload and only recover a 
   await expect(conflict).toContainText('这份要求已按其他方式提交');
   await expect(conflict).not.toContainText(quote);
   await expect(first).toBeFocused();
-  await expect(first).toBeInViewport();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('pending-pc-conflict.png') });
   await expect(rows).toHaveCount(2);
   expect(posts).toHaveLength(2);
   await button('移除').click();
