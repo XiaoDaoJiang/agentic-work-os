@@ -302,16 +302,20 @@ test('draft and history links stop opening an original moved to another project 
   await editor.close();
 });
 
-for (const action of ['转为普通文字', '开始演示', '重试上次提交']) {
-  test(`a moved text source stays selected but unavailable after ${action}`, async ({ page }) => {
+for (const [cause, action] of [
+  ['moved', '转为普通文字'],
+  ['moved', '开始演示'],
+  ['moved', '重试上次提交'],
+  ['denied', '重试上次提交'],
+]) {
+  test(`a ${cause} text source stays selected but unavailable after ${action}`, async ({ page }) => {
     const button = (name) => page.getByRole('button', { name, exact: true });
     const input = page.locator('#instruction');
     const selected = page.getByRole('group', { name: '选用的文字材料' });
     await input.fill('场地报价');
     await button('开始演示').click();
     await expect(button('引用到新工作')).toBeVisible();
-    const editor = await page.context().newPage();
-    await editor.goto(page.url());
+    const original = page.url();
     await button('引用到新工作').click();
     await expect(selected).toContainText('场地报价');
     await input.fill('另计交通费');
@@ -325,13 +329,22 @@ for (const action of ['转为普通文字', '开始演示', '重试上次提交'
       });
       await button('开始演示').click();
       await expect(pending).toContainText('未开始');
-      await page.route('**/api/work-submissions/*', (route) => route.abort(), { times: 1 });
+      const check = cause === 'denied' ? '**/api/works/*/source?*' : '**/api/work-submissions/*';
+      await page.route(check, (route) => route.abort(), { times: 1 });
       await button(action).click();
       await expect(pending).toContainText('场地报价');
       await expect(button('开始演示')).toBeEnabled();
     }
-    await moveWork(editor, '其他项目');
-    await editor.close();
+    if (cause === 'denied') {
+      await page.route('**/api/works/*/source?*', (route) =>
+        route.fulfill({ status: 409, json: { code: 'TEXT_SOURCE_UNAVAILABLE' } }),
+      );
+    } else {
+      const editor = await page.context().newPage();
+      await editor.goto(original);
+      await moveWork(editor, '其他项目');
+      await editor.close();
+    }
 
     await button(action).click();
     if (action === '重试上次提交') {
