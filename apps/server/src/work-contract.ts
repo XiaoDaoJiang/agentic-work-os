@@ -109,7 +109,6 @@ export function summaryTitle(goal: string) {
   if (title.length <= limit) return title;
   const part = titleParts(title);
   const gap = title.length - limit + 1;
-  // 尾段尽量从完整的一句开始，让报价和前面的供应商留在一起。
   const suffix = title.length - 27;
   const sentence = title.lastIndexOf('。', suffix - 1) + 1;
   const tail = sentence >= title.length - limit / 2 ? sentence : suffix;

@@ -11,6 +11,8 @@
 | 重试、改稿、历史、验收与交付 | [工作服务](../../apps/server/test/work-service.test.mjs) |
 | 请求已经写入，回包前重启 | [各断点重开两次，核对起稿版本、材料、决定和资源锁](../../apps/server/test/work-recovery.test.mjs) · [核对原提交和确认成果](../../tests/e2e/studio-input.spec.mjs) |
 | 更换执行驱动后，哪些规则仍由工作台决定 | [Codex 合成服务与中性驱动的共用用例](../../apps/server/test/work-driver-contract.test.mjs) · [进度和回答](../../apps/server/test/work-output.test.mjs) |
+| PC Web 核对待处理的报价 | [只读查询](../../apps/server/test/api.test.mjs) · [断线前后不重复开工](../../apps/server/test/work-recovery.test.mjs) · [按项目和版次辨认原稿](../../tests/e2e/studio-input.spec.mjs) |
+| PC Web 查找与组合材料 | [金额显示与查找](../../tests/e2e/studio-find.spec.mjs) · [两种选用顺序都按同一项目核对](../../tests/e2e/studio-practices.spec.mjs) |
 | 同时待验收与执行占用 | [执行位置](../../apps/server/test/work-slots.test.mjs) |
 | 查明原提交、起稿与验收决定 | [独立轨迹查询、v1 续读与冲突](../../apps/server/test/work-handoff.test.mjs) · [并发提问、重开、撤权与观察故障](../../apps/server/test/work-recovery.test.mjs) |
 | 交接与撤权 | [版本](../../apps/server/test/work-handoff.test.mjs) · [授权](../../apps/server/test/work-link.test.mjs) |
