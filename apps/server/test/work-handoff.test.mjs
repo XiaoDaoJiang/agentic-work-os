@@ -104,6 +104,18 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   await api(url + '/trace?runId=', undefined, 400);
   await api(url + '/trace?runId=' + runId + '&runId=' + first.current.id, undefined, 400);
   await api(url + '/trace?after=1', undefined, 400);
+  const source = url + '/source';
+  const original = await api(source + '?runId=' + first.current.id);
+  assert.equal(original.attemptId, first.current.id);
+  assert.equal(original.version, 1);
+  assert.equal((await api(source + '?runId=' + runId)).version, 3);
+  await api(source + '?runId=' + first.current.id + '&runId=' + runId, undefined, 400);
+  await api(source + '?runId=' + runId + '&runId=' + first.current.id, undefined, 400);
+  await api(source + '?runId=' + runId + '&after=1', undefined, 400);
+  await api(source + '?runId=', undefined, 400);
+  await api(source + '?runId=%20', undefined, 400);
+  await api(source, undefined, 400);
+  await api(source + '?runId=wrong_run', undefined, 404);
   for (const blocked of [
     'input_snapshot',
     'source_path',

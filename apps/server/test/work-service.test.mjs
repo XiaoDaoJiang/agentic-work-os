@@ -253,6 +253,34 @@ test('text material refuses a forged source, wrong project or edited content bef
   assert.equal(work.organization.get(selected.work.id).project, '读书会');
 });
 
+test('text material and a practice must share a project before creating work', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  async function accepted(instruction, project) {
+    const { work: origin, current } = await work.create({ mode: 'demo', instruction, requestId: randomUUID() });
+    await settled(work, origin.id);
+    await work.organization.update(origin.id, { project, revision: 0, parentId: null, tags: [], directories: [] });
+    await work.change(origin.id, 'accept', change(current));
+    const { version, ...source } = work.textSource(origin.id, current.id);
+    return source;
+  }
+  const budget = await accepted('绿厅预算', '绿厅');
+  const quote = await accepted('蓝厅报价', '蓝厅');
+  const { choices: [practice] } = work.practices.update(budget.workId, {
+    action: 'save', runId: budget.attemptId, text: '单列税项',
+  });
+  const input = { mode: 'demo', instruction: '新预算要点', requestId: randomUUID(), practiceId: practice.id };
+  await assert.rejects(work.create({ ...input, textSource: quote }), {
+    status: 409,
+    code: 'PRACTICE_PROJECT_MISMATCH',
+    message: /项目不同.*移除做法.*移除.*材料/,
+  });
+  assert.equal(store.listRuns().length, 2);
+  assert.equal(work.list().works.length, 2);
+  const created = await work.create({ ...input, textSource: budget });
+  assert.equal(created.current.practice.id, practice.id);
+  assert.equal(created.textMaterial.source.workId, budget.workId);
+});
+
 test('W4 W7 empty or malformed saved results cannot be accepted, downloaded or reused', async (t) => {
   for (const result of [
     { summary: ' \n ', outputs: [] },
