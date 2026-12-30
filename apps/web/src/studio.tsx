@@ -407,9 +407,9 @@ function App() {
       ? stop
       : undefined;
   const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
-  const checkSources = !workId && !archive && !inProject && !pending && !awaitingRead && !readError;
+  const checkSources = !!list && !workId && !archive && !inProject && !pending && !awaitingRead && !readError;
   useEffect(() => {
-    if (!checkSources || !list) return;
+    if (!checkSources) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
     for (const { data, requestId, dismissed } of Object.values(submissions)) {
@@ -421,7 +421,7 @@ function App() {
         });
     }
     return () => controller.abort();
-  }, [checkSources, list, submissions]);
+  }, [checkSources, route, refresh, submissions]);
 
   useEffect(() => {
     const source = draft.textSource;
@@ -963,7 +963,7 @@ function App() {
                   (origin && source ? (
                     <>
                       <p>
-                        原稿 · {source.project || '未归入项目'} · {workTitle(origin.title)}
+                        原稿 · {source.project || '未归入项目'} · {origin.title}
                         {origin.distinction && ' · ' + origin.distinction} · 第 {source.version} 次成果
                       </p>
                       <span>
