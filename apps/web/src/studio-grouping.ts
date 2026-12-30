@@ -9,6 +9,11 @@ export type Organizing = ReadonlyMap<string, WorkOrganizationData>;
 export const groups = ['工作树', '按状态', '按项目', '按目录', '按标签'] as const;
 export type Group = (typeof groups)[number];
 
+export function modeLabel(mode: WorkSummary['mode'] | null, driverName: string | null = 'Codex') {
+  if (mode !== 'codex') return mode === 'demo' ? '演示' : '';
+  return driverName ? `本机 ${driverName}` : '本机执行';
+}
+
 export function ancestors(id: string, index: Organizing) {
   const path: string[] = [];
   const seen = new Set([id]);
@@ -40,6 +45,7 @@ export type RecordSummary =
       createdAt: string;
       updatedAt: string;
       mode: WorkSummary['mode'] | null;
+      driverName?: string | null;
       state: WorkSummary['state'] | 'draft' | 'finished' | 'unverified';
       archivedAt: null;
       pendingRequests?: never;
@@ -80,6 +86,7 @@ export function projectRecords(tasks: CodeTask[], runs: CodeRun[]): RecordSummar
       createdAt: task.created_at,
       updatedAt: run?.created_at && run.created_at > task.updated_at ? run.created_at : task.updated_at,
       mode: !run ? null : run.execution_mode === 'mock' ? 'demo' : 'codex',
+      driverName: run?.driverName,
       state: projectState(task, run),
       archivedAt: null,
     };

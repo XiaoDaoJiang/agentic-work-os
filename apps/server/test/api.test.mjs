@@ -70,6 +70,17 @@ async function eventually(fn) {
   assert.fail('Expected condition did not become true within 5 seconds');
 }
 
+test('text submission lookup only accepts a request id and never starts work', async t => {
+  const {app, request} = await setup(t);
+  const path = '/api/work-submissions/' + randomUUID();
+  assert.deepEqual((await request(path)).data, {status:'absent'});
+  assert.equal((await request('/api/work-submissions/short')).status, 400);
+  assert.equal((await request(path + '?project=other')).status, 400);
+  assert.equal((await request(path, 'POST', {})).status, 404);
+  assert.equal((await request(path, 'GET', undefined, {Origin:'https://elsewhere.invalid'})).status, 403);
+  assert.equal(app.store.listTasks().length, 0);
+});
+
 test('all required input fields and invalid payload shapes are rejected explicitly', () => {
   for (const key of Object.keys(valid)) {
     const missing = { ...valid }; delete missing[key];

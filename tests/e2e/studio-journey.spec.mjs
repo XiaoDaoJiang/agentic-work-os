@@ -1,10 +1,55 @@
 import { test, expect } from '@playwright/test';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestService } from '../../tools/test-service.mjs';
+import { codexProfile } from '../../apps/server/dist/codex-adapter.js';
+import { Store } from '../../apps/server/dist/store.js';
+import { WorkStore } from '../../apps/server/dist/work-store.js';
 
 const demoReady = { timeout: 10_000 };
+
+test('old attempts keep their own driver label when the latest driver is unavailable', async ({ page }) => {
+  const root = mkdtempSync(join(tmpdir(), 'workos-labels-'));
+  const store = new Store(join(root, 'workos.sqlite'));
+  const records = new WorkStore(store);
+  const work = records.create(randomUUID(), { mode: 'codex', instruction: '历史工作' }, '{}');
+  const project = store.createTask({ goal: '历史目录', workspace_mode: 'local', repository_path: root });
+  function save(taskId, profileId, key = randomUUID()) {
+    const { run } = store.startRealRun(taskId, key, { profile_id: profileId, workspace_path: root });
+    return store.finishRealRun(run.id, 'failed', 'agent_nonzero', { resource_state: 'safe' }, true);
+  }
+  const first = save(work.task_id, codexProfile.id, work.operation_id);
+  records.complete(work);
+  const next = records.addRequest(randomUUID(), work.task_id, 'revise', first.id, '{}');
+  save(work.task_id, 'unavailable-driver', next.operation_id);
+  records.complete(next);
+  const code = save(project.id, 'unavailable-driver');
+  store.close();
+  const app = await startTestService(root);
+  try {
+    await page.goto(app.origin + '/?work=' + work.task_id);
+    const badge = page.locator('.mode-flag');
+    const latest = page.getByRole('link', { name: /历史工作/ }).first();
+    await expect(badge).toHaveText('本机执行');
+    await expect(latest).toContainText('本机执行');
+    await page.getByRole('button', { name: '交接与轨迹' }).press('Enter');
+    await expect(page.getByRole('dialog', { name: '交接与轨迹' })).toContainText('本机执行 · 第 2 次');
+    await expect(page.getByRole('dialog', { name: '交接与轨迹' })).toContainText('恢复对应的本机配置');
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: /第 1 次/ }).press('Enter');
+    await expect(badge).toHaveText('本机 Codex');
+    await expect(latest).toContainText('本机执行');
+    await page.goto(app.origin + '/#task=' + project.id + '&run=' + code.id);
+    await expect(page.getByTestId('current-phase')).toContainText('本机执行');
+    await expect(page.getByRole('link', { name: /历史目录/ }).first()).toContainText('本机执行');
+  } finally {
+    await page.close();
+    await app.stop();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 test('a one-line work reopens with its original result, revision, and archive decision', async ({ page }) => {
   const directory = mkdtempSync(join(tmpdir(), 'workos-studio-'));

@@ -1,6 +1,8 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type {
+  TextSource,
+  TextVersion,
   WorkAction,
   WorkAttempt,
   WorkChange,
@@ -17,9 +19,15 @@ import { FolderButton, WorkspaceSelect } from './studio-folder';
 import { Appearance, Brand } from './appearance';
 import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
-import { exampleEdit } from '../../server/src/work-contract';
+import { exampleEdit, summaryTitle } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
-import { Practices, PracticeFeedback, type PracticeTools } from './studio-practices';
+import {
+  Practices,
+  PracticeFeedback,
+  practiceConflict,
+  usePractices,
+  type PracticeTools,
+} from './studio-practices';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, projectHref, workHref } from './work-location';
@@ -27,6 +35,7 @@ import {
   ancestors,
   arrange,
   groups,
+  modeLabel,
   pathOf,
   type Organizing,
   type Group,
@@ -128,6 +137,7 @@ const graphemes = new Intl.Segmenter();
 
 export function workTitle(title: string) {
   if (title.length <= 32) return title;
+  if (/\p{Nd}/u.test(title)) return summaryTitle(title);
   const first = title.split(/[。！？!?]/, 1)[0]?.trim();
   if (first && first.length >= 5 && first.length <= 32) return first;
   const characters = Array.from(graphemes.segment(title), (part) => part.segment);
@@ -138,7 +148,11 @@ export function workTitle(title: string) {
 function namedRecords<T extends RecordSummary>(works: T[]) {
   const counts = new Map<string, number>();
   const rows = works.map((work) => {
-    const name = workTitle(work.title);
+    let name = workTitle(work.title);
+    if (name.length > 32) {
+      const [price, next] = name.split(/[。！？!?…]/).filter((line) => /\p{Nd} ?[万亿]?元/u.test(line));
+      if (price && !next) name = price.trim();
+    }
     counts.set(name, (counts.get(name) ?? 0) + 1);
     return { work, name };
   });
@@ -149,6 +163,12 @@ function namedRecords<T extends RecordSummary>(works: T[]) {
 }
 
 function RecordName({ title, name }: { title: string; name: string }) {
+  if (/\p{Nd}/u.test(name))
+    return (
+      <span className="record-number" title={title}>
+        {name}
+      </span>
+    );
   const tail = name.length > 11 ? graphemes.segment(name).containing(name.length - 9).index : name.length;
   return (
     <span className="record-name" title={title}>
@@ -344,7 +364,7 @@ function FindWork({
             recordLabel(work),
             pendingLabel(work),
             work.state === 'ready' && work.mode ? decisionPrompt(work.mode) : '',
-            !work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex',
+            modeLabel(work.mode, work.driverName),
             work.archivedAt ? '已归档' : '',
           ]
             .join(' ')
@@ -493,8 +513,7 @@ function FindWork({
                         work.id === current && <b>当前 · </b>
                       )}
                       {work.archivedAt ? '已归档 · ' : ''}
-                      {!work.mode ? '项目' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
-                      {dateLabel(work.updatedAt)}
+                      {modeLabel(work.mode, work.driverName) || '项目'} · {dateLabel(work.updatedAt)}
                       {index.get(work.id)?.project && ' · ' + index.get(work.id)?.project}
                       {index.get(work.id)?.parentId && ' · ' + pathOf(work.id, index, titles)}
                     </small>
@@ -672,7 +691,7 @@ export const Sidebar = memo(function Sidebar({
                         <span>{work.location === 'local' ? 'Local' : 'Worktree'}</span>
                       )}
                       {work.mode === 'codex'
-                        ? '本机 Codex'
+                        ? modeLabel(work.mode, work.driverName)
                         : work.mode && work.state !== 'accepted' && work.state !== 'finished' && '演示'}
                       {recordStatus(work)}
                     </span>
@@ -711,8 +730,8 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
                     <Distinction work={work} />
                   </strong>
                   <small>
-                    {!work.mode ? '' : work.mode === 'demo' ? '演示' : '本机 Codex'} ·{' '}
-                    {work.archivedAt && dateLabel(work.archivedAt)} 归档
+                    {modeLabel(work.mode, work.driverName)} · {work.archivedAt && dateLabel(work.archivedAt)}{' '}
+                    归档
                   </small>
                 </span>
                 {status(work.state, work.mode)}
@@ -737,7 +756,8 @@ export function Archive({ list, navigate }: { list?: WorkList; navigate: Navigat
 }
 
 type ProjectDraft = { location: NonNullable<TaskInput['workspace_mode']>; requestId?: string };
-export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories'> & {
+export type Draft = Pick<WorkInput, 'instruction' | 'exampleId' | 'directories' | 'textSource'> & {
+  joinProject?: true;
   previous?: string;
   editedId?: string;
   project?: ProjectDraft;
@@ -749,7 +769,62 @@ export function sampleFor(draft: Draft, list?: WorkList) {
   return { editedSample, edit, selectedExample: edit ? editedSample?.id : draft.exampleId };
 }
 
+type OpenSource = (source: TextVersion, newTab: boolean, signal: AbortSignal) => Promise<void>;
+
+function TextOrigin({
+  source,
+  list,
+  openSource,
+}: {
+  source?: TextVersion | null;
+  list?: WorkList;
+  openSource: OpenSource;
+}) {
+  const [opening, setOpening] = useState<AbortController>();
+  useLayoutEffect(() => () => opening?.abort(), [opening, source?.attemptId]);
+  const work = source && list?.works.find((item) => item.id === source.workId);
+  if (!source || !work) return <span role="status">暂时无法查看原稿</span>;
+  function follow(event: MouseEvent<HTMLButtonElement>) {
+    if (opening || !source || event.button > 1) return;
+    const newTab = event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey;
+    const controller = new AbortController();
+    setOpening(controller);
+    void openSource(source, newTab, controller.signal).finally(() => setOpening(undefined));
+  }
+  return (
+    <div className="text-origin">
+      <div>
+        <small>
+          第 {source.version} 次成果{source.project && ' · ' + source.project}
+        </small>
+        <strong>
+          {work.title}
+          {work.distinction && ' · ' + work.distinction}
+        </strong>
+      </div>
+      <button
+        type="button"
+        role="link"
+        className="plain-link"
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault();
+        }}
+        onClick={follow}
+        onAuxClick={follow}
+        aria-busy={!!opening}
+        aria-disabled={!!opening}
+      >
+        查看原稿
+      </button>
+    </div>
+  );
+}
+
 export function Composer({
+  verified,
+  openSource,
+  recheckSource,
+  convertText,
   projectEnabled,
   projectReady,
   onProject,
@@ -768,6 +843,10 @@ export function Composer({
   recovery,
   materials,
 }: {
+  verified?: TextVersion | null;
+  openSource: OpenSource;
+  recheckSource: () => void;
+  convertText: (source: TextSource) => void;
   list?: WorkList;
   available: boolean;
   practice: PracticeTools;
@@ -786,12 +865,12 @@ export function Composer({
   onProject: (input: TaskInput, mode: 'save' | 'real' | 'mock') => void;
   onStart: (input: Omit<WorkInput, 'requestId'>) => void;
 }) {
-  const { instruction, exampleId, previous } = draft;
+  const { instruction, exampleId, previous, textSource, joinProject } = draft;
   const project = draft.project;
   const folders = draft.directories ?? [];
   const selected = folders.map((path) => path.trim()).filter(Boolean);
   function selectFolder(path?: string) {
-    if (pending || (path && path === folders[0])) return;
+    if (pending || textSource || (path && path === folders[0])) return;
     setIssue(undefined);
     onDraft({ ...draft, directories: path ? [path] : undefined, project: undefined });
     input.current?.focus();
@@ -830,20 +909,24 @@ export function Composer({
   const locked = !list || unavailable || list.busy || !!pending;
   const active = list?.works.find((work) => work.id === list.activeWorkId);
   const selection = useMaterials(materials, mode, !!pending);
+  const practices = usePractices({ tools: practice, mode, disabled: !!pending });
+  const conflict = practiceConflict(practices.current, verified);
   const valid =
     !locked &&
     !selection.blocked &&
+    (!textSource || (!!verified && (!textSource.project || !!joinProject))) &&
     (!folders.length || !!project?.location) &&
     validInstruction(instruction) &&
     (mode === 'demo' || enabled) &&
     (!project || (projectReady && selected.length === 1 && !practice.selected)) &&
-    (!practice.selected || practice.selected.mode === mode);
+    (!practice.selected || (!!practices.current?.project && practices.current.mode === mode && !conflict));
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!valid) return;
     if (project) return saveProject(false);
     onStart({
       instruction: instruction.trim(),
+      ...(textSource ? { textSource } : {}),
       ...(selected.length ? { directories: selected } : {}),
       mode,
       ...(mode === 'demo' && selectedExample ? { exampleId: selectedExample } : {}),
@@ -861,7 +944,7 @@ export function Composer({
             disabled={!!pending}
             type="button"
             onClick={() => {
-              onDraft({ instruction: previous, directories: draft.directories });
+              onDraft({ instruction: previous, directories: draft.directories, textSource, joinProject });
               input.current?.focus();
             }}
           >
@@ -897,6 +980,8 @@ export function Composer({
             setIssue(undefined);
             onDraft({
               instruction: event.target.value,
+              textSource,
+              joinProject,
               previous,
               editedId: exampleId ?? draft.editedId,
               project: draft.project && { location: draft.project.location },
@@ -906,14 +991,67 @@ export function Composer({
           onKeyDown={submitShortcut}
         />
         <LimitNotice id="instruction-limit" text={instruction} />
-        {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}
+        {textSource && (
+          <div className="text-material" role="group" aria-label="选用的文字材料">
+            <span>选用的材料{mode === 'demo' && ' · 演示不会提供给助手'}</span>
+            {verified === undefined ? (
+              <span>正在核对原稿…</span>
+            ) : (
+              <TextOrigin source={verified} list={list} openSource={openSource} />
+            )}
+            {verified?.project && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!joinProject}
+                  disabled={!!pending}
+                  onChange={(event) =>
+                    onDraft({ ...draft, joinProject: event.target.checked ? true : undefined })
+                  }
+                />
+                同意将新工作加入「{verified.project}」
+              </label>
+            )}
+            {verified === null && (
+              <span role="alert">请先重新核对原稿。若仍无法查看，请检查项目和权限，或移除材料后继续。</span>
+            )}
+            <div className="text-material-actions">
+              {verified === null && (
+                <button type="button" className="plain-link" disabled={!!pending} onClick={recheckSource}>
+                  重新核对原稿
+                </button>
+              )}
+              <button
+                type="button"
+                className="plain-link"
+                disabled={!!pending || !verified}
+                onClick={() => convertText(textSource)}
+              >
+                转为普通文字
+              </button>
+              <button
+                type="button"
+                className="plain-link"
+                disabled={!!pending}
+                onClick={() => {
+                  onDraft({ ...draft, textSource: undefined, joinProject: undefined });
+                  input.current?.focus();
+                }}
+              >
+                移除
+              </button>
+            </div>
+          </div>
+        )}
+        {!folders.length && practices.picker}
+        {conflict && <p role="alert">做法与文字材料的项目不同。请移除做法或移除材料后再试。</p>}
         <div className="compose-inputs">
           {selection.picker}
           <div className="workspace-choice">
             <FolderButton
               path={folders[0]}
               icon={<Icon name="folder" />}
-              disabled={!!pending || !!practice.selected}
+              disabled={!!pending || !!practice.selected || !!textSource}
               onChoose={selectFolder}
             />
             {folders.length > 0 && (
@@ -1036,6 +1174,8 @@ export function Composer({
             onClick={() => {
               onDraft({
                 directories: draft.directories,
+                textSource,
+                joinProject,
                 instruction: editedSample.instruction,
                 exampleId: editedSample.id,
                 previous: previous ?? instruction,
@@ -1078,6 +1218,8 @@ export function Composer({
                   onClick={() => {
                     onDraft({
                       directories: draft.directories,
+                      textSource,
+                      joinProject,
                       instruction: item.instruction,
                       exampleId: item.id,
                       previous: previous ?? (!exampleId && instruction ? instruction : undefined),
@@ -1370,6 +1512,8 @@ function revisionNote(state: WorkState, demo: boolean) {
 }
 
 export function WorkView({
+  list,
+  openSource,
   practice,
   detail,
   loadHandoff,
@@ -1385,7 +1529,9 @@ export function WorkView({
   options,
   onOptions,
 }: {
+  list?: WorkList;
   detail: WorkDetail;
+  openSource: OpenSource;
   loadHandoff: HandoffLoader;
   organize: ReactNode;
   onRespond: Respond;
@@ -1495,7 +1641,7 @@ export function WorkView({
       <div className="work-heading">
         <HandoffPanel key={current.state} detail={detail} version={version} busy={busy} load={loadHandoff} />
         <div className="work-meta" role="status">
-          <span className="mode-flag">{demo ? '演示' : '本机 Codex'}</span>
+          <span className="mode-flag">{modeLabel(work.mode, current.driverName)}</span>
           {status(current.state, work.mode, canAccept && !editing && !refreshError)}
           {current.state === 'accepted' && !can('download') && <span className="work-state">暂不可下载</span>}
           {work.archivedAt && (
@@ -1591,6 +1737,25 @@ export function WorkView({
               </p>
             )}
           </details>
+          {detail.textMaterial && (
+            <div className="text-material" role="group" aria-label="本次文字材料">
+              <span>
+                已选文字材料 ·{' '}
+                {
+                  {
+                    not_provided: work.mode === 'demo' ? '尚未提供给助手，演示不会发送' : '尚未提供给助手',
+                    provided: '已提供给助手',
+                    unknown: '无法确认是否已提供给助手',
+                  }[detail.textMaterial.delivery]
+                }
+              </span>
+              <TextOrigin
+                source={refreshError ? undefined : detail.textMaterial.source}
+                list={list}
+                openSource={openSource}
+              />
+            </div>
+          )}
           {version > 1 && (
             <p className="revision-caption">
               <strong>本次要求</strong>

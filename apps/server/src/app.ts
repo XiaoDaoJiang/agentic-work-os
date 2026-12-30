@@ -4,9 +4,9 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
-import { ApiError, parseReviewRequest } from './contracts.js';
+import { ApiError, parseReviewRequest, type Run } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
-import { codexProfile } from './codex-adapter.js';
+import { codexDriver, codexProfile } from './codex-adapter.js';
 import { readLocalAccess, readReviewProfile, executionIdentity, type ExecutionProfile } from './execution-profile.js';
 import { WorkspaceDirectories, workspaceRoots, workspaceRootsId } from './directory-picker.js';
 import { RealExecutor } from './real-executor.js';
@@ -85,11 +85,19 @@ export async function createApplication(options: ApplicationOptions) {
   const reviewGate=()=>options.diagnostic?.review?createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex'):readReviewProfile(profile??null,options.g2EvidencePath);
   const dataDir = dirname(resolve(options.databasePath));
   const directories = new WorkspaceDirectories(roots, realpathSync(dataDir));
-  const realExecutor = new RealExecutor(store, join(dataDir, 'runs'), profile??null, options.diagnostic?.fixtureRoot,reviewGate, directories);
-  const initialReview = options.diagnostic ? reviewGate() : initial?.review;
+  const realExecutor = new RealExecutor(
+    store, join(dataDir, 'runs'), profile ?? null, options.diagnostic?.fixtureRoot, reviewGate, directories, codexDriver,
+  );
+  const describeRun = (run: Run) => run.execution_mode === 'mock' ? run : {
+    ...run, driverName: realExecutor.driverName(run.input_snapshot.execution?.profile_id),
+  };
   const works = new WorkService(store, executor, realExecutor, {
     canRun: () => !!profile && !!reviewGate(),
-    canReview: run => !!initialReview && initialReview === run.input_snapshot.execution?.review_identity,
+    canReview: (run, check) => {
+      const frozen = run.input_snapshot.execution?.review_identity;
+      if (!frozen) return false;
+      return frozen === (check === 'identity' && !options.diagnostic ? profile?.source_identity : reviewGate());
+    },
     examples, demoResult, demoSteps
   });
   const organization = works.organization;
@@ -173,6 +181,11 @@ export async function createApplication(options: ApplicationOptions) {
     if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '', url.searchParams.get('history') === '1')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
+    const submission = /^\/api\/work-submissions\/([^/]+)$/.exec(path);
+    if (submission && method === 'GET') {
+      if (url.search) throw new ApiError(400, 'INVALID_INPUT', '核对原提交只需请求 ID。');
+      send(res, 200, works.textSubmission(submission[1]!)); return;
+    }
     const link = /^\/api\/works\/([^/]+)\/link$/.exec(path);
     if (link && method === 'GET') {
       send(res, 200, links.status(link[1]!, url.searchParams.get('runId') ?? '')); return;
@@ -196,6 +209,20 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
+    if (method === 'GET' && (workMatch?.[2] === 'source' || workMatch?.[2] === 'trace')) {
+      const attempts = url.searchParams.getAll('runId');
+      const runId = attempts[0];
+      const ambiguous = attempts.length !== url.searchParams.size || attempts.length > 1;
+      if (workMatch[2] === 'source') {
+        if (ambiguous || !runId?.trim()) throw new ApiError(400, 'INVALID_INPUT', '请指定唯一的原稿版本。');
+        send(res, 200, works.textSource(workMatch[1]!, runId));
+      } else {
+        if (ambiguous || runId === '')
+          throw new ApiError(400, 'INVALID_INPUT', '可指定一次尝试，或省略 runId 查看最近一次。');
+        send(res, 200, works.trace(workMatch[1]!, runId));
+      }
+      return;
+    }
     if (workMatch?.[2] === 'practices' && (method === 'GET' || method === 'POST')) {
       const id=workMatch[1]!;
       send(res,200,method==='GET'?works.practices.list(id):works.practices.update(id,await readJson(req)));return;
@@ -244,16 +271,16 @@ export async function createApplication(options: ApplicationOptions) {
         if (!profile || (!options.diagnostic && !readLocalAccess(options.g1EvidencePath, undefined, profile))) throw new ApiError(403, 'CAPABILITY_DISABLED', codexProfile.reason);
         if (Object.keys(input).some(key => !['execution_mode', 'request_id', 'verify', 'expected_task_revision'].includes(key)) || !('request_id' in input) || typeof input.request_id !== 'string') throw new ApiError(400, 'INVALID_INPUT', '真实执行输入字段不合法');
         const result = await realExecutor.start(startMatch[1]!, input.request_id, parseVerificationSelection(input as Record<string,unknown>), taskRevision(req));
-        send(res, result.replay ? 200 : 201, result); return;
+        send(res, result.replay ? 200 : 201, { ...result, run: describeRun(result.run) }); return;
       }
       executor.assertHealthy();
       const result = store.startRun(startMatch[1]!, input, taskRevision(req));
       if (!result.replay) executor.start(result.run);
       send(res, result.replay ? 200 : 201, result); return;
     }
-    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work)); return; }
+    if (path === '/api/runs' && method === 'GET') { send(res, 200, store.listRuns(url.searchParams.get('task_id') ?? undefined).filter(run=>!run.input_snapshot.task.work).map(describeRun)); return; }
     const runMatch = /^\/api\/runs\/([^/]+)$/.exec(path);
-    if (runMatch && method === 'GET') { send(res, 200, store.getRun(runMatch[1]!)); return; }
+    if (runMatch && method === 'GET') { send(res, 200, describeRun(store.getRun(runMatch[1]!))); return; }
     const logMatch = /^\/api\/runs\/([^/]+)\/logs$/.exec(path);
     const evidenceMatch = /^\/api\/runs\/([^/]+)\/evidence$/.exec(path);
     if (evidenceMatch && method === 'GET') {send(res,200,store.getRunEvidence(evidenceMatch[1]!));return;}
@@ -266,7 +293,7 @@ export async function createApplication(options: ApplicationOptions) {
     }
     const reviewMatch=/^\/api\/runs\/([^/]+)\/review$/.exec(path);
     if(reviewMatch&&method==='GET'){send(res,200,await realExecutor.reviewContext(reviewMatch[1]!));return;}
-    if(reviewMatch&&method==='POST'){const result=await realExecutor.review(reviewMatch[1]!,parseReviewRequest(await readJson(req)));send(res,result.replay?200:201,result);return;}
+    if(reviewMatch&&method==='POST'){const result=await realExecutor.review(reviewMatch[1]!,parseReviewRequest(await readJson(req)));send(res,result.replay?200:201,{...result,run:describeRun(result.run)});return;}
     const deliveryMatch=/^\/api\/runs\/([^/]+)\/(delivery|cleanup-workspace)$/.exec(path);
     if(deliveryMatch&&method==='POST'){
       if(!reviewGate())throw new ApiError(403,'CAPABILITY_DISABLED','当前 G2 未开放交付');
@@ -281,8 +308,7 @@ export async function createApplication(options: ApplicationOptions) {
       await readJson(req);
       const run = store.getRun(cancelMatch[1]!);
       if (run.execution_mode === 'real') {
-        if (!profile) { send(res, 200, run); return; }
-        send(res, 200, realExecutor.cancel(run.id)); return;
+        send(res, 200, describeRun(profile ? realExecutor.cancel(run.id) : run)); return;
       }
       send(res, 200, executor.cancel(run.id)); return;
     }

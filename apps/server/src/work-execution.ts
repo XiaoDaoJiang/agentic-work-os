@@ -1,6 +1,6 @@
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { MockExecutor } from './mock-executor.js';
-import type { RealExecutor } from './real-executor.js';
+import type { RealExecutor, WorkTextInput } from './real-executor.js';
 import type { Store } from './store.js';
 
 import type {
@@ -12,11 +12,13 @@ import type {
   WorkStep,
 } from './work-contract.js';
 import { blocksStart, type Delivery } from './work-domain.js';
-import type { WorkStore, WorkRequest, WorkRun } from './work-store.js';
+import type { WorkStore, WorkRequest, WorkRun, WorkRunSummary } from './work-store.js';
+
+type ReviewCheck = 'identity' | 'current';
 
 export interface WorkOptions {
   canRun: () => boolean;
-  canReview: (run: Run) => boolean;
+  canReview: (run: Run, check: ReviewCheck) => boolean;
   examples: WorkExample[];
   demoResult: (original: string, revisions: string[], exampleId?: string) => WorkResult;
   demoSteps: (exampleId?: string) => string[];
@@ -26,7 +28,7 @@ const disabled = () => new ApiError(403, 'CAPABILITY_DISABLED', '当前本机配
 
 export type WorkDrivers = [
   mock: Pick<MockExecutor, 'assertHealthy' | 'start' | 'cancel'>,
-  real: Pick<RealExecutor, 'inspectWork' | 'start' | 'cancel' | 'delivery' | 'review'>,
+  real: Pick<RealExecutor, 'driverName' | 'inspectWork' | 'start' | 'cancel' | 'delivery' | 'review'>,
   options: WorkOptions,
 ];
 
@@ -52,15 +54,29 @@ export class WorkExecution {
     private readonly options: WorkOptions,
   ) {}
 
+  driverInfo(run: WorkRun | WorkRunSummary) {
+    if (run.execution_mode === 'mock') return {};
+    const id = 'input_snapshot' in run ? run.input_snapshot.execution?.profile_id : run.profileId;
+    return { driverName: this.real.driverName?.(id) ?? null };
+  }
+
+  private canReview(run: Run, check: ReviewCheck) {
+    return typeof this.options.canReview === 'function' && this.options.canReview(run, check) === true;
+  }
+
   canRead(run: Run) {
-    return run.execution_mode === 'mock' || this.options.canReview?.(run) === true;
+    return run.execution_mode === 'mock' || this.canReview(run, 'current');
+  }
+
+  private canRun() {
+    return typeof this.options.canRun === 'function' && this.options.canRun() === true;
   }
 
   canAct(run: Run, requiresAccess: boolean) {
     return (
       run.execution_mode === 'mock' ||
       run.state === 'running' ||
-      (this.canRead(run) && (!requiresAccess || this.options.canRun()))
+      (this.canReview(run, 'identity') && (!requiresAccess || this.canRun()))
     );
   }
 
@@ -74,6 +90,12 @@ export class WorkExecution {
       : this.real.inspectWork(run);
     const { pkg } = output;
     const delivery: Delivery = demo ? 'preview' : deliveryState(output, run);
+    const verifyDelivery = async (cleanup = false) => {
+      if (!pkg) throw new ApiError(409, 'PACKAGE_MISMATCH', '无法核对交付成果。');
+      const sent = await this.real.delivery(run.id, cleanup);
+      if (sent.package.sha256 !== pkg.sha256 || sent.package.id !== pkg.id)
+        throw new ApiError(409, 'PACKAGE_MISMATCH', '交付成果版本已变化，请刷新后重试');
+    };
     const apply = async (action: WorkAction, request: WorkRequest, note = '') => {
       if (action === 'cancel') {
         if (demo) this.mock.cancel(run.id);
@@ -84,10 +106,7 @@ export class WorkExecution {
       if (!pkg)
         throw new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
       if (action === 'download' || action === 'cleanup') {
-        const sent = await this.real.delivery(run.id, action === 'cleanup');
-        if (sent.package.sha256 !== pkg.sha256 || sent.package.id !== pkg.id)
-          throw new ApiError(409, 'PACKAGE_MISMATCH', '交付成果版本已变化，请刷新后重试');
-        return;
+        return verifyDelivery(action === 'cleanup');
       }
       await this.real.review(run.id, {
         request_id: request.operation_id,
@@ -105,6 +124,7 @@ export class WorkExecution {
       packageHash: pkg?.sha256 ?? null,
       cleaned: output.cleaned || (!demo && run.decision === 'accept' && this.records.cleaned(run.id)),
       apply,
+      verifyDelivery,
     };
   }
 
@@ -131,8 +151,13 @@ export class WorkExecution {
     }));
   }
 
+  assertAuthority(mode: WorkContext['mode']) {
+    if (mode === 'codex' && (typeof this.options.canReview !== 'function' || !this.canRun()))
+      throw disabled();
+  }
+
   assertStart(mode: WorkContext['mode']) {
-    if (mode === 'codex' && !this.options.canRun()) throw disabled();
+    this.assertAuthority(mode);
     this.store.assertResourcesAvailable();
     const active = this.store.activeRun();
     if (active && blocksStart(active)) {
@@ -147,12 +172,18 @@ export class WorkExecution {
     if (mode === 'demo') this.mock.assertHealthy();
   }
 
-  async start(task: Task, request: WorkRequest, history: Run[] = []) {
+  async start(task: Task, request: WorkRequest, history: Run[] = [], text?: WorkTextInput) {
     if (task.work!.mode === 'codex') {
-      const { run } = await this.real.start(task.id, request.operation_id, {
-        verify: true,
-        expected_task_revision: task.revision,
-      });
+      const { run } = await this.real.start(
+        task.id,
+        request.operation_id,
+        {
+          verify: true,
+          expected_task_revision: task.revision,
+        },
+        undefined,
+        text,
+      );
       this.records.complete(request);
       return run;
     }

@@ -32,7 +32,13 @@ type ReplyHandler = (response?: WorkReply) => void;
 
 export async function codexQuestions(channel: string | undefined, abort: AbortController) {
   const socket = channel ? createConnection(interactionPipe(channel)) : undefined;
-  if (socket) await once(socket, 'connect');
+  if (socket) {
+    try {
+      await once(socket, 'connect');
+    } catch {
+      throw new Error('Interaction channel unavailable');
+    }
+  }
   const callbacks = new Map<string, ReplyHandler>();
   const routed = new Map<string, string | null>();
   const key = (thread: unknown, id: unknown) => JSON.stringify([thread, id]);
@@ -124,6 +130,9 @@ export async function codexQuestions(channel: string | undefined, abort: AbortCo
   };
   return {
     handlers,
+    received(promptHash: string) {
+      socket?.write(JSON.stringify({ kind: 'input.received', id: channel, promptHash }) + '\n');
+    },
     resolved(params: unknown) {
       if (!object(params)) return;
       const address = key(params.threadId, params.requestId);

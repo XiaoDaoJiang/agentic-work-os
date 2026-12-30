@@ -41,8 +41,88 @@ export interface WorkResult {
   outputs: { name: string; mimeType: string; base64: string }[];
 }
 
+export interface TextSource {
+  workId: string;
+  attemptId: string;
+  project: string;
+  sha256: string;
+  packageHash?: string;
+}
+
+export interface TextMaterial {
+  source?: TextVersion;
+  delivery: 'not_provided' | 'provided' | 'unknown';
+}
+
+export interface TextReceipt {
+  id: string;
+  kind: 'material.received';
+  at: string | null;
+}
+
+export type TextVersion = TextSource & { version: number };
+
+export type TextSubmission =
+  | { status: 'absent' }
+  | { status: 'pending'; source?: TextVersion }
+  | { status: 'started'; workId: string; attemptId: string; source?: TextVersion };
+
+export function isTextSource(value: unknown): value is TextSource {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const { workId, attemptId, project, sha256, packageHash } = value as Record<string, unknown>;
+  const id = /^[A-Za-z0-9_-]{8,100}$/;
+  const hash = /^[a-f0-9]{64}$/;
+  return (
+    Object.keys(value).every((key) =>
+      ['workId', 'attemptId', 'project', 'sha256', 'packageHash'].includes(key),
+    ) &&
+    typeof workId === 'string' &&
+    id.test(workId) &&
+    typeof attemptId === 'string' &&
+    id.test(attemptId) &&
+    typeof project === 'string' &&
+    project === project.trim() &&
+    !project.includes('\0') &&
+    typeof sha256 === 'string' &&
+    hash.test(sha256) &&
+    (packageHash === undefined || (typeof packageHash === 'string' && hash.test(packageHash)))
+  );
+}
+
+const graphemes = new Intl.Segmenter();
+const numbers = /[+−-]?(?:\p{Sc} ?)?\p{Nd}+(?:[,.，．]\p{Nd}+)*(?: ?(?:[万亿]?元|[%％]))?/gu;
+
+export function titleParts(text: string) {
+  const segments = graphemes.segment(text);
+  const amounts = Array.from(text.matchAll(numbers));
+  return (index: number) => {
+    const match = amounts.find((m) => m.index <= index && index < m.index + m[0].length);
+    const first = segments.containing(match?.index ?? index);
+    const last = match ? segments.containing(match.index + match[0].length - 1) : first;
+    return { start: first.index, end: last.index + last.segment.length };
+  };
+}
+
+export function summaryTitle(goal: string) {
+  const title = goal.replace(/\s+/g, ' ');
+  const limit = 80;
+  if (title.length <= limit) return title;
+  const part = titleParts(title);
+  const gap = title.length - limit + 1;
+  const suffix = title.length - 27;
+  const sentence = title.lastIndexOf('。', suffix - 1) + 1;
+  const tail = sentence >= title.length - limit / 2 ? sentence : suffix;
+  let head = tail - gap;
+  const left = part(head);
+  const right = part(tail - 1);
+  if (left.start < head && left.end < limit) head = left.end;
+  else if (right.end > tail && right.start >= gap) head = right.start - gap;
+  return title.slice(0, part(head).start) + '…' + title.slice(part(head + gap - 1).end);
+}
+
 export interface WorkSummary {
   id: string;
+  driverName?: string | null;
   pendingRequests?: { questions: number; permissions: number };
   title: string;
   distinction?: string;
@@ -68,6 +148,7 @@ export interface WorkSearchHits {
 
 export interface WorkAttempt {
   id: string;
+  driverName?: string | null;
   practice?: WorkPractice;
   rating?: PracticeRating;
   instruction: string;
@@ -160,6 +241,34 @@ export interface Handoff {
   results: Record<string, WorkResult>;
 }
 
+export type WorkTraceLink =
+  | { kind: 'requestedBy'; eventId: string; requestId: string }
+  | { kind: 'replyTo'; eventId: string; targetEventId: string }
+  | {
+      kind: 'decisionOn' | 'revisedFrom' | 'selectedFrom';
+      eventId: string;
+      workId: string;
+      attemptId: string;
+    };
+
+export interface WorkActivity {
+  kind: 'demo' | 'execution' | 'review' | 'question' | 'permission';
+  startEventId: string | null;
+  endEventId: string | null;
+  durationMs: number | null;
+}
+
+export interface WorkTrace {
+  textMaterial?: TextMaterial;
+  textReceipt?: TextReceipt;
+  workId: string;
+  attemptId: string;
+  events: HandoffFact[];
+  links: WorkTraceLink[];
+  activities: WorkActivity[];
+  unavailable: number;
+}
+
 export type HandoffQuery =
   | { op: 'current' }
   | { op: 'show'; workId: string }
@@ -174,6 +283,7 @@ export type HandoffReply =
   | { status: 'invalid_query' | 'invalid_pack' | 'unbound' | 'unavailable' };
 
 export interface WorkDetail {
+  textMaterial?: TextMaterial;
   interactions?: WorkInteractionsView;
   work: WorkSummary;
   nextRequirements?: string;
@@ -211,6 +321,7 @@ export interface WorkInteractionsView {
 }
 
 export interface WorkInput {
+  textSource?: TextSource;
   directories?: string[];
   practiceId?: string;
   mode: WorkMode;

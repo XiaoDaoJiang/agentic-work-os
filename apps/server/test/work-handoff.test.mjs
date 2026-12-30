@@ -34,11 +34,8 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
     assert.equal(res.status, status, path);
     return res.json();
   }
-  const create = await api(
-    'works',
-    { mode: 'demo', instruction: '准备社区放映邀请', requestId: randomUUID() },
-    201,
-  );
+  const input = { mode: 'demo', instruction: '准备社区放映邀请', requestId: randomUUID() };
+  const create = await api('works', input, 201);
   const id = create.work.id;
   const url = 'works/' + id;
   const handoff = url + '/handoff';
@@ -54,10 +51,8 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   const first = await ready();
   await api(url + '/revise', change(first.current.id, { instruction: '后续预算不超过500元' }));
   const second = await ready();
-  await api(
-    url + '/revise',
-    change(second.current.id, { instruction: '改成表格', sourceRunId: first.current.id }),
-  );
+  const revision = change(second.current.id, { instruction: '改成表格', sourceRunId: first.current.id });
+  await api(url + '/revise', revision);
   const third = await ready();
   const runId = third.current.id;
   await api(url + '/accept', change(runId));
@@ -81,6 +76,46 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
     preview.trace.map((f) => f.kind),
     ['attempt.started', 'execution.ended', 'review.decided'],
   );
+  const trace = await api(url + '/trace');
+  assert.equal(trace.workId, id);
+  assert.equal(trace.attemptId, runId);
+  assert.deepEqual(trace.events, preview.trace);
+  const [received, ended, decided] = trace.events;
+  assert.deepEqual(trace.links, [
+    { kind: 'requestedBy', eventId: received.id, requestId: revision.requestId },
+    { kind: 'revisedFrom', eventId: received.id, workId: id, attemptId: first.current.id },
+    { kind: 'decisionOn', eventId: decided.id, workId: id, attemptId: runId },
+  ]);
+  assert.deepEqual(trace.activities, [
+    { kind: 'demo', startEventId: null, endEventId: ended.id, durationMs: null },
+    {
+      kind: 'review',
+      startEventId: ended.id,
+      endEventId: decided.id,
+      durationMs: Date.parse(decided.at) - Date.parse(ended.at),
+    },
+  ]);
+  assert.equal(trace.unavailable, 0);
+  const initial = await api(url + '/trace?runId=' + first.current.id);
+  assert.equal(initial.attemptId, first.current.id);
+  assert.equal(initial.links[0].requestId, input.requestId);
+  assert.doesNotMatch(JSON.stringify(trace), /放映邀请|改成表格|后续预算|base64|outputs|operation_id/);
+  await api(url + '/trace?runId=wrong_run', undefined, 404);
+  await api(url + '/trace?runId=', undefined, 400);
+  await api(url + '/trace?runId=' + runId + '&runId=' + first.current.id, undefined, 400);
+  await api(url + '/trace?after=1', undefined, 400);
+  const source = url + '/source';
+  const original = await api(source + '?runId=' + first.current.id);
+  assert.equal(original.attemptId, first.current.id);
+  assert.equal(original.version, 1);
+  assert.equal((await api(source + '?runId=' + runId)).version, 3);
+  await api(source + '?runId=' + first.current.id + '&runId=' + runId, undefined, 400);
+  await api(source + '?runId=' + runId + '&runId=' + first.current.id, undefined, 400);
+  await api(source + '?runId=' + runId + '&after=1', undefined, 400);
+  await api(source + '?runId=', undefined, 400);
+  await api(source + '?runId=%20', undefined, 400);
+  await api(source, undefined, 400);
+  await api(source + '?runId=wrong_run', undefined, 404);
   for (const blocked of [
     'input_snapshot',
     'source_path',
@@ -105,6 +140,8 @@ test('W1 W2 W5 W6 W7 handoff freezes one attempt and a new process reads only th
   assert.deepEqual(Object.keys(firstPack.results), [first.current.id]);
   await service.close();
   service = await start();
+  assert.deepEqual(await api(url + '/trace'), trace);
+  assert.deepEqual(await api(url + '/trace?runId=' + first.current.id), initial);
   assert.deepEqual(await api(handoff + '?runId=' + runId), preview);
   assert.deepEqual(await api(handoff, body), pack);
   const save = (arg, name = 'third') => {
@@ -283,9 +320,42 @@ test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, u
   );
   const read = (p) => queryHandoff(p, { op: 'trace', workId });
   assert.deepEqual(read(base).events, base.trace);
+  assert.deepEqual(
+    queryHandoff(base, { op: 'trace', workId, after: 16 }).events.map((e) => e.seq),
+    [17, 22],
+  );
   const repeated = structuredClone(base);
   repeated.trace.push(Object.fromEntries(Object.entries(repeated.trace[0]).reverse()));
   assert.deepEqual(read(repeated), read(base));
+  const { projectWorkTrace } = await import('../dist/work-trace.js');
+  const trace = projectWorkTrace(repeated, 'original');
+  assert.deepEqual(trace.events, base.trace);
+  assert.deepEqual(trace.links[1], {
+    kind: 'replyTo',
+    eventId: attemptId + '_4',
+    targetEventId: attemptId + '_2',
+  });
+  assert.throws(
+    () =>
+      projectWorkTrace(
+        { ...base, trace: [...base.trace, { ...base.trace[0], summary: '冲突' }] },
+        'original',
+      ),
+    { code: 'WORK_TRACE_CONFLICT' },
+  );
+  const cyclic = projectWorkTrace(
+    { ...base, snapshot: { ...base.snapshot, parentRunId: attemptId } },
+    'original',
+    attemptId,
+  );
+  assert.equal(cyclic.unavailable, 1);
+  assert.ok(!cyclic.links.some((link) => link.kind === 'revisedFrom'));
+  const missing = projectWorkTrace(base);
+  assert.equal(missing.unavailable, 1);
+  assert.ok(!missing.links.some((link) => link.kind === 'requestedBy'));
+  const skewed = structuredClone(base);
+  skewed.trace[2].at = '2026-12-26T00:59:59Z';
+  assert.equal(projectWorkTrace(skewed).activities[0].durationMs, null);
   const legacy = structuredClone(base);
   legacy.trace = legacy.trace.filter((f) => f.kind !== 'execution.ended');
   assert.equal(read(legacy).status, 'ok');
@@ -294,6 +364,11 @@ test('W6 W7 offline handoff refuses conflicting evidence but preserves sparse, u
   const absent = { ...historical, trace: [] };
   assert.equal(queryHandoff(absent, { op: 'current' }).state, 'accepted');
   for (const [label, mutate] of [
+    ['v1 does not accept causes', (p) => (p.trace[0].cause = 'original')],
+    [
+      'v1 does not accept new kinds',
+      (p) => p.trace.splice(3, 0, { ...p.trace[0], kind: 'material.provided', id: 'm', seq: 9 }),
+    ],
     ['no events cannot carry results', (p) => (p.trace = [])],
     ['no starting event', (p) => p.trace.shift()],
     ['extra event field', (p) => (p.trace[1].private = 'hidden')],

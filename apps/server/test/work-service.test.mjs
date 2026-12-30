@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -140,6 +140,160 @@ test('W1 W2 identical goals are separate work unless the original request is rep
   assert.equal(work.list().works.length, 2);
 });
 
+test('text material retains the selected work, version and submission across retries and reopening', async (t) => {
+  const { reopen } = fixture(t);
+  let { work, store } = reopen();
+  const quote = async () => {
+    const first = await work.create({
+      mode: 'demo',
+      instruction: '场租 800 元。请通知采购。',
+      requestId: randomUUID(),
+    });
+    const { result } = await settled(work, first.work.id);
+    return {
+      workId: first.work.id,
+      attemptId: first.current.id,
+      project: '',
+      sha256: createHash('sha256').update(result.summary).digest('hex'),
+    };
+  };
+  const a = await quote();
+  const b = await quote();
+  assert.equal(a.sha256, b.sha256);
+  await work.change(b.workId, 'revise', change({ id: b.attemptId }, { instruction: '改为 950 元' }));
+  await settled(work, b.workId);
+  const data = { mode: 'demo', requestId: randomUUID(), instruction: '另计交通', textSource: b };
+  const [first, replay] = await Promise.all([work.create(data), work.create(data)]);
+  const id = first.work.id;
+  assert.equal(first.current.id, replay.current.id);
+  await settled(work, id);
+  ({ work, store } = reopen());
+  const history = await work.create(data);
+  assert.equal(history.current.id, first.current.id);
+  assert.equal(history.current.instruction, data.instruction);
+  assert.equal(history.result.summary, data.instruction);
+  assert.deepEqual(history.textMaterial, { delivery: 'not_provided', source: { ...b, version: 1 } });
+  const started = { status: 'started', workId: id, attemptId: first.current.id };
+  assert.deepEqual(work.textSubmission(data.requestId), { ...started, source: { ...b, version: 1 } });
+  assert.equal(store.listRuns(id).length, 1);
+  await assert.rejects(work.create({ ...data, textSource: a }), { code: 'IDEMPOTENCY_CONFLICT' });
+  const body = t.mock.method(WorkStore.prototype, 'demoResult');
+  const trace = work.trace(id);
+  assert.deepEqual(trace.textMaterial, history.textMaterial);
+  assert.deepEqual(
+    trace.links.map((link) => link.kind),
+    ['requestedBy', 'selectedFrom'],
+  );
+  assert.equal(trace.links[0].requestId, data.requestId);
+  assert.equal(trace.links[1].workId, b.workId);
+  assert.equal(trace.links[1].attemptId, b.attemptId);
+  assert.equal(body.mock.callCount(), 0);
+  assert.doesNotMatch(JSON.stringify(await work.handoff(id, first.current.id)), new RegExp(b.workId));
+  await work.organization.update(b.workId, {
+    project: '其他项目',
+    revision: 0,
+    parentId: null,
+    tags: [],
+    directories: [],
+  });
+  const hidden = await work.create(data);
+  assert.deepEqual(work.textSubmission(data.requestId), started);
+  assert.deepEqual(hidden.textMaterial, { delivery: 'not_provided' });
+  const redacted = work.trace(id);
+  assert.equal(redacted.unavailable, 1);
+  assert.doesNotMatch(
+    JSON.stringify([hidden, redacted]),
+    new RegExp([b.workId, b.attemptId, b.sha256, '采购'].join('|')),
+  );
+  assert.equal(store.listRuns(id).length, 1);
+  const next = await work.change(id, 'revise', change(first.current, { instruction: '核对交通' }));
+  assert.equal(next.textMaterial, undefined);
+  assert.equal(work.trace(id).textMaterial, undefined);
+  assert.equal((await work.detail(id, first.current.id)).textMaterial.delivery, 'not_provided');
+});
+
+test('text material refuses a forged source, wrong project or edited content before starting', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  const { work: origin, current } = await work.create({
+    mode: 'demo',
+    requestId: randomUUID(),
+    instruction: '原报价',
+  });
+  const first = await settled(work, origin.id);
+  const source = {
+    workId: origin.id,
+    attemptId: current.id,
+    project: '',
+    sha256: createHash('sha256').update('原报价').digest('hex'),
+  };
+  assert.equal(first.textMaterial, undefined);
+  const create = (extra) =>
+    work.create({
+      mode: 'demo',
+      requestId: randomUUID(),
+      instruction: '另计交通',
+      textSource: { ...source, ...extra },
+    });
+  for (const extra of [{ summary: '新报价' }, { version: 2 }, { delivery: 'provided' }, { sha256: '' }])
+    await assert.rejects(create(extra), { code: 'INVALID_INPUT' });
+  for (const extra of [
+    { workId: randomUUID() },
+    { attemptId: randomUUID() },
+    { project: '读书会' },
+    { sha256: '0'.repeat(64) },
+  ])
+    await assert.rejects(create(extra), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+  await work.organization.update(origin.id, {
+    project: '读书会',
+    revision: 0,
+    parentId: null,
+    tags: [],
+    directories: [],
+  });
+  await assert.rejects(create({}), { code: 'TEXT_SOURCE_UNAVAILABLE' });
+  assert.equal(store.listRuns().length, 1);
+  const selected = await create({ project: '读书会' });
+  assert.equal(work.organization.get(selected.work.id).project, '读书会');
+  const requestId = work.trace(selected.work.id).links[0].requestId;
+  await work.organization.update(selected.work.id, {
+    ...work.organization.get(selected.work.id),
+    project: '其他项目',
+  });
+  assert.deepEqual(work.textSubmission(requestId), {
+    status: 'started',
+    workId: selected.work.id,
+    attemptId: selected.current.id,
+  });
+});
+
+test('text material and a practice must share a project before creating work', async (t) => {
+  const { work, store } = fixture(t).reopen();
+  async function accepted(instruction, project) {
+    const { work: origin, current } = await work.create({ mode: 'demo', instruction, requestId: randomUUID() });
+    await settled(work, origin.id);
+    await work.organization.update(origin.id, { project, revision: 0, parentId: null, tags: [], directories: [] });
+    await work.change(origin.id, 'accept', change(current));
+    const { version: _version, ...source } = work.textSource(origin.id, current.id);
+    return source;
+  }
+  const budget = await accepted('绿厅预算', '绿厅');
+  const quote = await accepted('蓝厅报价', '蓝厅');
+  const { choices: [practice] } = work.practices.update(budget.workId, {
+    action: 'save', runId: budget.attemptId, text: '单列税项',
+  });
+  const input = { mode: 'demo', instruction: '新预算要点', requestId: randomUUID(), practiceId: practice.id };
+  await assert.rejects(work.create({ ...input, textSource: quote }), {
+    status: 409,
+    code: 'PRACTICE_PROJECT_MISMATCH',
+    message: /项目不同.*移除做法.*移除.*材料/,
+  });
+  assert.equal(store.listRuns().length, 2);
+  assert.equal(work.list().works.length, 2);
+  const created = await work.create({ ...input, textSource: budget });
+  assert.equal(created.current.practice.id, practice.id);
+  assert.equal(created.textMaterial.source.workId, budget.workId);
+});
+
 test('W4 W7 empty or malformed saved results cannot be accepted, downloaded or reused', async (t) => {
   for (const result of [
     { summary: ' \n ', outputs: [] },
@@ -176,6 +330,41 @@ test('long work titles keep distinct endings and never split a grapheme', async 
     assert.equal((await settled(work, id)).current.instruction, instruction);
     assert.equal(work.list().works.find((item) => item.id === id).title, title);
   }
+});
+
+test('long work titles keep complete prices or omit the whole number, including in distinguishing excerpts', async (t) => {
+  const { work } = fixture(t).reopen();
+  async function create(instruction) {
+    const { work: item } = await work.create({ mode: 'demo', instruction, requestId: randomUUID() });
+    await settled(work, item.id);
+    assert.ok(item.title.length <= 80);
+    return item;
+  }
+  const quote = await create(
+    '社区读书会春季活动报价单，礼品采购，数量十二箱，请确认报价总额及运费是否计入总额后再安排付款。\n' +
+      '松果供应社报价 3200 元，不含运费。\n本报价仅用于本次采购预算初审。',
+  );
+  assert.match(quote.title, /松果供应社报价 3200 元/);
+  for (const amount of ['3,200.50 元', '３，２００．５０ 元', '￥ 3,200.50 元']) {
+    const head = await create('甲'.repeat(49) + amount + '尾'.repeat(60));
+    const tail = await create('首'.repeat(60) + amount + '乙'.repeat(21));
+    assert.ok(head.title.includes(amount), head.title);
+    assert.ok(tail.title.includes(amount), tail.title);
+  }
+  const huge = await create('预算' + '9'.repeat(100) + ' 元，含运费');
+  assert.doesNotMatch(huge.title, /9|元/);
+
+  for (const amount of ['3,200.50 元', '3,600.50 元']) {
+    const item = await create('预算'.repeat(40) + amount + '含运费'.repeat(20));
+    assert.doesNotMatch(item.title, /\d/);
+  }
+  const hints = work
+    .list()
+    .works.filter((item) => item.title.startsWith('预算预'))
+    .map((item) => item.distinction);
+  assert.equal(hints.length, 2);
+  assert.ok(hints.some((hint) => hint.includes('3,200.50 元')));
+  assert.ok(hints.some((hint) => hint.includes('3,600.50 元')));
 });
 
 test('only colliding summaries carry a short distinguishing excerpt or a stable number', async (t) => {
@@ -449,10 +638,21 @@ test('W5 W7 revisions skip a damaged middle version and never replace its origin
   assert.equal((await settled(work, id)).result.summary, '换书会 / 增加雨天安排');
 });
 
+test('W3 missing review policy blocks a real start before reserving the request', async (t) => {
+  const start = t.mock.fn(() => assert.fail('real start without a review policy'));
+  const { work, store } = fixture(t, { canRun: () => true }, () => ({ start })).reopen();
+  const input = { mode: 'codex', instruction: '整理行程', requestId: randomUUID() };
+  await assert.rejects(work.create(input), { code: 'CAPABILITY_DISABLED' });
+  assert.equal(start.mock.callCount(), 0);
+  assert.equal(new WorkStore(store).request(input.requestId), undefined);
+  const demo = await work.create({ ...input, mode: 'demo' });
+  assert.equal((await settled(work, demo.work.id)).current.state, 'ready');
+});
+
 test('W2 W3 a safely failed preflight can retry the same request and locked history stays readable', async (t) => {
   let launches = 0;
   const canRun = t.mock.fn(() => true);
-  const { reopen } = fixture(t, { canRun }, (store) => ({
+  const { reopen } = fixture(t, { canRun, canReview: () => false }, (store) => ({
     inspectWork: () => ({ progress: [], result: null }),
     cancel: (id) => store.getRun(id),
     async start(id, requestId, selection) {
@@ -526,6 +726,7 @@ test('W2 W3 a safely failed preflight can retry the same request and locked hist
 test('W6 W7 W8 real review and delivery keep the same package across rejection, retry and visible history', async (t) => {
   let starts = 0;
   let executionOpen = true;
+  const canRun = t.mock.fn(() => executionOpen);
   let reviewOpen = true;
   let resultReadable = true;
   let deliverySafe = true;
@@ -536,7 +737,7 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   const { reopen } = fixture(
     t,
     {
-      canRun: () => executionOpen,
+      canRun,
       canReview: () => reviewOpen,
     },
     (store) => ({
@@ -625,7 +826,9 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
       packageHash: first.packageHash,
       ...(action === 'revise' ? { instruction: '再整理一次' } : {}),
     });
-    await assert.rejects(work.change(id, action, request), { code: 'WORK_ACTION_UNAVAILABLE' });
+    await assert.rejects(work.change(id, action, request), {
+      code: action === 'revise' ? 'CAPABILITY_DISABLED' : 'WORK_ACTION_UNAVAILABLE',
+    });
   }
   assert.equal(store.getReviewDecision(first.current.id), null);
   assert.equal(starts, 1);
@@ -728,6 +931,11 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   );
   const history = await work.detail(id, second.current.id);
   assert.equal(history.current.state, 'accepted');
+  const beforeReads = canRun.mock.callCount();
+  assert.equal((await work.detail(id)).current.id, third.current.id);
+  assert.deepEqual((await work.detail(id, second.current.id)).current, history.current);
+  await work.handoff(id, second.current.id);
+  assert.equal(canRun.mock.callCount() - beforeReads, 2);
   assert.deepEqual(history.progress, [{ label: '完成检查 3', status: 'complete' }]);
   assert.equal(store.getRun(third.current.id).input_snapshot.task.work.parentRunId, second.current.id);
   assert.equal((await work.change(id, 'download', download)).summary, '按文件名排序');
@@ -769,6 +977,21 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   reviewOpen = false;
   assert.equal((await work.detail(id, second.current.id)).result.summary, '按文件名排序');
   await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
+  for (const policy of [
+    { canRun: () => true },
+    { canRun: () => true, canReview: (run) => run.input_snapshot.execution.review_identity === 'other' },
+    { canRun: () => false, canReview: () => false },
+  ]) {
+    ({ work, store } = reopen(policy));
+    const saved = await work.detail(id, second.current.id);
+    assert.equal(saved.current.state, 'accepted');
+    assert.deepEqual(saved.actions, []);
+    await assert.rejects(work.handoff(id, second.current.id), { code: 'WORK_ACTION_UNAVAILABLE' });
+    await assert.rejects(work.change(id, 'download', download), { code: 'WORK_ACTION_UNAVAILABLE' });
+    assert.equal(store.getReviewDecision(second.current.id).change_package_sha256, second.packageHash);
+  }
+  reviewOpen = true;
+  assert.equal((await reopen().work.change(id, 'download', download)).summary, '按文件名排序');
 });
 
 test('W1 W2 work materials reach only the selected attempt, without leaking into history', async (t) => {
@@ -779,7 +1002,7 @@ test('W1 W2 work materials reach only the selected attempt, without leaking into
   };
   const input = { mode: 'codex', instruction: '阅读材料', materials: [original], requestId: randomUUID() };
   const received = [];
-  const { work, store } = fixture(t, { canRun: () => true }, (db) => ({
+  const { work, store } = fixture(t, { canRun: () => true, canReview: () => true }, (db) => ({
     async start(taskId, operationId) {
       received.push(new WorkStore(db).materials(taskId, operationId));
       throw new ApiError(400, 'REPOSITORY_UNAVAILABLE', 'fixture');
@@ -818,6 +1041,20 @@ test('missing review policy denies real reads and protected actions without disa
   assert.equal(execution.canAct({ ...real, state: 'running' }, false), true);
   assert.equal(execution.canRead(demo), true);
   assert.equal(execution.canAct(demo, true), true);
+});
+
+test('only an explicit boolean grant enables a real start or a protected action', () => {
+  const run = { execution_mode: 'real', state: 'completed' };
+  for (const canRun of [undefined, true, () => 'false', async () => false]) {
+    const policy = { canRun, canReview: () => true };
+    const execution = new WorkExecution(null, null, null, null, policy);
+    assert.equal(execution.canRead(run), true);
+    assert.equal(execution.canAct(run, true), false);
+    assert.throws(() => execution.assertStart('codex'), { code: 'CAPABILITY_DISABLED' });
+  }
+  const execution = new WorkExecution(null, null, null, null, { canRun: () => true, canReview: true });
+  assert.equal(execution.canRead(run), false);
+  assert.equal(execution.canAct(run, true), false);
 });
 
 test('a prior review grant cannot authorize a later read or a different attempt', () => {

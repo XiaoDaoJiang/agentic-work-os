@@ -76,7 +76,8 @@ for (const width of [1440, 1280]) {
         await page.screenshot({ path: info.outputPath('questions.png'), fullPage: true });
         await site.selectOption('室内');
         const time = page.getByRole('textbox', { name: '几点开始？' });
-        await time.fill('19:00');
+        const timeAnswer = '周六晚上七点';
+        await time.fill(timeAnswer);
         const count = page.getByRole('textbox', { name: '最多多少字？' });
         await count.fill('100');
         if (width === 1280) {
@@ -102,13 +103,13 @@ for (const width of [1440, 1280]) {
         release.resolve();
         await expect(page.getByText('已收到答复', { exact: true })).toBeVisible();
         await expect(time).toBeFocused();
-        await expect(time).toHaveValue('19:00');
+        await expect(time).toHaveValue(timeAnswer);
         await expect(page.locator('body')).not.toContainText('unrelated-path');
         await page.getByRole('button', { name: '拒绝这次请求' }).click();
         await expect(page.getByText('已确认拒绝', { exact: true })).toBeVisible();
         await page.screenshot({ path: info.outputPath('receipts.png'), fullPage: true });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        expect(await page.evaluate(() => Object.values(sessionStorage).join(' '))).not.toContain('19:00');
+        expect(await page.evaluate(() => Object.values(sessionStorage).join(' '))).not.toContain(timeAnswer);
         await time.press('Enter');
         const [exit] = await closed;
         expect(exit, text).toBe(0);
@@ -116,7 +117,7 @@ for (const width of [1440, 1280]) {
         const rpc = readFileSync(join(dir, 'rpc.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
         const replies = rpc.filter((r) => ['site', 2, 'approve'].includes(r.id) && r.result);
         expect(replies.map((r) => r.id)).toEqual([2, 'approve', 'site']);
-        expect(replies[2].result.answers.when.answers).toEqual(['19:00']);
+        expect(replies[2].result.answers.when.answers).toEqual([timeAnswer]);
         expect(replies[1].result.decision).toBe('decline');
         const events = app.store.db
           .prepare(
@@ -124,7 +125,9 @@ for (const width of [1440, 1280]) {
           )
           .all(run.id);
         expect(events.filter((e) => e.type === 'interaction.closed')).toHaveLength(3);
-        expect(JSON.stringify(events) + text).not.toMatch(/19:00|unrelated-path|雨天去哪里/);
+        const logged = JSON.stringify(events) + text;
+        expect(logged).not.toContain(timeAnswer);
+        expect(logged).not.toMatch(/unrelated-path|雨天去哪里/);
         expect(app.store.getReviewDecision(run.id)).toBeNull();
         expect(app.store.resourceLock().run_id).toBe(run.id);
       } finally {

@@ -16,7 +16,8 @@ async function main() {
   const fromFile = keys === 'cwd,executable,model,promptHash';
   if (!fromFile && keys !== 'cwd,executable,model,prompt') throw new Error('Invalid driver input');
   const prompt = fromFile ? readFileSync(resolve('..','instruction.txt'),'utf8') : input.prompt;
-  if (fromFile && promptHash(prompt) !== input.promptHash) throw new Error('Work input changed');
+  const receivedHash = fromFile ? promptHash(prompt) : undefined;
+  if (fromFile && receivedHash !== input.promptHash) throw new Error('Work input changed');
   codexInvocation(input.cwd, prompt, input.model, input.executable);
   let protocolWarning = false;
   const abort=new AbortController();
@@ -51,6 +52,8 @@ async function main() {
         }
         if (event.method === 'turn/started' || event.method === 'turn/completed') {
           const turn = event.params?.turn;
+          if (receivedHash && event.method === 'turn/started' && event.params?.threadId && turn?.id)
+            questions.received(receivedHash);
           await emit({ type: event.method.replace('/', '.'), thread_id: event.params?.threadId, turn_id: turn?.id, status: turn?.status });
           if (event.method === 'turn/completed') completed = turn?.status === 'completed';
         }

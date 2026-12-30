@@ -250,7 +250,7 @@ test('sidebar stays in creation order while search prioritizes active work and k
     latestRunId: 'run-' + i,
     title: '导览手册 ' + (i + 1),
     state: i === 13 ? 'running' : i === 15 ? 'ready' : i === 17 ? 'failed' : 'accepted',
-    createdAt: new Date(Date.UTC(2026,0,1,0,0,20-i)).toISOString(),
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 20 - i)).toISOString(),
     updatedAt: '2026-01-01T01:00:00Z',
     mode: 'demo',
     archivedAt: i === 19 ? '2026-01-01T02:00:00Z' : null,
@@ -429,22 +429,128 @@ for (const width of [1280, 1440]) {
     await search.press('Enter');
     await expect(page).toHaveURL(origin);
     await button('引用到新工作').click();
-    await expect(input).toHaveValue(new RegExp(previous));
-    const combined = await input.inputValue();
-    expect(combined).toContain('第 1 次');
-    expect(combined).toContain(summary.split('\n')[0]);
+    await expect(input).toHaveValue(previous);
+    const material = page.getByRole('group', { name: '选用的文字材料' });
+    await expect(material).toContainText('第 1 次');
+    const original = material.getByRole('link', { name: '查看原稿' });
+    await expect(original).toBeVisible();
+    await expect(original).not.toHaveAttribute('href', /work=/);
     expect(posts).toHaveLength(1);
     expect(posts[0]).toMatch(/\/download$/);
     await page.reload();
-    await expect(input).toHaveValue(combined);
+    await expect(input).toHaveValue(previous);
+    await expect(material).toContainText('第 1 次');
     await button('开始演示').click();
     await expect(button('确认演示')).toBeVisible();
+    await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText('尚未提供');
     expect(page.url()).not.toBe(origin);
     await page.goto(origin);
     await expect(button('移出归档')).toBeVisible();
     expect(await page.locator('.result-body').innerText()).toBe(summary);
   });
 }
+
+test('quote prices stay legible in search, draft and reopened demo at 1366', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  const prefix =
+    '社区读书会春季活动报价单，礼品采购，数量十二箱，请确认报价总额及运费是否计入总额后再安排付款。';
+  const quotes = ['小桥供应社报价 3600 元，含运费', '松果供应社报价 3200 元，不含运费'];
+  for (const quote of quotes) {
+    await input.fill(prefix + '\n' + quote + '。\n本报价仅用于本次采购预算初审。');
+    await button('开始演示').click();
+    await expect(button('确认演示')).toBeEnabled();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
+  }
+  const records = page.getByRole('navigation', { name: '工作记录' });
+  for (const quote of quotes) await expect(records.getByText(quote, { exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const search = dialog.getByRole('searchbox');
+  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath('find.png') });
+  for (const quote of quotes) await expect(dialog.getByRole('link').filter({ hasText: quote })).toBeVisible();
+  await search.fill('松果');
+  await expect(dialog.getByRole('link')).toHaveCount(1);
+  await search.press('Enter');
+  const reuse = button('引用到新工作');
+  await expect(reuse).toBeEnabled();
+  await expect(page.locator('h1')).toContainText(quotes[1]);
+  await reuse.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('reuse.png') });
+  const note = reuse.locator('..').locator('span');
+  await expect(note).toHaveText('只加入草稿，不会发送');
+  expect(await note.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await reuse.press('Enter');
+  await expect(input).toBeFocused();
+  const material = page.getByRole('group', { name: '选用的文字材料' });
+  const original = material.getByRole('link', { name: '查看原稿' });
+  await expect(original).toBeVisible();
+  await expect(material).toContainText(quotes[1]);
+  await input.fill('用松果的报价做预算，请列出不含运费的金额。');
+  await page.screenshot({ path: info.outputPath('draft.png') });
+  await button('开始演示').click();
+  await expect(button('确认演示')).toBeEnabled();
+  await page.reload();
+  const history = page.getByRole('group', { name: '本次文字材料' });
+  await expect(history.getByRole('link')).toBeVisible();
+  await expect(history).toContainText(quotes[1]);
+  await expect(history).toContainText('演示不会发送');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1366);
+  await page.screenshot({ path: info.outputPath('reopen.png') });
+  await history.getByRole('link').press('Enter');
+  await expect(page.getByRole('region', { name: '成果', exact: true })).toContainText(quotes[1]);
+});
+
+test('same title and text retain the chosen work on a narrow screen, with keyboard review and removal', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  const material = page.getByRole('group', { name: '选用的文字材料' });
+  const create = async () => {
+    await input.fill('读书会场地报价');
+    await button('开始演示').click();
+    await expect(button('引用到新工作')).toBeEnabled();
+    const url = page.url();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
+    return url;
+  };
+  const first = await create();
+  const second = await create();
+  const goal = '另计交通费 200 元';
+  await input.fill(goal);
+  await page.goto(second);
+  const summary = await page.locator('.result-body').innerText();
+  await button('引用到新工作').press('Enter');
+  await expect(input).toHaveValue(goal);
+  await expect(material).toContainText('同名第 2 项');
+  await page.screenshot({ path: info.outputPath('source.png'), animations: 'disabled' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await material.getByRole('link', { name: '查看原稿' }).press('Enter');
+  await expect(page).toHaveURL(new RegExp(new URL(second).searchParams.get('work')));
+  expect(await page.locator('.result-body').innerText()).toBe(summary);
+  await page.goto(first);
+  await button('引用到新工作').click();
+  await expect(page.getByRole('alert')).toContainText('已有');
+  await page.getByRole('link', { name: '新工作', exact: true }).click();
+  await expect(material).toContainText('同名第 2 项');
+  await button('移除').press('Enter');
+  await expect(input).toHaveValue(goal);
+  await expect(material).toHaveCount(0);
+  await input.fill(goal.padEnd(4000, '长'));
+  await page.goto(first);
+  await button('引用到新工作').click();
+  await expect(material).toContainText('同名第 1 项');
+  const download = page.waitForResponse('**/download');
+  await button('转为普通文字').press('Enter');
+  const original = (await (await download).json()).summary;
+  await expect(material).toHaveCount(0);
+  await expect(input).toHaveValue(goal.padEnd(4000, '长') + '\n\n' + original);
+  await expect(button('开始演示')).toBeDisabled();
+});
 
 test('reuse the selected file only after a fresh authorized download, keep unsent work if refused', async ({
   page,

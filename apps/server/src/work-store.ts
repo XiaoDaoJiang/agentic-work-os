@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError, type Run, type Task } from './contracts.js';
 import type { Store } from './store.js';
-import type { PracticeRating, WorkAction, WorkContext, WorkResult } from './work-contract.js';
+import {
+  isTextSource,
+  type TextReceipt,
+  type TextSource,
+  type PracticeRating,
+  type WorkAction,
+  type WorkContext,
+  type WorkResult,
+} from './work-contract.js';
+import { textProof } from './work-output.js';
 
 export interface WorkRequest {
   request_id: string;
@@ -10,6 +19,7 @@ export interface WorkRequest {
   action: WorkAction | 'create';
   target_run_id: string | null;
   input_json: string;
+  parentRunId?: string | null;
   completed_at: string | null;
 }
 
@@ -23,7 +33,7 @@ export type WorkRun = Run & {
 export type WorkRunSummary = Pick<
   WorkRun,
   'task_id' | 'id' | 'state' | 'execution_mode' | 'decision' | 'created_at' | 'finished_at'
->;
+> & { profileId: string | null };
 
 const workTasks = `
   SELECT t.*,
@@ -66,6 +76,94 @@ export class WorkStore {
         WHERE w.action='revise' AND w.task_id=r.task_id ORDER BY r.rowid DESC
       `)
       .iterate();
+  }
+
+  submission(run: WorkRun) {
+    return this.store.db
+      .prepare(`SELECT w.request_id FROM runs r JOIN work_requests w
+        ON w.task_id=r.task_id AND w.operation_id=r.request_id
+        WHERE r.task_id=? AND r.id=? AND w.action IN ('create','revise')`)
+      .get(run.task_id, run.id)?.request_id as string | undefined;
+  }
+
+  textSubmission(requestId: string) {
+    return this.store.db
+      .prepare(`SELECT w.task_id AS workId, r.id AS attemptId, COALESCE(o.project, '') AS project,
+        CASE WHEN w.action='create' AND json_type(w.input_json,'$.textSource')='object'
+          THEN json_extract(w.input_json,'$.textSource') END AS source
+        FROM work_requests w LEFT JOIN runs r ON r.request_id=w.operation_id AND r.task_id=w.task_id
+        LEFT JOIN work_organization o ON o.work_id=w.task_id WHERE w.request_id=?`)
+      .get(requestId) as
+      | { workId: string; attemptId: string | null; project: string; source: string | null }
+      | undefined;
+  }
+
+  textSource(run: Run) {
+    const value = this.store.db
+      .prepare(`SELECT json_extract(w.input_json, '$.textSource') AS source
+      FROM work_requests w JOIN runs r ON r.request_id=w.operation_id AND r.task_id=w.task_id
+      WHERE r.id=? AND w.action='create' AND json_type(w.input_json,'$.textSource')='object'`)
+      .get(run.id)?.source;
+    if (typeof value !== 'string') return;
+    const source: unknown = JSON.parse(value);
+    if (isTextSource(source)) return source;
+  }
+
+  hasTextResult(run: WorkRun) {
+    if (run.execution_mode === 'mock')
+      return !!this.store.db
+        .prepare(`SELECT 1 FROM runs r JOIN work_requests w ON r.request_id=w.operation_id
+        WHERE r.id=? AND w.demo_result_json IS NOT NULL`)
+        .get(run.id);
+    return !!this.store.db
+      .prepare(`SELECT 1 FROM artifacts a JOIN verification_results v ON v.run_id=a.run_id
+      WHERE a.run_id=? AND a.type='change_package' AND a.id=? AND a.sha256=?
+      AND json_extract(v.result_json, '$.version_match')='match'`)
+      .get(run.id, run.decidedPackageId, run.decidedHash);
+  }
+
+  confirmText(run: Run, proof: string) {
+    const source = this.textSource(run);
+    const channel = run.input_snapshot.execution?.runtime_id;
+    if (!source || !channel || proof !== textProof(channel, source.sha256)) return;
+    this.store.db
+      .prepare(`INSERT INTO events(run_id,sequence,type,payload_json)
+      SELECT ?,COALESCE(MAX(sequence),0)+1,'material.received',? FROM events WHERE run_id=?
+      HAVING count(*) FILTER (WHERE type='material.received')=0`)
+      .run(run.id, JSON.stringify({ attemptId: run.id, proof, at: new Date().toISOString() }), run.id);
+  }
+
+  textDelivery(
+    run: WorkRun,
+    source: TextSource,
+  ):
+    | { delivery: 'not_provided' | 'unknown'; textReceipt?: never }
+    | { delivery: 'provided'; textReceipt: TextReceipt } {
+    if (
+      run.execution_mode === 'mock' ||
+      run.terminal_reason === 'text_source_unavailable' ||
+      run.terminal_reason === 'preparation_resources_unknown'
+    )
+      return { delivery: 'not_provided' };
+    const channel = run.input_snapshot.execution?.runtime_id;
+    const received =
+      channel &&
+      this.store.db
+        .prepare(`SELECT sequence, json_extract(payload_json,'$.at') AS at
+      FROM events WHERE run_id=? AND type='material.received'
+      AND json_extract(payload_json,'$.attemptId')=? AND json_extract(payload_json,'$.proof')=?
+      ORDER BY sequence LIMIT 1`)
+        .get(run.id, run.id, textProof(channel, source.sha256));
+    if (!received) return { delivery: 'unknown' };
+    const { sequence, at } = received;
+    return {
+      delivery: 'provided',
+      textReceipt: {
+        id: run.id + '_material_' + sequence,
+        kind: 'material.received',
+        at: typeof at === 'string' && new Date(at).toJSON() === at ? at : null,
+      },
+    };
   }
 
   handoffTimes(run: WorkRun) {
@@ -117,10 +215,13 @@ export class WorkStore {
     return row ? (JSON.parse(String(row.input_json)).materials ?? []) : [];
   }
 
-  request(id: string) {
-    return this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as
+  request(id: string): WorkRequest | undefined {
+    const row = this.store.db.prepare('SELECT * FROM work_requests WHERE request_id=?').get(id) as unknown as
       | WorkRequest
       | undefined;
+    if (row?.action !== 'revise') return row;
+    const { parentRunId, ...submitted } = JSON.parse(row.input_json);
+    return { ...row, parentRunId, input_json: JSON.stringify(submitted) };
   }
 
   addRequest(
@@ -144,14 +245,20 @@ export class WorkStore {
       ) as unknown as WorkRequest;
   }
 
-  create(id: string, work: WorkContext, input: string, directories: string[] = []) {
+  create(
+    id: string,
+    work: WorkContext,
+    input: string,
+    directories: string[] = [],
+    project = work.practice?.project ?? '',
+  ) {
     const taskId = 'work_' + randomUUID();
     return this.store.transaction(() => {
       this.store.insertTask(taskId, { goal: work.instruction, work });
-      if (work.practice?.project || directories.length)
+      if (project || directories.length)
         this.store.db
           .prepare("INSERT INTO work_organization VALUES (?,NULL,?,'[]',?,1)")
-          .run(taskId, work.practice?.project ?? '', JSON.stringify(directories));
+          .run(taskId, project, JSON.stringify(directories));
       return this.addRequest(id, taskId, 'create', null, input);
     });
   }
@@ -194,7 +301,8 @@ export class WorkStore {
   latestByTask() {
     const rows = this.store.db
       .prepare(`
-      SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision}
+      SELECT r.task_id, r.id, r.state, r.execution_mode, r.created_at, r.finished_at, ${decision},
+        json_extract(r.input_snapshot, '$.execution.profile_id') AS profileId
       ${runsWithDecisions} WHERE r.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY task_id)
       AND EXISTS (SELECT 1 FROM work_requests WHERE task_id=r.task_id)`)
       .all() as WorkRunSummary[];

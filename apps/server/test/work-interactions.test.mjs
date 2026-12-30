@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -12,9 +12,21 @@ import { codexInvocation } from '../dist/codex-adapter.js';
 
 const fixture = fileURLToPath(new URL('./fixtures/codex-app-server.mjs', import.meta.url));
 
-async function launch(t, mode, channel) {
-  const dir = mkdtempSync(join(tmpdir(), 'workos-questions-'));
-  const invocation = codexInvocation(dir, 'synthetic', mode, fixture, 'inline', channel);
+async function launch(t, mode, channel, filePrompt) {
+  const root = mkdtempSync(join(tmpdir(), 'workos-questions-'));
+  const dir = filePrompt ? join(root, 'workspace') : root;
+  if (filePrompt) {
+    mkdirSync(dir);
+    writeFileSync(join(root, 'instruction.txt'), filePrompt);
+  }
+  const invocation = codexInvocation(
+    dir,
+    filePrompt ?? 'synthetic',
+    mode,
+    fixture,
+    filePrompt ? 'file' : 'inline',
+    channel,
+  );
   const child = spawn(invocation.program, invocation.argv, {
     cwd: dir,
     windowsHide: true,
@@ -32,6 +44,7 @@ async function launch(t, mode, channel) {
   t.after(() => {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) child.kill();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
   return {
     closed,
@@ -39,6 +52,36 @@ async function launch(t, mode, channel) {
     rpc: () => readFileSync(join(dir, 'rpc.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
   };
 }
+
+test('only an accepted turn confirms a complete file input, independent of prompt layout', async (t) => {
+  const { WorkInteractions } = await import('../dist/work-interactions.js');
+  const prompt = 'Compare prices.\n\n<read-only>报价 800 元。\n  </read-only>';
+  for (const mode of ['rpc-error', 'work-result']) {
+    const channel = randomUUID();
+    const bridge = new WorkInteractions(() => assert.fail('unexpected question'));
+    let received = 0;
+    await bridge.open('work', mode, channel, {
+      promptHash: createHash('sha256').update(prompt).digest('hex'),
+      received: () => received++,
+    });
+    t.after(() => bridge.close(mode));
+    const child = await launch(t, mode, channel, prompt);
+    const [code] = await child.closed;
+    assert.equal(code, mode === 'rpc-error' ? 1 : 0);
+    const calls = child.rpc();
+    assert.ok(calls.find((m) => m.method === 'turn/start').params.input[0].text.endsWith(prompt));
+    assert.ok(!JSON.stringify(calls).includes(channel) && !child.text().includes(channel));
+    assert.equal(received, mode === 'rpc-error' ? 0 : 1);
+  }
+});
+
+test('a closed interaction pipe does not expose the runtime id in diagnostics', async (t) => {
+  const channel = randomUUID();
+  const child = await launch(t, 'work-result', channel);
+  const [code] = await child.closed;
+  assert.equal(code, 1);
+  assert.ok(!child.text().includes(channel));
+});
 
 test('an unsupported confidential question never becomes an empty reply or a public prompt', async (t) => {
   const { WorkInteractions } = await import('../dist/work-interactions.js');
@@ -84,10 +127,11 @@ test('two simultaneous questions and one permission reach only their own native 
   assert.equal(count.blocking, false);
   assert.equal(permit.kind, 'permission');
   const send = (id, data) => bridge.respond('work_one', { runId, id, ...data });
-  const answers = ['室内', '19:00'];
+  const timeAnswer = '周六晚上七点';
+  const answers = ['室内', timeAnswer];
   assert.throws(() => bridge.respond('work_other', { runId, id: site.id, answers }), { status: 409 });
   assert.throws(() => bridge.respond('work_one', { runId: 'other', id: site.id, answers }), { status: 409 });
-  assert.throws(() => send(site.id, { answers: ['不是选项', '19:00'] }), { status: 400 });
+  assert.throws(() => send(site.id, { answers: ['不是选项', timeAnswer] }), { status: 400 });
   assert.throws(() => send(permit.id, { decision: 'allow' }), { status: 400 });
   assert.throws(() => send(permit.id, { answers }), { status: 400 });
   assert.throws(() => send(site.id, { decision: 'decline' }), { status: 400 });
@@ -109,7 +153,7 @@ test('two simultaneous questions and one permission reach only their own native 
     [
       { answers: { short: { answers: ['100'] } } },
       { decision: 'decline' },
-      { answers: { where: { answers: ['室内'] }, when: { answers: ['19:00'] } } },
+      { answers: { where: { answers: ['室内'] }, when: { answers: [timeAnswer] } } },
     ],
   );
   assert.equal(events.filter((e) => e.type === 'interaction.opened').length, 3);
@@ -117,7 +161,9 @@ test('two simultaneous questions and one permission reach only their own native 
     events.filter((e) => e.type === 'interaction.closed').map((e) => e.fact.outcome),
     ['answered', 'denied', 'answered'],
   );
-  assert.doesNotMatch(JSON.stringify(events) + driver.text(), /19:00|unrelated-path|雨天去哪里/);
+  const logged = JSON.stringify(events) + driver.text();
+  assert.ok(!logged.includes(timeAnswer));
+  assert.doesNotMatch(logged, /unrelated-path|雨天去哪里/);
   assert.throws(() => send(site.id, { answers }), { status: 409 });
 });
 

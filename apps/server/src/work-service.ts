@@ -1,11 +1,24 @@
-import { validMaterialName, maxMaterialCount, maxMaterialBytes, exampleEdit } from './work-contract.js';
+import {
+  validMaterialName,
+  maxMaterialCount,
+  maxMaterialBytes,
+  exampleEdit,
+  summaryTitle,
+  titleParts,
+  isTextSource,
+} from './work-contract.js';
 import { ApiError } from './contracts.js';
 import { WorkExecution, type WorkDrivers } from './work-execution.js';
+import { textSha256 } from './work-output.js';
 import { projectHandoff } from './work-handoff.js';
+import { projectWorkTrace, type TraceObserver } from './work-trace.js';
 import type { Store } from './store.js';
 import { WorkOrganization, workDirectories } from './work-organization.js';
 import { WorkPractices } from './work-practices.js';
 import type {
+  TextMaterial,
+  TextSource,
+  TextSubmission,
   WorkAction,
   WorkAttempt,
   WorkChange,
@@ -16,6 +29,7 @@ import type {
   WorkResult,
   WorkSearchHits,
   WorkSummary,
+  WorkTrace,
 } from './work-contract.js';
 import {
   attemptState,
@@ -46,11 +60,16 @@ const actionNames: readonly WorkAction[] = [
 ];
 const requestPattern = /^[A-Za-z0-9_-]{8,100}$/;
 const packagePattern = /^[a-f0-9]{64}$/;
-const graphemes = new Intl.Segmenter();
 const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message);
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
-const unavailable = () =>
-  new ApiError(409, 'WORK_ACTION_UNAVAILABLE', '当前无法进行此操作，请刷新后查看可用操作');
+const sourceUnavailable = () =>
+  new ApiError(
+    409,
+    'TEXT_SOURCE_UNAVAILABLE',
+    '无法核对原稿的项目、版本或使用权限。请重新选用或移除这份材料。',
+  );
+const unavailable = (message = '当前无法进行此操作，请刷新后查看可用操作') =>
+  new ApiError(409, 'WORK_ACTION_UNAVAILABLE', message);
 type WorkRecord = { task: WorkTask; runs: WorkRun[]; latest: WorkRun; run: WorkRun };
 function fields(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('请提交工作请求');
@@ -90,15 +109,15 @@ export function readMaterials(value: unknown) {
   return { materials };
 }
 
-function summaryTitle(goal: string) {
-  const title = goal.replace(/\s+/g, ' ');
-  const limit = 80;
-  if (title.length <= limit) return title;
-  const suffixLength = 27;
-  const segments = graphemes.segment(title);
-  const head = segments.containing(limit - suffixLength - 1);
-  const tail = segments.containing(title.length - suffixLength - 1);
-  return title.slice(0, head.index) + '…' + title.slice(tail.index + tail.segment.length);
+function distinguishingExcerpt(goal: string, offset: number) {
+  if (offset >= goal.length) return '';
+  const part = titleParts(goal);
+  const { start } = part(offset);
+  if (start + 10 >= goal.length) return goal.slice(start);
+  const edge = part(start + 10);
+  const end = edge.start < start + 10 && edge.end <= start + 15 ? edge.end : edge.start;
+  if (end === start) return '';
+  return goal.slice(start, end) + (end < goal.length ? '…' : '');
 }
 
 type ListEntry = { task: WorkTask; work: WorkSummary };
@@ -113,13 +132,7 @@ function distinguishTitles(group: ListEntry[]) {
   let offset = 0;
   while (offset < first.length && goals.every((goal) => goal[offset] === first[offset])) offset++;
 
-  const hints = goals.map((goal) => {
-    if (offset >= goal.length) return '';
-    const segments = graphemes.segment(goal);
-    const start = segments.containing(offset).index;
-    if (start + 10 >= goal.length) return goal.slice(start);
-    return goal.slice(start, segments.containing(start + 10).index) + '…';
-  });
+  const hints = goals.map((goal) => distinguishingExcerpt(goal, offset));
   const numbered = new Set(hints).size !== group.length;
   group.forEach(({ work }, index) => {
     const number = numbered || !hints[index] ? `同名第 ${index + 1} 项` : '';
@@ -142,6 +155,13 @@ function practiceRef(practiceId: unknown) {
   if (practiceId === undefined) return {};
   if (typeof practiceId !== 'string' || !requestPattern.test(practiceId)) throw invalid('请选择有效的做法。');
   return { practiceId };
+}
+
+function textReference(raw: unknown) {
+  if (raw === undefined) return {};
+  if (!isTextSource(raw)) throw invalid('请选择有效的文字材料。');
+  const { workId, attemptId, project, sha256, packageHash } = raw;
+  return { textSource: { workId, attemptId, project, sha256, ...(packageHash ? { packageHash } : {}) } };
 }
 
 function parseRevision(value: Record<string, unknown>) {
@@ -283,9 +303,13 @@ export class WorkService {
       notice =
         run.terminal_reason === 'agent_timeout'
           ? '本次处理超过了时间限制。可以把任务拆小，继续修改。'
-          : '这次未能完成。请检查本机 Codex 的连接和登录状态，或调整要求后再试。';
+          : attempt.driverName
+            ? `这次未能完成。请检查本机 ${attempt.driverName} 的连接和登录状态，或调整要求后再试。`
+            : '这次未能完成。请检查本机执行环境，或调整要求后再试。';
     }
+    const { textMaterial } = this.material(run);
     return {
+      ...(textMaterial ? { textMaterial } : {}),
       work: this.summary(work.task, latest),
       ...(view.actions.includes('revise')
         ? { nextRequirements: nextRequirements(work.task.goal, run.input_snapshot.task.work!) }
@@ -300,10 +324,136 @@ export class WorkService {
     };
   }
 
+  private project({ run, runs }: WorkRecord, result?: WorkResult) {
+    const history = runs.slice(0, runs.indexOf(run) + 1).map((item) => this.attempt(item));
+    return projectHandoff(run, history, this.records.handoffTimes(run), result);
+  }
+
+  private origin(source: TextSource, targetId?: string) {
+    try {
+      if (targetId && (source.workId === targetId || this.organization.project(targetId) !== source.project))
+        return;
+      if (this.organization.project(source.workId) !== source.project) return;
+      const work = this.load(source.workId, source.attemptId);
+      if (this.execution.canRead(work.run)) return work;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  }
+
+  textSubmission(id: string): TextSubmission {
+    const row = this.records.textSubmission(requestId(id));
+    if (!row) return { status: 'absent' };
+    const { workId, attemptId, project } = row;
+    const selected = row.source && JSON.parse(row.source);
+    if (!isTextSource(selected) || (attemptId && !this.execution.canRead(this.store.getRun(attemptId))))
+      throw missing();
+    const submission: TextSubmission = attemptId
+      ? { status: 'started', workId, attemptId }
+      : { status: 'pending' };
+    if (workId === selected.workId || project !== selected.project) return submission;
+    const work = this.origin(selected);
+    if (work && this.readText(work, selected))
+      submission.source = { ...selected, version: work.runs.indexOf(work.run) + 1 };
+    return submission;
+  }
+
+  textSource(workId: string, attemptId: string) {
+    const work = this.load(workId, attemptId);
+    if (!this.execution.canRead(work.run)) throw sourceUnavailable();
+    const { result, actions, packageHash } = this.view(work);
+    if (!result?.summary.trim() || !actions.includes('download')) throw sourceUnavailable();
+    return {
+      workId,
+      attemptId,
+      project: this.organization.project(workId),
+      sha256: textSha256(result.summary),
+      ...(packageHash ? { packageHash } : {}),
+      version: work.runs.indexOf(work.run) + 1,
+    };
+  }
+
+  private material(run: WorkRun, metadataOnly = false): Pick<WorkTrace, 'textMaterial' | 'textReceipt'> {
+    const selected = this.records.textSource(run);
+    if (!selected) return {};
+    const { delivery, textReceipt } = this.records.textDelivery(run, selected);
+    const textMaterial: TextMaterial = { delivery };
+    const material = { textMaterial, textReceipt };
+    if (!this.execution.canRead(run)) return material;
+    const work = this.origin(selected, run.task_id);
+    if (!work) return material;
+    const origin = work.run;
+    if (origin.execution_mode === 'real') {
+      if (
+        origin.decision !== 'accept' ||
+        origin.state !== 'completed' ||
+        origin.decidedHash !== selected.packageHash ||
+        !this.execution.canAct(origin, true) ||
+        this.store.resourceLock() ||
+        this.store.activeRun()
+      )
+        return material;
+    } else if (origin.state !== 'succeeded' || selected.packageHash) return material;
+    if (!this.records.hasTextResult(origin)) return material;
+    if (!metadataOnly && !this.readText(work, selected)) return material;
+    textMaterial.source = { ...selected, version: work.runs.indexOf(origin) + 1 };
+    return material;
+  }
+
+  private readText(work: WorkRecord, source: TextSource, startingRunId?: string) {
+    const view = this.view(work, startingRunId);
+    const summary = view.result?.summary;
+    if (
+      !view.actions.includes('download') ||
+      view.packageHash !== (source.packageHash ?? null) ||
+      !summary?.trim() ||
+      textSha256(summary) !== source.sha256
+    )
+      return;
+    return { summary, verify: view.verifyDelivery };
+  }
+
+  private checkText(source: TextSource, startingRunId?: string, targetId?: string) {
+    const work = this.origin(source, targetId);
+    const text = work && this.readText(work, source, startingRunId);
+    if (!text) throw sourceUnavailable();
+    return text;
+  }
+
+  trace(id: string, runId?: string, observe?: TraceObserver) {
+    const work = this.load(id, runId);
+    const { run, runs } = work;
+    if (!this.execution.canRead(run)) throw missing();
+    const pack = this.project(work);
+    const parent = runs.find((item) => item.id === pack.snapshot.parentRunId);
+    const readable = parent && runs.indexOf(parent) < runs.indexOf(run) && this.execution.canRead(parent);
+    const trace = projectWorkTrace(pack, this.records.submission(run), readable ? parent.id : undefined);
+    const { textMaterial, textReceipt } = this.material(run, true);
+    if (textReceipt) trace.textReceipt = textReceipt;
+    if (textMaterial) {
+      trace.textMaterial = textMaterial;
+      const started = trace.events.find((event) => event.kind === 'attempt.started');
+      if (textMaterial.source && started) {
+        const { workId, attemptId } = textMaterial.source;
+        trace.links.push({ kind: 'selectedFrom', eventId: started.id, workId, attemptId });
+      } else trace.unavailable++;
+    }
+    if (observe) {
+      for (const { kind, startEventId, endEventId, durationMs } of trace.activities) {
+        void Promise.resolve()
+          .then(() => observe({ attemptId: run.id, kind, startEventId, endEventId, durationMs }))
+          .catch(() => undefined);
+      }
+    }
+    return trace;
+  }
+
   async handoff(id: string, runId: string, include?: unknown) {
     if (!runId) throw invalid('请选择要交接的版本。');
-    const { run, runs } = this.load(id, runId);
-    if (!this.execution.canRead(run)) throw unavailable();
+    const work = this.load(id, runId);
+    const { run } = work;
+    if (!this.execution.canRead(run))
+      throw unavailable('当前配置无法交接这版工作。请恢复对应的本机配置和交付资格后再读取。');
     if (
       include !== undefined &&
       (!include || typeof include !== 'object' || !('runId' in include) || include.runId !== run.id)
@@ -311,8 +461,7 @@ export class WorkService {
       throw invalid('交接版本不一致。');
     const result = include ? await this.change(id, 'download', include) : undefined;
     if (result && !('outputs' in result)) throw unavailable();
-    const history = runs.slice(0, runs.indexOf(run) + 1).map((item) => this.attempt(item));
-    return projectHandoff(run, history, this.records.handoffTimes(run), result);
+    return this.project(work, result);
   }
 
   async create(raw: unknown): Promise<WorkDetail> {
@@ -321,6 +470,7 @@ export class WorkService {
       'instruction',
       'requestId',
       'exampleId',
+      'textSource',
       'materials',
       'practiceId',
       'directories',
@@ -340,6 +490,7 @@ export class WorkService {
       instruction: text,
       requestId: requestId(value.requestId),
       ...(example ? { exampleId: example.id } : {}),
+      ...textReference(value.textSource),
       ...readMaterials(value.materials),
       ...practiceRef(value.practiceId),
     };
@@ -352,18 +503,53 @@ export class WorkService {
         const replay = this.records.replayRun(request);
         if (replay) return this.detail(request.task_id, replay);
       }
+      const source = input.textSource;
       const practice = input.practiceId ? this.practices.resolve(input.practiceId, input.mode) : undefined;
+      if (source && practice && practice.project !== source.project)
+        throw new ApiError(
+          409,
+          'PRACTICE_PROJECT_MISMATCH',
+          '做法与文字材料的项目不同。请移除做法或移除材料后再试。',
+        );
       this.execution.assertStart(input.mode);
+      if (source?.packageHash) {
+        await this.checkText(source).verify();
+        if (practice) this.practices.resolve(practice.id, input.mode);
+        this.execution.assertStart(input.mode);
+      }
+      const summary = source && this.checkText(source).summary;
       if (!request) {
-        const { requestId, directories, materials: _materials, practiceId: _practiceId, ...work } = input;
+        const {
+          requestId,
+          directories,
+          materials: _materials,
+          practiceId: _practiceId,
+          textSource,
+          ...work
+        } = input;
         request = this.records.create(
           requestId,
           { ...work, ...(practice ? { practice } : {}) },
           payload,
           directories,
+          textSource?.project,
         );
       }
-      const started = await this.execution.start(this.store.getTask(request.task_id), request);
+      const taskId = request.task_id;
+      const started = await this.execution.start(
+        this.store.getTask(taskId),
+        request,
+        [],
+        source && summary
+          ? {
+              summary,
+              recheckSource: (id) => {
+                this.execution.assertAuthority(input.mode);
+                this.checkText(source, id, taskId);
+              },
+            }
+          : undefined,
+      );
       return this.detail(started.task_id, started.id);
     });
   }
@@ -381,6 +567,14 @@ export class WorkService {
       const replay = request && this.records.replayRun(request);
       if (replay) return this.detail(id, replay);
       if (request?.completed_at && action !== 'download') return this.detail(id, run.id);
+      if (
+        request &&
+        (action === 'accept' || action === 'reject') &&
+        this.store.getReviewDecision(run.id)?.request_id === request.operation_id
+      ) {
+        this.records.complete(request);
+        return this.detail(id, run.id);
+      }
       const view = this.view(work);
       const conflict = targetConflict(
         action,
@@ -391,26 +585,29 @@ export class WorkService {
       if (conflict === 'STALE_WORK_ATTEMPT')
         throw new ApiError(409, conflict, '工作已有更新的尝试，请打开最新版继续');
       if (conflict) throw new ApiError(409, conflict, '成果版本已变化，请刷新后重试');
-      if (
-        request &&
-        (action === 'accept' || action === 'reject') &&
-        this.store.getReviewDecision(run.id)?.request_id === request.operation_id
-      ) {
-        this.records.complete(request);
-        return this.detail(id, run.id);
-      }
       if (action === 'revise') this.execution.assertStart(work.task.work.mode);
       if (!view.actions.includes(action)) throw unavailable();
       if (action === 'revise') {
-        const parentRunId = revisionSource(this.recent(work.runs, view.result, input.sourceRunId));
-        if (input.sourceRunId && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
+        const autoFallback = !input.sourceRunId && !view.result && work.runs.length > 1;
+        const source = input.sourceRunId ?? request?.parentRunId;
+        if (autoFallback && request && source === undefined)
+          throw invalid('无法确定上次使用的起稿版本，请重新选择。');
+        const parentRunId =
+          source === null ? undefined : revisionSource(this.recent(work.runs, view.result, source));
+        if (source && !parentRunId) throw invalid('所选版本的成果不可用，请重新选择。');
         const requirements =
           input.requirements ??
           requirementsText(nextRequirements(work.task.goal, run.input_snapshot.task.work!));
         const practice = input.practiceId
           ? this.practices.resolve(input.practiceId, work.task.work.mode, id)
           : undefined;
-        request ??= this.records.addRequest(input.requestId, id, action, run.id, payload);
+        request ??= this.records.addRequest(
+          input.requestId,
+          id,
+          action,
+          run.id,
+          autoFallback ? JSON.stringify({ ...input, parentRunId: parentRunId ?? null }) : payload,
+        );
         const { mode, exampleId } = work.task.work;
         if (run.state === 'waiting_review') {
           await view.apply('revise', request, input.instruction!);
@@ -485,13 +682,14 @@ export class WorkService {
     return { task, runs, latest, run };
   }
 
-  private summary(task: WorkTask, latest: WorkRunSummary): WorkSummary {
+  private summary(task: WorkTask, latest: WorkRunSummary | WorkRun): WorkSummary {
     const ranAt = latest.finished_at ?? latest.created_at;
     return {
       id: task.id,
       title: this.examples.find((item) => item.id === task.work.exampleId)?.title ?? summaryTitle(task.goal),
       state: attemptState(latest.state, latest.execution_mode === 'mock', latest.decision),
       mode: task.work.mode,
+      ...this.execution.driverInfo(latest),
       archivedAt: task.archivedAt,
       latestRunId: latest.id,
       createdAt: task.created_at,
@@ -503,6 +701,7 @@ export class WorkService {
     const { instruction, parentRunId, requirements, once, practice } = run.input_snapshot.task.work!;
     return {
       id: run.id,
+      ...this.execution.driverInfo(run),
       instruction,
       ...(parentRunId ? { parentRunId } : {}),
       ...(requirements ? { requirements } : {}),
@@ -515,7 +714,7 @@ export class WorkService {
     };
   }
 
-  private view({ task, run, latest }: WorkRecord) {
+  private view({ task, run, latest }: WorkRecord, startingRunId?: string) {
     const attempt = this.attempt(run);
     const version = this.execution.inspect(run);
     const lock = this.store.resourceLock();
@@ -528,8 +727,8 @@ export class WorkService {
       latestId: latest.id,
       state: attempt.state,
       archived: !!task.archivedAt,
-      active,
-      locked: !!lock,
+      active: active && active.id !== startingRunId ? active : null,
+      locked: !!lock && lock.run_id !== startingRunId,
     });
     const realAccess = this.execution.canAct(run, requiresAccess);
     return {

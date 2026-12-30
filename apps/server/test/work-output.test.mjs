@@ -84,6 +84,19 @@ test('deliverable files keep exact bytes and useful names including non-ASCII', 
   );
 });
 
+test('progress only names the driver that the host identifies', () => {
+  const run = { state: 'running', phase: 'agent' };
+  const answer = [output('{"type":"answer","text":"完成"}\n')];
+  assert.deepEqual(workProgress(run, answer, 'Codex').slice(1), [
+    { label: '已收到 Codex 的最终回答', status: 'complete' },
+    { label: 'Codex 正在处理', status: 'active' },
+  ]);
+  assert.deepEqual(workProgress(run, answer).slice(1), [
+    { label: '已收到最终回答', status: 'complete' },
+    { label: '正在处理', status: 'active' },
+  ]);
+});
+
 test('only observable progress is shown, failures stop before any review step', () => {
   const events = [
     output('{"type":"reasoning-delta","text":"private-data"}\n{"type":"activity","text":"在整理路线"}\n'),

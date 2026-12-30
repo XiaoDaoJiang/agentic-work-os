@@ -30,6 +30,8 @@ type Outcome = 'answered' | 'denied' | 'withdrawn' | 'expired';
 type Fact = Pick<WorkInteraction, 'id' | 'kind' | 'blocking'> & { at: string; outcome?: Outcome };
 type Entry = { prompt: WorkInteraction; reply?: WorkReply };
 type Session = {
+  channel: string;
+  input?: { promptHash: string; received: () => void };
   workId: string;
   runId: string;
   server?: Server;
@@ -76,10 +78,10 @@ export class WorkInteractions {
     ) => void,
   ) {}
 
-  async open(workId: string, runId: string, channel: string) {
+  async open(workId: string, runId: string, channel: string, input?: Session['input']) {
     if (this.active) throw new Error('Interaction channel busy');
     const server = createServer();
-    const session: Session = { workId, runId, entries: new Map() };
+    const session: Session = { workId, runId, channel, input, entries: new Map() };
     this.active = session;
     server.once('connection', (socket) => {
       if (this.active !== session) {
@@ -126,6 +128,14 @@ export class WorkInteractions {
       typeof raw.id !== 'string'
     )
       return;
+    if ('kind' in raw && raw.kind === 'input.received') {
+      const { input, channel } = session;
+      if (input && raw.id === channel && 'promptHash' in raw && raw.promptHash === input.promptHash) {
+        session.input = undefined;
+        input.received();
+      }
+      return;
+    }
     const entry = session.entries.get(raw.id);
     if ('resolved' in raw && raw.resolved === true) {
       if (!entry || entry.prompt.state === 'confirmed' || entry.prompt.state === 'expired') return;

@@ -402,7 +402,7 @@ export function ResultContent({
           >
             引用到新工作
           </button>
-          <span>{file ? '将此文件添加到新草稿' : '把这份文字追加到新草稿'}，不会自动发送</span>
+          <span>{file ? '将此文件添加到新草稿，不会自动发送' : '只加入草稿，不会发送'}</span>
         </div>
       )}
     </>

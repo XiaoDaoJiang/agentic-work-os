@@ -27,6 +27,8 @@ export function promptHash(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
+export const codexDriver = { id: codexProfile.id, name: 'Codex', invoke: codexInvocation };
+
 export function codexInvocation(cwd: string, prompt: string, model: string, executable: string, via: 'inline' | 'file' = 'inline', interactionId?: string) {
   if (!path.isAbsolute(cwd) || cwd.includes('\0')) throw new Error('cwd must be an absolute path');
   if (!prompt.trim() || prompt.includes('\0')) throw new Error('prompt is required and must be NUL-free');

@@ -34,14 +34,12 @@ export async function setupVerificationFixture(root,helper,command,{review=false
  mkdirSync(runDirectory,{recursive:true});const workspace=join(runDirectory,'workspace');if(worktree) git(source,['worktree','add','--detach',workspace,base]);
  else { git(source,['clone','--no-local',source,workspace]);git(workspace,['checkout','--detach',base]); }
  const store=new Store(join(root,'state.sqlite'));const task=store.createTask({goal:'native fixture',repository_path:source,...(worktree?{workspace_mode:'worktree'}:{definition_of_done:['fixture'],verification_draft:{command,timeout_seconds:timeout}})});
- const execution={profile_id:'native-fixture',model:'fixture',base_revision:base,repository_identity:marker.repositoryIdentity,source_path:source,workspace_path:workspace,receipt_path:join(runDirectory,managedWorkspace?'receipt.json':'agent.receipt.json'),runtime_id:randomUUID(),spawn_nonce:randomUUID(),timeout_ms:10000,helper_revision:sha256File(helper)};
+ const execution={profile_id:'native-fixture',model:'fixture',base_revision:base,repository_identity:marker.repositoryIdentity,source_path:source,workspace_path:workspace,receipt_path:join(runDirectory,managedWorkspace?'receipt.json':'agent.receipt.json'),runtime_id:randomUUID(),spawn_nonce:randomUUID(),timeout_ms:10000,helper_revision:sha256File(helper),
+   driver_program:process.execPath,argv:['-e',agent],environment_names:['PATH','SystemRoot','WINDIR','TEMP','TMP']};
  const identity=()=>createHash('sha256').update(JSON.stringify(executionIdentity())).digest('hex');
  if(review)execution.review_identity=identity();
  const run=store.startRealRun(task.id,randomUUID(),execution,task.revision,{verify:true,expected_task_revision:task.revision},freezeVerification(worktree?{verification_draft:{command:workCheck,timeout_seconds:30}}:task)).run;
  const executor=new RealExecutor(store,join(root,'runs'),{executable:process.execPath,helper,helper_revision:sha256File(helper),model:'fixture',codex_version:'native-fixture',evidence_path:'',source_identity:''},undefined,review?identity:()=>null);
- const native=executor.executeBoundary.bind(executor);
- // This fixture substitutes only the Agent command; all verification/capture/ownership code is production code.
- executor.executeBoundary=(run,command)=>native(run,command.stage==='agent'?{...command,program:process.execPath,argv:['-e',agent]}:command);
  return {store,executor,run,workspace,pipelineBudget:fixturePipelineBudget({review,timeout})};
 }
 export async function verifyVerification({helper,evidence}) {

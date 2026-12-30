@@ -11,6 +11,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type {
   Handoff,
+  TextSource,
+  TextSubmission,
+  TextVersion,
   WorkAction,
   WorkChange,
   WorkDetail,
@@ -18,7 +21,9 @@ import type {
   WorkList,
   WorkResult,
   WorkReply,
+  WorkTrace,
 } from '../../server/src/work-contract';
+import { isTextSource } from '../../server/src/work-contract';
 import { saveResult } from './studio-content';
 import {
   forgetUnused,
@@ -46,7 +51,13 @@ import { projectRecords } from './studio-grouping';
 import type { CodeTask, TaskInput } from '../../server/src/contracts';
 import { pollVisible } from './poll-visible';
 import { Organize, useOrganization, useOrganizationDrafts } from './studio-organization';
-import { validPracticeDrafts, type PracticeTools, type PracticeDrafts } from './studio-practices';
+import {
+  practiceConflict,
+  selectedPractice,
+  validPracticeDrafts,
+  type PracticeTools,
+  type PracticeDrafts,
+} from './studio-practices';
 import './studio.css';
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
@@ -83,7 +94,12 @@ function recoveryTarget(data: WriteData, detail?: WorkDetail) {
     data.once === current.once &&
     data.practiceId === current.practice?.id
   ) {
-    return { ...target, canRetry: true, message: `第 ${index + 2} 次的要求相同，可重试原提交核对结果。` };
+    return {
+      ...target,
+      canRetry: true,
+      checkOnly: true,
+      message: `第 ${index + 2} 次的要求相同。核对原提交不会再生成一版。`,
+    };
   }
   return { ...target, canRetry: false, message: '已有新版，旧要求无法重试。' };
 }
@@ -96,6 +112,8 @@ function draftShape(value: unknown): value is Draft {
   return (
     object(value) &&
     typeof value.instruction === 'string' &&
+    (value.textSource === undefined || (isTextSource(value.textSource) && value.project === undefined)) &&
+    (value.joinProject === undefined || value.joinProject === true) &&
     (value.directories === undefined ||
       (Array.isArray(value.directories) && value.directories.every((p) => typeof p === 'string'))) &&
     (value.project === undefined ||
@@ -182,7 +200,9 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
 }
 
 const knownRejection = new Set([
+  'TEXT_SOURCE_UNAVAILABLE',
   'PRACTICE_UNAVAILABLE',
+  'PRACTICE_PROJECT_MISMATCH',
   'INVALID_INPUT',
   'IDEMPOTENCY_CONFLICT',
   'NOT_FOUND',
@@ -221,6 +241,80 @@ const actionMessages: Partial<Record<WorkAction, string>> = {
 const packageChecks: Partial<Record<WorkAction | 'create', number>> = { accept: 1, download: 1, cleanup: 2 };
 const packageCheckWaitMs = 150_000;
 
+function sourceVersion(workId: string, attemptId: string, signal?: AbortSignal) {
+  return json<TextVersion>(
+    `/api/works/${encodeURIComponent(workId)}/source?runId=${encodeURIComponent(attemptId)}`,
+    {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000),
+    },
+  );
+}
+
+function sameSource(a?: TextSource, b?: TextSource) {
+  return (
+    a?.workId === b?.workId &&
+    a?.attemptId === b?.attemptId &&
+    a?.project === b?.project &&
+    a?.sha256 === b?.sha256 &&
+    a?.packageHash === b?.packageHash
+  );
+}
+
+async function currentSource(source: TextSource) {
+  const current = await sourceVersion(source.workId, source.attemptId);
+  if (!sameSource(source, current)) throw new Error('原稿或所属项目已变化，请重新选用。');
+  return current;
+}
+
+type CheckedSubmission = Exclude<TextSubmission, { status: 'absent' }>;
+
+async function checkSubmission(
+  id: string,
+  selected: TextSource,
+  signal: AbortSignal,
+): Promise<CheckedSubmission> {
+  const result = await json<TextSubmission>('/api/work-submissions/' + encodeURIComponent(id), { signal });
+  const matches = (source: TextVersion) =>
+    sameSource(selected, source) && Number.isSafeInteger(source.version) && source.version > 0;
+  if (result.status === 'absent') {
+    try {
+      const source = await sourceVersion(selected.workId, selected.attemptId, signal);
+      return { status: 'pending', source: matches(source) ? source : undefined };
+    } catch (error) {
+      if (error instanceof RequestError && error.code === 'TEXT_SOURCE_UNAVAILABLE')
+        return { status: 'pending' };
+      throw error;
+    }
+  }
+  if (
+    (result.status !== 'started' && result.status !== 'pending') ||
+    (result.status === 'started' && (!result.workId || !result.attemptId)) ||
+    (result.source && !matches(result.source))
+  )
+    throw new Error('无法核对原提交。');
+  return result;
+}
+
+async function canOpenSource(source: TextVersion, target: WorkDetail | undefined, signal: AbortSignal) {
+  const matches = (value?: TextVersion) => value?.version === source.version && sameSource(source, value);
+  if (target) {
+    const workId = target.work.id;
+    const runId = target.current.id;
+    const path = `/api/works/${encodeURIComponent(workId)}/trace?runId=${encodeURIComponent(runId)}`;
+    const trace = await json<WorkTrace>(path, { signal });
+    if (trace.workId !== workId || trace.attemptId !== runId || !matches(trace.textMaterial?.source))
+      return false;
+  }
+  return matches(await sourceVersion(source.workId, source.attemptId, signal));
+}
+
+async function checkDownload(source: TextVersion, summary: string) {
+  const bytes = new TextEncoder().encode(summary);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (source.sha256 !== sha256) throw new Error('原稿已变化，请刷新后重试。');
+}
+
 const practiceRequest: PracticeTools['request'] = async (workId, command) => {
   const path = '/api/works/' + encodeURIComponent(workId) + '/practices';
   const signal = AbortSignal.timeout(30000);
@@ -235,8 +329,10 @@ function App() {
   );
   const [draft, setDraft, unsavedDraft] = useTabState<Draft>('draft', { instruction: '' }, draftShape);
   const project = draft.project;
+  const [verified, setVerified] = useState<TextVersion | null>();
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
+  const [checked, setChecked] = useState<Record<string, CheckedSubmission | null>>({});
   const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
   useEffect(() => {
     forgetUnused([
@@ -258,7 +354,7 @@ function App() {
   const [readError, setReadError] = useState('');
   const [detailError, setDetailError] = useState('');
   const [sessionError, setSessionError] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<string | { revisionFrom: string }>('');
   const [feedback, setFeedback] = useState('');
   const [pending, setPending] = useState<string>();
   const [stop, setStop] = useState<{ workId: string; runId: string; error?: string }>();
@@ -273,6 +369,8 @@ function App() {
   const focusPage = useRef(false);
   const projects = useProjects(() => {
     focusPage.current = true;
+    setVerified(undefined);
+    setChecked({});
     navigation.current++;
     reading.current++;
     setActionError('');
@@ -315,9 +413,59 @@ function App() {
       ? stop
       : undefined;
   const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
+  const checkSources = !!list && !workId && !archive && !inProject && !pending && !awaitingRead && !readError;
+  useEffect(() => {
+    if (!checkSources) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
+    for (const { data, requestId, dismissed } of Object.values(submissions)) {
+      if (dismissed || !('mode' in data) || !data.textSource) continue;
+      void checkSubmission(requestId, data.textSource, signal)
+        .catch(() => null)
+        .then((result) => {
+          if (!controller.signal.aborted) setChecked((all) => ({ ...all, [requestId]: result }));
+        });
+    }
+    return () => controller.abort();
+  }, [checkSources, route, refresh, submissions]);
+
+  useEffect(() => {
+    const source = draft.textSource;
+    if (!source || workId || archive || inProject || verified !== undefined) return;
+    const controller = new AbortController();
+    sourceVersion(source.workId, source.attemptId, controller.signal)
+      .then((latest) => {
+        if (!controller.signal.aborted) setVerified(sameSource(source, latest) ? latest : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVerified(null);
+      });
+    return () => controller.abort();
+  }, [draft.textSource, workId, archive, inProject, verified]);
+
+  async function openSource(source: TextVersion, newTab: boolean, signal: AbortSignal) {
+    const destination = navigation.current;
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+    const allowed = await canOpenSource(source, current, timeout).catch(() => false);
+    if (signal.aborted || destination !== navigation.current) return;
+    if (!allowed) {
+      if (current) {
+        setDetail((latest) =>
+          latest?.current.id === current.current.id && latest.textMaterial
+            ? { ...latest, textMaterial: { delivery: latest.textMaterial.delivery } }
+            : latest,
+        );
+      } else setVerified(null);
+      return;
+    }
+    const href = workHref(source.workId, source.attemptId);
+    if (newTab) window.open(href, '_blank', 'noopener');
+    else navigate(href);
+  }
 
   function refreshData() {
     reading.current++;
+    setChecked({});
     setRefresh((value) => value + 1);
   }
 
@@ -341,7 +489,13 @@ function App() {
     focusPage.current = false;
   }, [route, inProject, workId, archive, projects.task, projects.resourcesReady, projects.editButton]);
 
+  const receivedRevision =
+    typeof actionError !== 'string' && !!current && current.current.id !== actionError.revisionFrom;
   useEffect(() => {
+    if (receivedRevision) {
+      focusMain();
+      return;
+    }
     if (
       !pending &&
       (actionError || feedback) &&
@@ -350,7 +504,7 @@ function App() {
     ) {
       actionFocus.current.focus({ preventScroll: true });
     }
-  }, [pending, actionError, feedback]);
+  }, [pending, actionError, feedback, receivedRevision]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -408,15 +562,21 @@ function App() {
         if (generation !== reading.current) return 0;
         displayed = '';
         if (workId) setDetailError(message(error));
-        else setReadError(message(error));
+        else {
+          setChecked({});
+          setReadError(message(error));
+        }
         return 1000;
       },
-      () => setAwaitingRead(true),
+      () => {
+        setChecked({});
+        setAwaitingRead(true);
+      },
     ).stop;
   }, [route, refresh]);
 
   async function createProject(data: TaskInput, mode: 'mock' | 'real' | 'save') {
-    if (inFlight.current || !project) return;
+    if (inFlight.current || !project || draft.textSource) return;
     const requestId = project.requestId ?? crypto.randomUUID();
     setDraft({ ...draft, project: { ...project, requestId } });
     const destination = navigation.current;
@@ -457,11 +617,15 @@ function App() {
     path: string,
     data: WriteData,
     action: WorkAction | 'create',
-    choice?: DownloadChoice,
-    retry?: Submission,
+    choice?: DownloadChoice | { kind: 'convert'; source: TextSource },
+    retry?: Submission & { lookup: boolean },
   ) {
-    if (choice?.kind === 'reuse' && project) {
+    if (choice?.kind === 'reuse' && (project || draft.directories?.length)) {
       setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再引用成果。');
+      return;
+    }
+    if (choice?.kind === 'reuse' && !choice.name && draft.textSource) {
+      setActionError('新工作已有一份文字材料。请先移除原来的材料，再引用这份。');
       return;
     }
     const stopping =
@@ -470,21 +634,26 @@ function App() {
     const tracked = action === 'create' || action === 'revise';
     const files = retry ? retry.files : tracked ? fileDrafts[materialKey] : undefined;
     const sameMaterials = (other?: Material[]) => JSON.stringify(files) === JSON.stringify(other);
-    const previous = tracked
-      ? scopedSubmissions.find(
-          (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
-        )
-      : undefined;
-    if (
-      tracked &&
-      !previous &&
-      unconfirmed.some(
+    const previous =
+      retry ??
+      (tracked
+        ? scopedSubmissions.find(
+            (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
+          )
+        : undefined);
+    if (tracked && !previous) {
+      const conflict = unconfirmed.find(
         (entry) =>
           entry.data.instruction === data.instruction && (action === 'create' || !!entry.files?.length),
-      )
-    ) {
-      setActionError('这份要求已按其他方式提交。请重试原提交，或忽略对应提示后再开始。');
-      return;
+      );
+      if (conflict) {
+        setFeedback('');
+        setActionError(
+          '这份要求已按其他方式提交。请核对高亮的提交。若要另行提交，请先点该条的「忽略提示」。',
+        );
+        document.getElementById(`submission-${conflict.requestId}`)?.closest('li')?.focus();
+        return;
+      }
     }
     const key = JSON.stringify([path, data]);
     const requestId = (tracked ? previous?.requestId : retryIds.current.get(key)) ?? crypto.randomUUID();
@@ -500,8 +669,37 @@ function App() {
     setActionError('');
     setFeedback('');
     const destination = navigation.current;
-    const checks = current?.work.mode === 'codex' ? (packageChecks[action] ?? 0) : 0;
+    const checks =
+      ('mode' in data && data.textSource?.packageHash) || choice?.kind === 'convert'
+        ? 1
+        : current?.work.mode === 'codex'
+          ? (packageChecks[action] ?? 0)
+          : 0;
     try {
+      if (previous && 'mode' in data && data.textSource) {
+        const prior = checked[requestId];
+        const result = await checkSubmission(requestId, data.textSource, AbortSignal.timeout(20000)).catch(
+          () => null,
+        );
+        if (navigation.current !== destination) return;
+        if (
+          prior?.status === 'started' &&
+          (result?.status !== 'started' ||
+            prior.workId !== result.workId ||
+            prior.attemptId !== result.attemptId)
+        )
+          throw new Error('无法核对已开始的工作，请稍后再试。');
+        if (result?.status === 'started' && (!result.source || retry?.lookup)) {
+          clearSubmission(requestId);
+          navigate(workHref(result.workId, result.attemptId));
+          return;
+        }
+        if (result?.status === 'pending' && !result.source && sameSource(data.textSource, draft.textSource)) {
+          setVerified((latest) => (latest === verified ? null : latest));
+          return;
+        }
+        if (!result?.source) throw new Error('无法核对原提交或原稿，请稍后再试。');
+      }
       if (previous) resetSession();
       const value = await openSession();
       setSession(value);
@@ -514,29 +712,57 @@ function App() {
       };
       let next: WorkDetail | undefined;
       if (choice) {
+        if (choice.kind === 'convert') await currentSource(choice.source);
         const result = await json<WorkResult>(path, options);
-        if (choice.kind === 'reuse') {
+        if (choice.kind === 'convert') {
+          const latest = await currentSource(choice.source);
+          await checkDownload(latest, result.summary);
+          if (destination !== navigation.current) return;
+          setDraft({
+            ...draft,
+            textSource: undefined,
+            joinProject: undefined,
+            exampleId: undefined,
+            editedId: undefined,
+            instruction: [draft.instruction, result.summary].filter(Boolean).join('\n\n'),
+          });
+          document.getElementById('instruction')?.focus();
+        } else if (choice.kind === 'reuse') {
           if (navigation.current !== destination || !current) return;
           const file = result.outputs.find((item) => item.name === choice.name);
           if (choice.name && !file) throw new Error('无法读取选中的文件，请刷新后重试。');
-          const existing = fileDrafts.create ?? [];
-          const added = file && (await reuseFile(existing, file));
-          if (navigation.current !== destination) return;
-          const version = current.history.findIndex((item) => item.id === current.current.id) + 1;
-          const source =
-            '【引用「' +
-            current.work.title +
-            '」第 ' +
-            version +
-            ' 次' +
-            (added ? ' · ' + added.name : '') +
-            '】';
-          const instruction = [draft.instruction, source, added ? '' : result.summary]
-            .filter(Boolean)
-            .join('\n\n');
-          if (added) setFileDrafts({ ...fileDrafts, create: [...existing, added] });
-          setDraft({ instruction, previous: draft.previous, directories: draft.directories });
+          let selected: TextVersion | undefined;
+          if (file) {
+            const existing = fileDrafts.create ?? [];
+            const added = await reuseFile(existing, file);
+            if (navigation.current !== destination) return;
+            const version = current.history.findIndex((item) => item.id === current.current.id) + 1;
+            const label = `【引用「${current.work.title}」第 ${version} 次 · ${added.name}】`;
+            const instruction = [draft.instruction, label].filter(Boolean).join('\n\n');
+            setFileDrafts({ ...fileDrafts, create: [...existing, added] });
+            setDraft({ ...draft, instruction, exampleId: undefined, editedId: undefined });
+          } else {
+            const chosen = practiceDrafts.create;
+            const practice = chosen && selectedPractice(await practiceRequest(chosen.sourceWorkId), chosen);
+            if (chosen && !practice?.project)
+              throw new Error('新工作中的做法已不可用。请先移除做法，再引用材料。');
+            selected = await sourceVersion(current.work.id, current.current.id);
+            await checkDownload(selected, result.summary);
+            if (navigation.current !== destination) return;
+            if (
+              selected.workId !== current.work.id ||
+              selected.attemptId !== current.current.id ||
+              current.result?.summary !== result.summary ||
+              selected.packageHash !== (current.packageHash ?? undefined)
+            )
+              throw new Error('原稿已变化，请刷新后重试。');
+            if (practiceConflict(practice, selected))
+              throw new Error('这份文字材料与已选做法的项目不同。请先移除做法或选用同一项目的材料。');
+            const { version: _version, ...textSource } = selected;
+            setDraft({ ...draft, textSource, joinProject: undefined });
+          }
           navigate('/');
+          setVerified(selected);
           setFeedback('已加入新工作草稿，请核对内容后再开始。');
         } else await saveResult(result, choice);
       } else next = await json<WorkDetail>(path, options);
@@ -550,6 +776,8 @@ function App() {
         matchesDraft &&
         'mode' in data &&
         !project &&
+        sameSource(data.textSource, draft.textSource) &&
+        (!data.textSource?.project || draft.joinProject) &&
         JSON.stringify(draft.directories?.map((d) => d.trim()).filter(Boolean) ?? []) ===
           JSON.stringify(data.directories ?? []) &&
         draft.instruction.trim() === data.instruction &&
@@ -585,6 +813,7 @@ function App() {
         }
         if (choice?.kind === 'copy')
           setFeedback(current?.result?.outputs.length ? '已复制总结。' : '已复制正文。');
+        else if (choice?.kind === 'convert') setFeedback('已将原文加入工作要求，并解除引用。');
         else if (action !== 'create' && choice?.kind !== 'reuse') setFeedback(actionMessages[action] ?? '');
       }
       refreshData();
@@ -602,10 +831,20 @@ function App() {
           return { ...stopping, error: '停止请求未确认。' + reason };
         });
       } else if (navigation.current === destination) {
-        const unconfirmed =
-          checks > 0 &&
-          (error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError'));
-        setActionError(unconfirmed ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error));
+        const unavailable =
+          error instanceof RequestError &&
+          (error.code === 'TEXT_SOURCE_UNAVAILABLE' || error.code === 'PACKAGE_MISMATCH');
+        const source =
+          choice?.kind === 'convert' ? choice.source : unavailable && 'mode' in data && data.textSource;
+        const lost =
+          error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError');
+        if (source && sameSource(source, draft.textSource))
+          setVerified((latest) => (latest === verified ? null : latest));
+        else if (lost && action === 'revise' && 'runId' in data) setActionError({ revisionFrom: data.runId });
+        else
+          setActionError(
+            lost && checks > 0 ? '操作结果尚未确认。请重新读取这版工作后再试。' : message(error),
+          );
       }
       if (!hasSession()) {
         setSession(undefined);
@@ -633,9 +872,9 @@ function App() {
     setRevisions(next);
   }
 
-  function retrySubmission(entry: Submission) {
+  function retrySubmission(entry: Submission, lookup: boolean) {
     const path = workId ? `/api/works/${encodeURIComponent(workId)}/revise` : '/api/works';
-    return write(path, entry.data, workId ? 'revise' : 'create', undefined, entry);
+    return write(path, entry.data, workId ? 'revise' : 'create', undefined, { ...entry, lookup });
   }
 
   function dismissSubmission(entry: Submission) {
@@ -684,11 +923,16 @@ function App() {
       else delete next[materialKey];
       setPracticeDrafts(next);
     },
-    begin({ id, sourceWorkId, mode }) {
+    begin(value) {
+      if (practiceConflict(value, draft.textSource)) {
+        setActionError('这条做法与已选文字材料的项目不同。请先移除材料或选用同一项目的做法。');
+        return;
+      }
       if (project) {
         setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再选用做法。');
         return;
       }
+      const { id, sourceWorkId, mode } = value;
       setPracticeDrafts({ ...practiceDrafts, create: { id, sourceWorkId, mode } });
       navigate('/');
       setFeedback('已带入做法，请核对项目和要求后再开始。');
@@ -703,22 +947,56 @@ function App() {
     : !archive && !awaitingRead;
   const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
     <section className="recovery" aria-label="未确认的提交">
-      <h2 aria-live="polite">{unconfirmed.length} 份提交尚未确认</h2>
-      <p>重试会沿用原要求。忽略提示不会取消工作。</p>
+      <h2 aria-live="polite">{unconfirmed.length} 份提交待核对</h2>
+      <p>
+        {workId ? '核对或重试都会沿用原要求。' : '重试时，已开始会找回，未开始将按原要求开始。'}
+        忽略提示不会取消工作。
+      </p>
       <ul>
         {unconfirmed.map((entry) => {
           const target = recoveryTarget(entry.data, current);
           if (!target) return null;
           const disabled = target.mode === 'codex' && !available;
           const missing = missingMaterials(entry.files);
+          const selected = 'mode' in entry.data && entry.data.textSource;
+          const check = checked[entry.requestId];
+          const source = check?.source;
+          const origin = source && list?.works.find((work) => work.id === source.workId);
+          const lookup = check?.status === 'started' && (!origin || disabled || !!missing);
           const description = `submission-${entry.requestId}`;
           return (
-            <li key={entry.requestId}>
+            <li key={entry.requestId} tabIndex={-1}>
               <div id={description}>
                 <strong>
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
+                  {check && (check.status === 'started' ? ' · 已开始' : ' · 未开始')}
                 </strong>
                 <p>{entry.data.instruction}</p>
+                {selected &&
+                  (origin && source ? (
+                    <>
+                      <p>
+                        原稿 · {source.project || '未归入项目'} · {origin.title}
+                        {origin.distinction && ' · ' + origin.distinction} · 第 {source.version} 次成果
+                      </p>
+                      <span>
+                        {!draft.textSource
+                          ? '当前草稿未选文字材料'
+                          : sameSource(selected, draft.textSource)
+                            ? '与当前草稿是同一份文字材料'
+                            : '与当前草稿的文字材料不同'}
+                        。重试时沿用原提交的材料。
+                      </span>
+                    </>
+                  ) : (
+                    <p>
+                      {check === undefined && !readError
+                        ? '正在核对原提交…'
+                        : lookup
+                          ? '暂时无法查看原稿。核对只会打开原工作。'
+                          : '暂时无法查看原稿，不能重试。'}
+                    </p>
+                  ))}
                 {'directories' in entry.data &&
                   entry.data.directories?.map((d) => <p key={d}>工作目录 · {d}</p>)}
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
@@ -731,15 +1009,19 @@ function App() {
                 {disabled && <span>本机 Codex 暂不可用。</span>}
               </div>
               <div className="recovery-actions">
-                {target.canRetry && (
+                {target.canRetry && (!selected || origin || lookup) && (
                   <button
                     type="button"
                     className="plain-link"
-                    disabled={disabled || missing}
+                    disabled={!lookup && (disabled || missing)}
                     aria-describedby={description}
-                    onClick={() => retrySubmission(entry)}
+                    onClick={() => retrySubmission(entry, lookup)}
                   >
-                    {unconfirmed.length === 1 ? '重试上次提交' : '重试这份提交'}
+                    {lookup || 'checkOnly' in target
+                      ? '核对原提交'
+                      : unconfirmed.length === 1
+                        ? '重试上次提交'
+                        : '重试这份提交'}
                   </button>
                 )}
                 <button
@@ -759,7 +1041,11 @@ function App() {
   );
   const operationError = currentStop?.error
     ? currentStop.error + (refreshError ? '' : '可再次选择「停止工作」。')
-    : actionError;
+    : typeof actionError === 'string'
+      ? actionError
+      : receivedRevision
+        ? ''
+        : '没有收到这次修改的提交结果。请核对后重试。';
   return (
     <div className="studio-shell">
       <a
@@ -779,7 +1065,7 @@ function App() {
         navigate={navigate}
         organization={organization}
         openFolder={
-          project || pending || projects.busy
+          project || draft.textSource || pending || projects.busy
             ? undefined
             : (path) => {
                 if (!navigate('/')) return;
@@ -871,12 +1157,17 @@ function App() {
                     index={organization.index}
                     read={json}
                     write={post}
-                    refresh={organization.refresh}
+                    refresh={() => {
+                      organization.refresh();
+                      if (current.textMaterial) refreshData();
+                    }}
                     frozen={refreshError || !!pending || current.current.id !== current.work.latestRunId}
                     navigate={navigate}
                   />
                 }
                 detail={current}
+                openSource={openSource}
+                list={list}
                 loadHandoff={loadHandoff}
                 navigate={navigate}
                 pending={currentStop && !currentStop.error ? 'cancel' : pending}
@@ -924,6 +1215,17 @@ function App() {
               sessionReady={!!session || !!sessionError}
               unavailable={awaitingRead || !!readError}
               draft={draft}
+              openSource={openSource}
+              verified={verified && !sameSource(draft.textSource, verified) ? null : verified}
+              recheckSource={() => setVerified(undefined)}
+              convertText={(source) =>
+                write(
+                  `/api/works/${encodeURIComponent(source.workId)}/download`,
+                  { runId: source.attemptId, packageHash: source.packageHash ?? null },
+                  'download',
+                  { kind: 'convert', source },
+                )
+              }
               recovery={recovery}
               materials={materials}
               onDraft={setDraft}

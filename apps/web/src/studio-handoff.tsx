@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Handoff, WorkDetail } from '../../server/src/work-contract';
 import { downloadBlob } from './studio-content';
+import { modeLabel } from './studio-grouping';
 import { json, post } from './studio-request';
 import './studio-handoff.css';
 
@@ -230,7 +231,7 @@ export function HandoffPanel({
         </header>
         <div className="handoff-body">
           <strong>
-            {detail.work.mode === 'demo' ? '演示' : '本机 Codex'} · 第 {attemptNumber} 次
+            {modeLabel(detail.work.mode, detail.current.driverName)} · 第 {attemptNumber} 次
           </strong>
           {snapshot && (
             <>
