@@ -16,6 +16,7 @@ import { WorkPractices } from './work-practices.js';
 import type {
   TextMaterial,
   TextSource,
+  TextSubmission,
   WorkAction,
   WorkAttempt,
   WorkChange,
@@ -343,6 +344,23 @@ export class WorkService {
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
     }
+  }
+
+  textSubmission(id: string): TextSubmission {
+    const row = this.records.textSubmission(requestId(id));
+    if (!row) return { status: 'absent' };
+    const { workId, attemptId, project } = row;
+    const selected = row.source && JSON.parse(row.source);
+    if (!isTextSource(selected) || (attemptId && !this.execution.canRead(this.store.getRun(attemptId))))
+      throw missing();
+    const submission: TextSubmission = attemptId
+      ? { status: 'started', workId, attemptId }
+      : { status: 'pending' };
+    if (workId === selected.workId || project !== selected.project) return submission;
+    const work = this.origin(selected);
+    if (work && this.readText(work, selected))
+      submission.source = { ...selected, version: work.runs.indexOf(work.run) + 1 };
+    return submission;
   }
 
   textSource(workId: string, attemptId: string) {

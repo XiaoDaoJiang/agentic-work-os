@@ -173,6 +173,8 @@ test('text material retains the selected work, version and submission across ret
   assert.equal(history.current.instruction, data.instruction);
   assert.equal(history.result.summary, data.instruction);
   assert.deepEqual(history.textMaterial, { delivery: 'not_provided', source: { ...b, version: 1 } });
+  const started = { status: 'started', workId: id, attemptId: first.current.id };
+  assert.deepEqual(work.textSubmission(data.requestId), { ...started, source: { ...b, version: 1 } });
   assert.equal(store.listRuns(id).length, 1);
   await assert.rejects(work.create({ ...data, textSource: a }), { code: 'IDEMPOTENCY_CONFLICT' });
   const body = t.mock.method(WorkStore.prototype, 'demoResult');
@@ -195,6 +197,7 @@ test('text material retains the selected work, version and submission across ret
     directories: [],
   });
   const hidden = await work.create(data);
+  assert.deepEqual(work.textSubmission(data.requestId), started);
   assert.deepEqual(hidden.textMaterial, { delivery: 'not_provided' });
   const redacted = work.trace(id);
   assert.equal(redacted.unavailable, 1);
@@ -251,6 +254,16 @@ test('text material refuses a forged source, wrong project or edited content bef
   assert.equal(store.listRuns().length, 1);
   const selected = await create({ project: '读书会' });
   assert.equal(work.organization.get(selected.work.id).project, '读书会');
+  const requestId = work.trace(selected.work.id).links[0].requestId;
+  await work.organization.update(selected.work.id, {
+    ...work.organization.get(selected.work.id),
+    project: '其他项目',
+  });
+  assert.deepEqual(work.textSubmission(requestId), {
+    status: 'started',
+    workId: selected.work.id,
+    attemptId: selected.current.id,
+  });
 });
 
 test('text material and a practice must share a project before creating work', async (t) => {

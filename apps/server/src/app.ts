@@ -181,6 +181,11 @@ export async function createApplication(options: ApplicationOptions) {
     if (path === '/api/work-goals' && method === 'GET') { send(res, 200, works.matchingGoals(url.searchParams.get('q') ?? '', url.searchParams.get('history') === '1')); return; }
     const workBodyLimit = 12 * 1024 * 1024;
     if (path === '/api/works' && method === 'POST') { send(res, 201, await works.create(await readJson(req, workBodyLimit))); return; }
+    const submission = /^\/api\/work-submissions\/([^/]+)$/.exec(path);
+    if (submission && method === 'GET') {
+      if (url.search) throw new ApiError(400, 'INVALID_INPUT', '核对原提交只需请求 ID。');
+      send(res, 200, works.textSubmission(submission[1]!)); return;
+    }
     const link = /^\/api\/works\/([^/]+)\/link$/.exec(path);
     if (link && method === 'GET') {
       send(res, 200, links.status(link[1]!, url.searchParams.get('runId') ?? '')); return;

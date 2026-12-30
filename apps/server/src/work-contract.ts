@@ -62,6 +62,11 @@ export interface TextReceipt {
 
 export type TextVersion = TextSource & { version: number };
 
+export type TextSubmission =
+  | { status: 'absent' }
+  | { status: 'pending'; source?: TextVersion }
+  | { status: 'started'; workId: string; attemptId: string; source?: TextVersion };
+
 export function isTextSource(value: unknown): value is TextSource {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const { workId, attemptId, project, sha256, packageHash } = value as Record<string, unknown>;

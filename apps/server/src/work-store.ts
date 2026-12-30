@@ -86,6 +86,18 @@ export class WorkStore {
       .get(run.task_id, run.id)?.request_id as string | undefined;
   }
 
+  textSubmission(requestId: string) {
+    return this.store.db
+      .prepare(`SELECT w.task_id AS workId, r.id AS attemptId, COALESCE(o.project, '') AS project,
+        CASE WHEN w.action='create' AND json_type(w.input_json,'$.textSource')='object'
+          THEN json_extract(w.input_json,'$.textSource') END AS source
+        FROM work_requests w LEFT JOIN runs r ON r.request_id=w.operation_id AND r.task_id=w.task_id
+        LEFT JOIN work_organization o ON o.work_id=w.task_id WHERE w.request_id=?`)
+      .get(requestId) as
+      | { workId: string; attemptId: string | null; project: string; source: string | null }
+      | undefined;
+  }
+
   textSource(run: Run) {
     const value = this.store.db
       .prepare(`SELECT json_extract(w.input_json, '$.textSource') AS source
