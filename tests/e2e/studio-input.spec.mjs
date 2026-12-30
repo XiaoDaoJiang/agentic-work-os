@@ -147,12 +147,22 @@ test('pending budgets identify their own quotes after reload and only recover a 
     await page.getByRole('checkbox', { name: /同意将新工作/ }).check();
     await button('开始演示').click();
     await expect(rows).toHaveCount(i + 1);
-    await button('移除').click();
+    if (i === 0) await button('移除').click();
   }
+  const [first, second] = goals.map((hasText) => rows.filter({ hasText }));
+  await input.fill(goals[0]);
+  await button('开始演示').click();
+  const conflict = page.getByRole('alert');
+  await expect(conflict).toContainText('这份要求已按其他方式提交');
+  await expect(conflict).not.toContainText(quote);
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport();
+  await expect(rows).toHaveCount(2);
+  expect(posts).toHaveLength(2);
+  await button('移除').click();
   await input.fill('留给下一份预算的草稿');
   await page.clock.install();
   await page.reload();
-  const [first, second] = goals.map((hasText) => rows.filter({ hasText }));
   for (const [i, row] of [first, second].entries()) {
     await expect(row).toContainText(projects[i]);
     await expect(row).not.toContainText(projects[1 - i]);
@@ -291,7 +301,7 @@ test('draft and history links stop opening an original moved to another project 
   await editor.close();
 });
 
-for (const action of ['转为普通文字', '开始演示']) {
+for (const action of ['转为普通文字', '开始演示', '重试上次提交']) {
   test(`a moved text source stays selected but unavailable after ${action}`, async ({ page }) => {
     const button = (name) => page.getByRole('button', { name, exact: true });
     const input = page.locator('#instruction');
@@ -304,15 +314,38 @@ for (const action of ['转为普通文字', '开始演示']) {
     await button('引用到新工作').click();
     await expect(selected).toContainText('场地报价');
     await input.fill('另计交通费');
+    const pending = page.getByRole('region', { name: '未确认的提交' });
+    let posts = 0;
+    if (action === '重试上次提交') {
+      await page.route('**/api/works', (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        posts++;
+        return route.abort('connectionreset');
+      });
+      await button('开始演示').click();
+      await expect(pending).toContainText('未开始');
+      await page.route('**/api/work-submissions/*', (route) => route.abort(), { times: 1 });
+      await button(action).click();
+      await expect(pending).toContainText('场地报价');
+      await expect(button('开始演示')).toBeEnabled();
+    }
     await moveWork(editor, '其他项目');
     await editor.close();
 
     await button(action).click();
+    if (action === '重试上次提交') {
+      await expect(pending).toContainText('无法查看原稿');
+      await expect(pending).not.toContainText('场地报价');
+      await expect(pending.getByRole('button', { name: /重试|核对原提交/ })).toHaveCount(0);
+      expect(posts).toBe(1);
+    }
     await expect(selected).toContainText('无法查看原稿');
     await expect(selected).not.toContainText('场地报价');
     await expect(selected.getByRole('link')).toHaveCount(0);
     await expect(button('转为普通文字')).toBeDisabled();
     await expect(button('开始演示')).toBeDisabled();
+    await expect(button('重新核对原稿')).toBeEnabled();
+    await expect(page.getByRole('alert')).toHaveCount(1);
     await button('移除').click();
     await expect(input).toHaveValue('另计交通费');
     await expect(button('开始演示')).toBeEnabled();
@@ -331,6 +364,7 @@ test('a temporary source read failure can be rechecked without converting the te
   await button('转为普通文字').click();
   await expect(button('开始演示')).toBeDisabled();
   await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(page.getByRole('alert')).toContainText(/重新核对原稿.*仍.*项目.*移除/);
   await button('重新核对原稿').click();
   await expect(button('转为普通文字')).toBeEnabled();
   await expect(button('开始演示')).toBeEnabled();
