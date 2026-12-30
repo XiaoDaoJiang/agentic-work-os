@@ -3,6 +3,7 @@ import {
   practiceLimit,
   type PracticeList,
   type PracticeRating,
+  type TextSource,
   type WorkAttempt,
   type WorkMode,
   type WorkPractice,
@@ -49,19 +50,29 @@ function source(value: WorkPractice) {
   );
 }
 
-export function Practices({
-  workId,
-  tools,
-  disabled,
-  saveRun,
-  mode,
-}: {
+export function selectedPractice(list: PracticeList, selected: Selection) {
+  return list.choices.find(
+    (v) => v.id === selected.id && v.sourceWorkId === selected.sourceWorkId && v.mode === selected.mode,
+  );
+}
+
+export function practiceConflict(practice?: WorkPractice, material?: TextSource | null) {
+  return !!practice && !!material && practice.project !== material.project;
+}
+
+interface PracticeProps {
   workId?: string;
   tools: PracticeTools;
   disabled: boolean;
   saveRun?: string;
   mode: WorkMode;
-}) {
+}
+
+export function Practices(props: PracticeProps) {
+  return usePractices(props).picker;
+}
+
+export function usePractices({ workId, tools, disabled, saveRun, mode }: PracticeProps) {
   const [opened, open] = useState(false);
   const [data, set] = useState<PracticeList>();
   const [pending, setPending] = useState(false);
@@ -107,15 +118,15 @@ export function Practices({
       setPending(false);
     }
   }
-  if (!id) return null;
-  const chosen = !saveRun && selected;
-  const current = chosen && data?.choices.find((v) => v.id === chosen.id);
+  if (!id) return { picker: null, current: undefined };
+  const chosen = saveRun ? undefined : selected;
+  const current = chosen && data && selectedPractice(data, chosen);
   const choices = chosen
     ? current
       ? [current]
       : []
     : data?.choices.filter((v) => !saveRun || v.sourceWorkId === workId);
-  return (
+  const picker = (
     <section className="practice-tools">
       {!chosen && (
         <button
@@ -181,8 +192,8 @@ export function Practices({
           )}
           {error ? <p role="alert">{error}</p> : !data ? <p role="status">正在核对做法…</p> : null}
           {message && <p role="status">{message}</p>}
-          {chosen && selected.mode !== mode && (
-            <p>请切换到{selected.mode === 'demo' ? '演示' : '本机 Codex'}，或移除做法。</p>
+          {chosen && chosen.mode !== mode && (
+            <p>请切换到{chosen.mode === 'demo' ? '演示' : '本机 Codex'}，或移除做法。</p>
           )}
           {data && !saveRun && choices?.length === 0 && (
             <p>
@@ -235,6 +246,7 @@ export function Practices({
       )}
     </section>
   );
+  return { picker, current };
 }
 const ratings: Record<PracticeRating, string> = { helpful: '有用', neutral: '没帮助', harmful: '有害' };
 export function PracticeFeedback({

@@ -50,7 +50,13 @@ import { projectRecords } from './studio-grouping';
 import type { CodeTask, TaskInput } from '../../server/src/contracts';
 import { pollVisible } from './poll-visible';
 import { Organize, useOrganization, useOrganizationDrafts } from './studio-organization';
-import { validPracticeDrafts, type PracticeTools, type PracticeDrafts } from './studio-practices';
+import {
+  practiceConflict,
+  selectedPractice,
+  validPracticeDrafts,
+  type PracticeTools,
+  type PracticeDrafts,
+} from './studio-practices';
 import './studio.css';
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
@@ -195,6 +201,7 @@ function useTabState<T>(name: string, initial: T, valid: (value: unknown) => val
 const knownRejection = new Set([
   'TEXT_SOURCE_UNAVAILABLE',
   'PRACTICE_UNAVAILABLE',
+  'PRACTICE_PROJECT_MISMATCH',
   'INVALID_INPUT',
   'IDEMPOTENCY_CONFLICT',
   'NOT_FOUND',
@@ -652,6 +659,10 @@ function App() {
             setFileDrafts({ ...fileDrafts, create: [...existing, added] });
             setDraft({ ...draft, instruction, exampleId: undefined, editedId: undefined });
           } else {
+            const chosen = practiceDrafts.create;
+            const practice = chosen && selectedPractice(await practiceRequest(chosen.sourceWorkId), chosen);
+            if (chosen && !practice?.project)
+              throw new Error('新工作中的做法已不可用。请先移除做法，再引用材料。');
             selected = await sourceVersion(current.work.id, current.current.id);
             await checkDownload(selected, result.summary);
             if (navigation.current !== destination) return;
@@ -662,6 +673,8 @@ function App() {
               selected.packageHash !== (current.packageHash ?? undefined)
             )
               throw new Error('原稿已变化，请刷新后重试。');
+            if (practiceConflict(practice, selected))
+              throw new Error('这份文字材料与已选做法的项目不同。请先移除做法或选用同一项目的材料。');
             const { version: _version, ...textSource } = selected;
             setDraft({ ...draft, textSource, joinProject: undefined });
           }
@@ -827,8 +840,8 @@ function App() {
       else delete next[materialKey];
       setPracticeDrafts(next);
     },
-    begin({ id, sourceWorkId, mode, project: practiceProject }) {
-      if (draft.textSource && draft.textSource.project !== practiceProject) {
+    begin(value) {
+      if (practiceConflict(value, draft.textSource)) {
         setActionError('这条做法与已选文字材料的项目不同。请先移除材料或选用同一项目的做法。');
         return;
       }
@@ -836,6 +849,7 @@ function App() {
         setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再选用做法。');
         return;
       }
+      const { id, sourceWorkId, mode } = value;
       setPracticeDrafts({ ...practiceDrafts, create: { id, sourceWorkId, mode } });
       navigate('/');
       setFeedback('已带入做法，请核对项目和要求后再开始。');

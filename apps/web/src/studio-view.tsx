@@ -21,7 +21,13 @@ import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
 import { exampleEdit } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
-import { Practices, PracticeFeedback, type PracticeTools } from './studio-practices';
+import {
+  Practices,
+  PracticeFeedback,
+  practiceConflict,
+  usePractices,
+  type PracticeTools,
+} from './studio-practices';
 import { ResultComparison, ResultContent } from './studio-content';
 import type { DownloadChoice, ResultReference } from './studio-content';
 import { readRoute, projectHref, workHref } from './work-location';
@@ -892,6 +898,8 @@ export function Composer({
   const locked = !list || unavailable || list.busy || !!pending;
   const active = list?.works.find((work) => work.id === list.activeWorkId);
   const selection = useMaterials(materials, mode, !!pending);
+  const practices = usePractices({ tools: practice, mode, disabled: !!pending });
+  const conflict = practiceConflict(practices.current, verified);
   const valid =
     !locked &&
     !selection.blocked &&
@@ -900,7 +908,7 @@ export function Composer({
     validInstruction(instruction) &&
     (mode === 'demo' || enabled) &&
     (!project || (projectReady && selected.length === 1 && !practice.selected)) &&
-    (!practice.selected || practice.selected.mode === mode);
+    (!practice.selected || (!!practices.current?.project && practices.current.mode === mode && !conflict));
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!valid) return;
@@ -1022,7 +1030,8 @@ export function Composer({
             </div>
           </div>
         )}
-        {!folders.length && <Practices tools={practice} mode={mode} disabled={!!pending} />}
+        {!folders.length && practices.picker}
+        {conflict && <p role="alert">做法与文字材料的项目不同。请移除做法或移除材料后再试。</p>}
         <div className="compose-inputs">
           {selection.picker}
           <div className="workspace-choice">

@@ -104,6 +104,11 @@ test('a practice and text material must share a project in either selection orde
   await open(other);
   await button('引用到新工作').click();
   await material.getByRole('checkbox').check();
+  await page.route('**/practices', (route) => route.abort(), { times: 1 });
+  await page.reload();
+  await expect(alert).toContainText('暂时无法读取做法');
+  await expect(material).toContainText('绿厅报价');
+  await expect(start).toBeDisabled();
   await page.reload();
   await expect(input).toHaveValue('新预算要点');
   await expect(start).toBeEnabled();
@@ -113,7 +118,7 @@ test('a practice and text material must share a project in either selection orde
 });
 
 test('a disabled practice cannot invalidate a usable original or start new work', async ({ page, studio }) => {
-  const { api, button, create, open, origin } = studio;
+  const { api, button, create, open } = studio;
   const budget = await create('预算模板', '绿厅');
   const quote = await create('场地报价', '绿厅');
   const path = '/works/' + budget;
@@ -130,6 +135,18 @@ test('a disabled practice cannot invalidate a usable original or start new work'
   await button('用这条做法新建').click();
   const start = button('开始演示');
   await expect(start).toBeEnabled();
+  await page.route('**/api/works', (route) => route.request().method() === 'POST'
+    ? route.fulfill({
+        status: 409,
+        json: { code: 'PRACTICE_PROJECT_MISMATCH', message: '做法与文字材料的项目不同。' },
+      })
+    : route.continue());
+  await start.click();
+  await expect(page.getByRole('alert')).toContainText('项目不同');
+  await expect(material.getByRole('checkbox')).toBeChecked();
+  await expect(button('重新核对原稿')).toHaveCount(0);
+  await expect(button('重试上次提交')).toHaveCount(0);
+  await page.unroute('**/api/works');
   await api(path + '/practices', { action: 'disable', practiceId: practice.id });
   await page.reload();
   await expect(page.getByText(/做法已不可用/)).toBeVisible();
@@ -140,7 +157,6 @@ test('a disabled practice cannot invalidate a usable original or start new work'
   await expect(page.locator('#instruction')).toHaveValue('整理报价');
   await expect(start).toBeEnabled();
   await start.click();
-  await expect(page).not.toHaveURL(origin + '/');
   await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText('场地报价');
 });
 

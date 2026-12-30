@@ -260,7 +260,7 @@ test('text material and a practice must share a project before creating work', a
     await settled(work, origin.id);
     await work.organization.update(origin.id, { project, revision: 0, parentId: null, tags: [], directories: [] });
     await work.change(origin.id, 'accept', change(current));
-    const { version, ...source } = work.textSource(origin.id, current.id);
+    const { version: _version, ...source } = work.textSource(origin.id, current.id);
     return source;
   }
   const budget = await accepted('绿厅预算', '绿厅');

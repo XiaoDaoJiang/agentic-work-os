@@ -492,7 +492,12 @@ export class WorkService {
       }
       const source = input.textSource;
       const practice = input.practiceId ? this.practices.resolve(input.practiceId, input.mode) : undefined;
-      if (source && practice && practice.project !== source.project) throw sourceUnavailable();
+      if (source && practice && practice.project !== source.project)
+        throw new ApiError(
+          409,
+          'PRACTICE_PROJECT_MISMATCH',
+          '做法与文字材料的项目不同。请移除做法或移除材料后再试。',
+        );
       this.execution.assertStart(input.mode);
       if (source?.packageHash) {
         await this.checkText(source).verify();
