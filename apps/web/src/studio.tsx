@@ -277,8 +277,14 @@ async function checkSubmission(
   const matches = (source: TextVersion) =>
     sameSource(selected, source) && Number.isSafeInteger(source.version) && source.version > 0;
   if (result.status === 'absent') {
-    const source = await sourceVersion(selected.workId, selected.attemptId, signal);
-    return { status: 'pending', source: matches(source) ? source : undefined };
+    try {
+      const source = await sourceVersion(selected.workId, selected.attemptId, signal);
+      return { status: 'pending', source: matches(source) ? source : undefined };
+    } catch (error) {
+      if (error instanceof RequestError && error.code === 'TEXT_SOURCE_UNAVAILABLE')
+        return { status: 'pending' };
+      throw error;
+    }
   }
   if (
     (result.status !== 'started' && result.status !== 'pending') ||

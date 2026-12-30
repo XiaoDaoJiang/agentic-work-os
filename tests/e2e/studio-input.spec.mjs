@@ -329,6 +329,7 @@ for (const [cause, action] of [
       });
       await button('开始演示').click();
       await expect(pending).toContainText('未开始');
+      await expect(button(action)).toBeEnabled();
       const check = cause === 'denied' ? '**/api/works/*/source?*' : '**/api/work-submissions/*';
       await page.route(check, (route) => route.abort(), { times: 1 });
       await button(action).click();
