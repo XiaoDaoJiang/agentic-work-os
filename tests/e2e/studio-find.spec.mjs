@@ -450,6 +450,57 @@ for (const width of [1280, 1440]) {
   });
 }
 
+test('quote prices stay legible in search, draft and reopened demo at 1366', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('#instruction');
+  const prefix =
+    '社区读书会春季活动报价单，礼品采购，数量十二箱，请确认报价总额及运费是否计入总额后再安排付款。';
+  const quotes = ['小桥供应社报价 3600 元，含运费', '松果供应社报价 3200 元，不含运费'];
+  for (const quote of quotes) {
+    await input.fill(prefix + '\n' + quote + '。\n本报价仅用于本次采购预算初审。');
+    await button('开始演示').click();
+    await expect(button('确认演示')).toBeEnabled();
+    await page.getByRole('link', { name: '新工作', exact: true }).click();
+  }
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: '查找工作' });
+  const search = dialog.getByRole('searchbox');
+  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath('find.png') });
+  for (const quote of quotes) await expect(dialog.getByRole('link').filter({ hasText: quote })).toBeVisible();
+  await search.fill('松果');
+  await expect(dialog.getByRole('link')).toHaveCount(1);
+  await search.press('Enter');
+  const reuse = button('引用到新工作');
+  await expect(reuse).toBeEnabled();
+  await expect(page.locator('h1')).toContainText(quotes[1]);
+  await reuse.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('reuse.png') });
+  const note = reuse.locator('..').locator('span');
+  await expect(note).toHaveText('只加入草稿，不会发送');
+  expect(await note.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await reuse.press('Enter');
+  await expect(input).toBeFocused();
+  const material = page.getByRole('group', { name: '选用的文字材料' });
+  const original = material.getByRole('link', { name: '查看原稿' });
+  await expect(original).toBeVisible();
+  await expect(material).toContainText(quotes[1]);
+  await input.fill('用松果的报价做预算，请列出不含运费的金额。');
+  await page.screenshot({ path: info.outputPath('draft.png') });
+  await button('开始演示').click();
+  await expect(button('确认演示')).toBeEnabled();
+  await page.reload();
+  const history = page.getByRole('group', { name: '本次文字材料' });
+  await expect(history.getByRole('link')).toBeVisible();
+  await expect(history).toContainText(quotes[1]);
+  await expect(history).toContainText('演示不会发送');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1366);
+  await page.screenshot({ path: info.outputPath('reopen.png') });
+  await history.getByRole('link').press('Enter');
+  await expect(page.getByRole('region', { name: '成果', exact: true })).toContainText(quotes[1]);
+});
+
 test('same title and text retain the chosen work on a narrow screen, with keyboard review and removal', async ({
   page,
 }, info) => {

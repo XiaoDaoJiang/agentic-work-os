@@ -332,6 +332,41 @@ test('long work titles keep distinct endings and never split a grapheme', async 
   }
 });
 
+test('long work titles keep complete prices or omit the whole number, including in distinguishing excerpts', async (t) => {
+  const { work } = fixture(t).reopen();
+  async function create(instruction) {
+    const { work: item } = await work.create({ mode: 'demo', instruction, requestId: randomUUID() });
+    await settled(work, item.id);
+    assert.ok(item.title.length <= 80);
+    return item;
+  }
+  const quote = await create(
+    '社区读书会春季活动报价单，礼品采购，数量十二箱，请确认报价总额及运费是否计入总额后再安排付款。\n' +
+      '松果供应社报价 3200 元，不含运费。\n本报价仅用于本次采购预算初审。',
+  );
+  assert.match(quote.title, /松果供应社报价 3200 元/);
+  for (const amount of ['3,200.50 元', '３，２００．５０ 元']) {
+    const head = await create('甲'.repeat(49) + amount + '尾'.repeat(60));
+    const tail = await create('首'.repeat(60) + amount + '乙'.repeat(21));
+    assert.ok(head.title.includes(amount), head.title);
+    assert.ok(tail.title.includes(amount), tail.title);
+  }
+  const huge = await create('预算' + '9'.repeat(100) + ' 元，含运费');
+  assert.doesNotMatch(huge.title, /9|元/);
+
+  for (const amount of ['3,200.50 元', '3,600.50 元']) {
+    const item = await create('预算'.repeat(40) + amount + '含运费'.repeat(20));
+    assert.doesNotMatch(item.title, /\d/);
+  }
+  const hints = work
+    .list()
+    .works.filter((item) => item.title.startsWith('预算预'))
+    .map((item) => item.distinction);
+  assert.equal(hints.length, 2);
+  assert.ok(hints.some((hint) => hint.includes('3,200.50 元')));
+  assert.ok(hints.some((hint) => hint.includes('3,600.50 元')));
+});
+
 test('only colliding summaries carry a short distinguishing excerpt or a stable number', async (t) => {
   const { reopen } = fixture(t);
   let { work } = reopen();
