@@ -204,14 +204,18 @@ export async function createApplication(options: ApplicationOptions) {
       return;
     }
     const workMatch = /^\/api\/works\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
-    if (workMatch?.[2] === 'source' && method === 'GET') {
-      send(res, 200, works.textSource(workMatch[1]!, url.searchParams.get('runId') ?? '')); return;
-    }
-    if (workMatch?.[2] === 'trace' && method === 'GET') {
+    if (method === 'GET' && (workMatch?.[2] === 'source' || workMatch?.[2] === 'trace')) {
       const attempts = url.searchParams.getAll('runId');
-      if (attempts.length !== url.searchParams.size || attempts.length > 1 || attempts[0] === '')
-        throw new ApiError(400, 'INVALID_INPUT', '可指定一次尝试，或省略 runId 查看最近一次。');
-      send(res, 200, works.trace(workMatch[1]!, attempts[0]));
+      const runId = attempts[0];
+      const ambiguous = attempts.length !== url.searchParams.size || attempts.length > 1;
+      if (workMatch[2] === 'source') {
+        if (ambiguous || !runId?.trim()) throw new ApiError(400, 'INVALID_INPUT', '请指定唯一的原稿版本。');
+        send(res, 200, works.textSource(workMatch[1]!, runId));
+      } else {
+        if (ambiguous || runId === '')
+          throw new ApiError(400, 'INVALID_INPUT', '可指定一次尝试，或省略 runId 查看最近一次。');
+        send(res, 200, works.trace(workMatch[1]!, runId));
+      }
       return;
     }
     if (workMatch?.[2] === 'practices' && (method === 'GET' || method === 'POST')) {
