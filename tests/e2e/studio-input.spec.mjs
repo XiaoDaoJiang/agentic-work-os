@@ -40,7 +40,7 @@ test('text material requires joining its project and a lost reply cannot clear a
   const input = page.locator('#instruction');
   const start = button('开始演示');
   const home = page.getByRole('link', { name: '新工作', exact: true });
-  const quote = '图书馆报价';
+  const quote = '图书馆周末开放日的场地报价。请保留江北分馆的布置费和清洁费，另列投影设备租金。';
   await input.fill(quote);
   await start.click();
   await expect(button('引用到新工作')).toBeEnabled();
@@ -150,6 +150,7 @@ test('pending budgets identify their own quotes after reload and only recover a 
     await button('移除').click();
   }
   await input.fill('留给下一份预算的草稿');
+  await page.clock.install();
   await page.reload();
   const [first, second] = goals.map((hasText) => rows.filter({ hasText }));
   for (const [i, row] of [first, second].entries()) {
@@ -169,6 +170,20 @@ test('pending budgets identify their own quotes after reload and only recover a 
   await page.screenshot({ path: info.outputPath('pending-pc.png'), fullPage: true });
   expect(posts).toHaveLength(2);
 
+  const reads = [];
+  const observe = (request) => reads.push(new URL(request.url()).pathname);
+  page.on('request', observe);
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(8000);
+      return reads.filter((path) => path === '/api/works').length;
+    })
+    .toBeGreaterThanOrEqual(2);
+  page.off('request', observe);
+  expect(
+    reads.filter((path) => path.startsWith('/api/work-submissions/') || path.endsWith('/source')),
+  ).toEqual([]);
+
   const check = '**/api/work-submissions/' + posts[1].requestId;
   await page.route(check, (route) => route.abort());
   await second.getByRole('button', { name: /重试/ }).click();
@@ -178,6 +193,16 @@ test('pending budgets identify their own quotes after reload and only recover a 
   await expect(first).toContainText(projects[0]);
   expect(posts).toHaveLength(2);
   await page.unroute(check);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(pending).toHaveCount(0);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(second).toContainText(projects[1]);
   await page.goto(originals[1]);
   await moveWork(page, '新项目');
   await page.goto(originals[0]);
