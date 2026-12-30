@@ -114,6 +114,7 @@ test('text material requires joining its project and a lost reply cannot clear a
 test('pending budgets identify their own quotes after reload and only recover a hidden source if started', async ({
   page,
 }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const button = (name) => page.getByRole('button', { name, exact: true });
   const input = page.locator('#instruction');
   const home = page.getByRole('link', { name: '新工作', exact: true });
@@ -161,20 +162,36 @@ test('pending budgets identify their own quotes after reload and only recover a 
     await expect(row).not.toContainText(posts[i].textSource.attemptId);
   }
   await expect(pending).toContainText('已开始会找回，未开始将按原要求开始');
-  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(first).toContainText('已开始');
+  await expect(second).toContainText('未开始');
   await expect(second.getByRole('button', { name: /重试/ })).toBeEnabled();
   expect(await pending.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath('pending.png'), fullPage: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.screenshot({ path: info.outputPath('pending-pc.png'), fullPage: true });
   expect(posts).toHaveLength(2);
 
+  const check = '**/api/work-submissions/' + posts[1].requestId;
+  await page.route(check, (route) => route.abort());
+  await second.getByRole('button', { name: /重试/ }).click();
+  await expect(second).toContainText('无法');
+  await expect(second).not.toContainText(quote);
+  await expect(second.getByRole('button', { name: /重试/ })).toHaveCount(0);
+  await expect(first).toContainText(projects[0]);
+  expect(posts).toHaveLength(2);
+  await page.unroute(check);
   await page.goto(originals[1]);
   await moveWork(page, '新项目');
+  await page.goto(originals[0]);
+  await moveWork(page, '新项目');
   await home.click();
+  await page.reload();
+  await expect(first).toContainText('无法查看原稿');
   await expect(second).toContainText('无法查看原稿');
-  await expect(second).not.toContainText(projects[1]);
-  await expect(second).not.toContainText(quote);
+  await expect(second).toContainText('未开始');
+  await expect(pending).not.toContainText(quote);
+  for (const project of projects) await expect(pending).not.toContainText(project);
+  await expect(first.getByRole('button', { name: '核对原提交' })).toBeEnabled();
   await expect(second.getByRole('button', { name: /重试|核对原提交/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('pending-pc-unavailable.png'), fullPage: true });
   await page.goto(originals[1]);
   await moveWork(page, projects[1]);
   await home.click();
@@ -182,16 +199,15 @@ test('pending budgets identify their own quotes after reload and only recover a 
   await second.getByRole('button', { name: /重试/ }).click();
   await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText(projects[1]);
   expect(posts).toEqual([posts[0], posts[1], posts[1]]);
-  await page.goto(originals[0]);
-  await moveWork(page, '新项目');
   await home.click();
   await page.reload();
   await expect(rows).toHaveCount(1);
   await expect(first).toContainText('无法查看原稿');
   await expect(first).not.toContainText(projects[0]);
   await expect(first).not.toContainText(quote);
-  await first.getByRole('button', { name: '核对原提交' }).click();
+  await first.getByRole('button', { name: '核对原提交' }).press('Enter');
   await expect(page).toHaveURL(new RegExp(accepted.work.id));
+  expect(new URL(page.url()).searchParams.get('runId')).toBe(accepted.current.id);
   await expect(page.getByRole('group', { name: '本次文字材料' })).toContainText('无法查看原稿');
   await home.click();
   await expect(input).toHaveValue('留给下一份预算的草稿');

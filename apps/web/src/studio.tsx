@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import type {
   Handoff,
   TextSource,
+  TextSubmission,
   TextVersion,
   WorkAction,
   WorkChange,
@@ -265,6 +266,29 @@ async function currentSource(source: TextSource) {
   return current;
 }
 
+type CheckedSubmission = Exclude<TextSubmission, { status: 'absent' }>;
+
+async function checkSubmission(
+  id: string,
+  selected: TextSource,
+  signal: AbortSignal,
+): Promise<CheckedSubmission> {
+  const result = await json<TextSubmission>('/api/work-submissions/' + encodeURIComponent(id), { signal });
+  const matches = (source: TextVersion) =>
+    sameSource(selected, source) && Number.isSafeInteger(source.version) && source.version > 0;
+  if (result.status === 'absent') {
+    const source = await sourceVersion(selected.workId, selected.attemptId, signal);
+    return { status: 'pending', source: matches(source) ? source : undefined };
+  }
+  if (
+    (result.status !== 'started' && result.status !== 'pending') ||
+    (result.status === 'started' && (!result.workId || !result.attemptId)) ||
+    (result.source && !matches(result.source))
+  )
+    throw new Error('无法核对原提交。');
+  return result;
+}
+
 async function canOpenSource(source: TextVersion, target: WorkDetail | undefined, signal: AbortSignal) {
   const matches = (value?: TextVersion) => value?.version === source.version && sameSource(source, value);
   if (target) {
@@ -302,6 +326,7 @@ function App() {
   const [verified, setVerified] = useState<TextVersion | null>();
   const [revisions, setRevisions, unsavedRevisions] = useTabState('revisions', {}, revisionShape);
   const [submissions, setSubmissions, unsavedSubmissions] = useTabState('submissions', {}, submissionShape);
+  const [checked, setChecked] = useState<Record<string, CheckedSubmission | null>>({});
   const [fileDrafts, setFileDrafts, unsavedFiles] = useTabState('materials', {}, materialShape);
   useEffect(() => {
     forgetUnused([
@@ -339,6 +364,7 @@ function App() {
   const projects = useProjects(() => {
     focusPage.current = true;
     setVerified(undefined);
+    setChecked({});
     navigation.current++;
     reading.current++;
     setActionError('');
@@ -381,6 +407,21 @@ function App() {
       ? stop
       : undefined;
   const unconfirmed = scopedSubmissions.filter((entry) => !entry.dismissed).reverse();
+  const checkSources = !workId && !archive && !inProject && !pending && !awaitingRead && !readError;
+  useEffect(() => {
+    if (!checkSources || !list) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
+    for (const { data, requestId, dismissed } of Object.values(submissions)) {
+      if (dismissed || !('mode' in data) || !data.textSource) continue;
+      void checkSubmission(requestId, data.textSource, signal)
+        .catch(() => null)
+        .then((result) => {
+          if (!controller.signal.aborted) setChecked((all) => ({ ...all, [requestId]: result }));
+        });
+    }
+    return () => controller.abort();
+  }, [checkSources, list, submissions]);
 
   useEffect(() => {
     const source = draft.textSource;
@@ -418,6 +459,7 @@ function App() {
 
   function refreshData() {
     reading.current++;
+    setChecked({});
     setRefresh((value) => value + 1);
   }
 
@@ -514,10 +556,16 @@ function App() {
         if (generation !== reading.current) return 0;
         displayed = '';
         if (workId) setDetailError(message(error));
-        else setReadError(message(error));
+        else {
+          setChecked({});
+          setReadError(message(error));
+        }
         return 1000;
       },
-      () => setAwaitingRead(true),
+      () => {
+        setChecked({});
+        setAwaitingRead(true);
+      },
     ).stop;
   }, [route, refresh]);
 
@@ -564,7 +612,7 @@ function App() {
     data: WriteData,
     action: WorkAction | 'create',
     choice?: DownloadChoice | { kind: 'convert'; source: TextSource },
-    retry?: Submission,
+    retry?: Submission & { lookup: boolean },
   ) {
     if (choice?.kind === 'reuse' && (project || draft.directories?.length)) {
       setActionError('新工作里还有未保存的项目修改。请先保存草稿或移除目录，再引用成果。');
@@ -580,11 +628,13 @@ function App() {
     const tracked = action === 'create' || action === 'revise';
     const files = retry ? retry.files : tracked ? fileDrafts[materialKey] : undefined;
     const sameMaterials = (other?: Material[]) => JSON.stringify(files) === JSON.stringify(other);
-    const previous = tracked
-      ? scopedSubmissions.find(
-          (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
-        )
-      : undefined;
+    const previous =
+      retry ??
+      (tracked
+        ? scopedSubmissions.find(
+            (entry) => sameMaterials(entry.files) && JSON.stringify(entry.data) === JSON.stringify(data),
+          )
+        : undefined);
     if (
       tracked &&
       !previous &&
@@ -617,6 +667,26 @@ function App() {
           ? (packageChecks[action] ?? 0)
           : 0;
     try {
+      if (previous && 'mode' in data && data.textSource) {
+        const prior = checked[requestId];
+        const result = await checkSubmission(requestId, data.textSource, AbortSignal.timeout(20000)).catch(
+          () => null,
+        );
+        if (navigation.current !== destination) return;
+        if (
+          prior?.status === 'started' &&
+          (result?.status !== 'started' ||
+            prior.workId !== result.workId ||
+            prior.attemptId !== result.attemptId)
+        )
+          throw new Error('无法核对已开始的工作，请稍后再试。');
+        if (result?.status === 'started' && (!result.source || retry?.lookup)) {
+          clearSubmission(requestId);
+          navigate(workHref(result.workId, result.attemptId));
+          return;
+        }
+        if (!result?.source) throw new Error('无法核对原提交或原稿，请稍后再试。');
+      }
       if (previous) resetSession();
       const value = await openSession();
       setSession(value);
@@ -789,9 +859,9 @@ function App() {
     setRevisions(next);
   }
 
-  function retrySubmission(entry: Submission) {
+  function retrySubmission(entry: Submission, lookup: boolean) {
     const path = workId ? `/api/works/${encodeURIComponent(workId)}/revise` : '/api/works';
-    return write(path, entry.data, workId ? 'revise' : 'create', undefined, entry);
+    return write(path, entry.data, workId ? 'revise' : 'create', undefined, { ...entry, lookup });
   }
 
   function dismissSubmission(entry: Submission) {
@@ -865,31 +935,55 @@ function App() {
   const recovery = showRecovery && !pending && unconfirmed.length > 0 && (
     <section className="recovery" aria-label="未确认的提交">
       <h2 aria-live="polite">{unconfirmed.length} 份提交待核对</h2>
-      <p>核对或重试都会沿用原要求。忽略提示不会取消工作。</p>
+      <p>
+        {workId ? '核对或重试都会沿用原要求。' : '重试时，已开始会找回，未开始将按原要求开始。'}
+        忽略提示不会取消工作。
+      </p>
       <ul>
         {unconfirmed.map((entry) => {
           const target = recoveryTarget(entry.data, current);
           if (!target) return null;
           const disabled = target.mode === 'codex' && !available;
           const missing = missingMaterials(entry.files);
+          const selected = 'mode' in entry.data && entry.data.textSource;
+          const check = checked[entry.requestId];
+          const source = check?.source;
+          const origin = source && list?.works.find((work) => work.id === source.workId);
+          const lookup = check?.status === 'started' && (!origin || disabled || !!missing);
           const description = `submission-${entry.requestId}`;
           return (
             <li key={entry.requestId}>
               <div id={description}>
                 <strong>
                   {target.label} · {target.mode === 'demo' ? '演示' : '本机 Codex'}
+                  {check && (check.status === 'started' ? ' · 已开始' : ' · 未开始')}
                 </strong>
                 <p>{entry.data.instruction}</p>
-                {'mode' in entry.data && entry.data.textSource && (
-                  <p>
-                    {!draft.textSource
-                      ? '当前草稿未选文字材料'
-                      : sameSource(entry.data.textSource, draft.textSource)
-                        ? '与当前草稿是同一份文字材料'
-                        : '与当前草稿的文字材料不同'}
-                    。重试时沿用原提交的材料。
-                  </p>
-                )}
+                {selected &&
+                  (origin && source ? (
+                    <>
+                      <p>
+                        原稿 · {source.project || '未归入项目'} · {workTitle(origin.title)}
+                        {origin.distinction && ' · ' + origin.distinction} · 第 {source.version} 次成果
+                      </p>
+                      <span>
+                        {!draft.textSource
+                          ? '当前草稿未选文字材料'
+                          : sameSource(selected, draft.textSource)
+                            ? '与当前草稿是同一份文字材料'
+                            : '与当前草稿的文字材料不同'}
+                        。重试时沿用原提交的材料。
+                      </span>
+                    </>
+                  ) : (
+                    <p>
+                      {check === undefined && !readError
+                        ? '正在核对原提交…'
+                        : lookup
+                          ? '暂时无法查看原稿。核对只会打开原工作。'
+                          : '暂时无法查看原稿，不能重试。'}
+                    </p>
+                  ))}
                 {'directories' in entry.data &&
                   entry.data.directories?.map((d) => <p key={d}>工作目录 · {d}</p>)}
                 {entry.files?.length && <p>材料 · {entry.files.map((file) => file.name).join('、')}</p>}
@@ -902,15 +996,15 @@ function App() {
                 {disabled && <span>本机 Codex 暂不可用。</span>}
               </div>
               <div className="recovery-actions">
-                {target.canRetry && (
+                {target.canRetry && (!selected || origin || lookup) && (
                   <button
                     type="button"
                     className="plain-link"
-                    disabled={disabled || missing}
+                    disabled={!lookup && (disabled || missing)}
                     aria-describedby={description}
-                    onClick={() => retrySubmission(entry)}
+                    onClick={() => retrySubmission(entry, lookup)}
                   >
-                    {'checkOnly' in target
+                    {lookup || 'checkOnly' in target
                       ? '核对原提交'
                       : unconfirmed.length === 1
                         ? '重试上次提交'
