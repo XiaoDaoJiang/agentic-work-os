@@ -19,7 +19,7 @@ import { FolderButton, WorkspaceSelect } from './studio-folder';
 import { Appearance, Brand } from './appearance';
 import { HandoffPanel, type HandoffLoader } from './studio-handoff';
 import { InteractionPanel, TryQuestions, type Respond } from './studio-interactions';
-import { exampleEdit } from '../../server/src/work-contract';
+import { exampleEdit, summaryTitle } from '../../server/src/work-contract';
 import { useMaterials, type MaterialDraft } from './studio-materials';
 import {
   Practices,
@@ -137,6 +137,7 @@ const graphemes = new Intl.Segmenter();
 
 export function workTitle(title: string) {
   if (title.length <= 32) return title;
+  if (/\p{Nd}/u.test(title)) return summaryTitle(title);
   const first = title.split(/[。！？!?]/, 1)[0]?.trim();
   if (first && first.length >= 5 && first.length <= 32) return first;
   const characters = Array.from(graphemes.segment(title), (part) => part.segment);
@@ -147,7 +148,11 @@ export function workTitle(title: string) {
 function namedRecords<T extends RecordSummary>(works: T[]) {
   const counts = new Map<string, number>();
   const rows = works.map((work) => {
-    const name = workTitle(work.title);
+    let name = workTitle(work.title);
+    if (name.length > 32) {
+      const [price, next] = name.split(/[。！？!?…]/).filter((line) => /\p{Nd} ?[万亿]?元/u.test(line));
+      if (price && !next) name = price.trim();
+    }
     counts.set(name, (counts.get(name) ?? 0) + 1);
     return { work, name };
   });
@@ -158,6 +163,12 @@ function namedRecords<T extends RecordSummary>(works: T[]) {
 }
 
 function RecordName({ title, name }: { title: string; name: string }) {
+  if (/\p{Nd}/u.test(name))
+    return (
+      <span className="record-number" title={title}>
+        {name}
+      </span>
+    );
   const tail = name.length > 11 ? graphemes.segment(name).containing(name.length - 9).index : name.length;
   return (
     <span className="record-name" title={title}>
@@ -787,7 +798,7 @@ function TextOrigin({
           第 {source.version} 次成果{source.project && ' · ' + source.project}
         </small>
         <strong>
-          {workTitle(work.title)}
+          {work.title}
           {work.distinction && ' · ' + work.distinction}
         </strong>
       </div>
@@ -1730,7 +1741,7 @@ export function WorkView({
                 已选文字材料 ·{' '}
                 {
                   {
-                    not_provided: '尚未提供给助手',
+                    not_provided: work.mode === 'demo' ? '尚未提供给助手，演示不会发送' : '尚未提供给助手',
                     provided: '已提供给助手',
                     unknown: '无法确认是否已提供给助手',
                   }[detail.textMaterial.delivery]

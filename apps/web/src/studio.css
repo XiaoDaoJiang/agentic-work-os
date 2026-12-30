@@ -139,10 +139,14 @@ ul {
 .record-item:focus-visible {
   outline-offset: -2px;
 }
-.record-name {
-  display: flex;
+.record-name,
+.record-number {
   min-width: 0;
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.record-name {
+  display: flex;
   white-space: nowrap;
 }
 .record-name span {

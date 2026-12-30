@@ -3,6 +3,8 @@ import {
   maxMaterialCount,
   maxMaterialBytes,
   exampleEdit,
+  summaryTitle,
+  titleParts,
   isTextSource,
 } from './work-contract.js';
 import { ApiError } from './contracts.js';
@@ -58,7 +60,6 @@ const actionNames: readonly WorkAction[] = [
 ];
 const requestPattern = /^[A-Za-z0-9_-]{8,100}$/;
 const packagePattern = /^[a-f0-9]{64}$/;
-const graphemes = new Intl.Segmenter();
 const invalid = (message: string) => new ApiError(400, 'INVALID_INPUT', message);
 const missing = () => new ApiError(404, 'NOT_FOUND', '工作或这次尝试不存在');
 const sourceUnavailable = () =>
@@ -108,15 +109,15 @@ export function readMaterials(value: unknown) {
   return { materials };
 }
 
-function summaryTitle(goal: string) {
-  const title = goal.replace(/\s+/g, ' ');
-  const limit = 80;
-  if (title.length <= limit) return title;
-  const suffixLength = 27;
-  const segments = graphemes.segment(title);
-  const head = segments.containing(limit - suffixLength - 1);
-  const tail = segments.containing(title.length - suffixLength - 1);
-  return title.slice(0, head.index) + '…' + title.slice(tail.index + tail.segment.length);
+function distinguishingExcerpt(goal: string, offset: number) {
+  if (offset >= goal.length) return '';
+  const part = titleParts(goal);
+  const { start } = part(offset);
+  if (start + 10 >= goal.length) return goal.slice(start);
+  const edge = part(start + 10);
+  const end = edge.start < start + 10 && edge.end <= start + 15 ? edge.end : edge.start;
+  if (end === start) return '';
+  return goal.slice(start, end) + (end < goal.length ? '…' : '');
 }
 
 type ListEntry = { task: WorkTask; work: WorkSummary };
@@ -131,13 +132,7 @@ function distinguishTitles(group: ListEntry[]) {
   let offset = 0;
   while (offset < first.length && goals.every((goal) => goal[offset] === first[offset])) offset++;
 
-  const hints = goals.map((goal) => {
-    if (offset >= goal.length) return '';
-    const segments = graphemes.segment(goal);
-    const start = segments.containing(offset).index;
-    if (start + 10 >= goal.length) return goal.slice(start);
-    return goal.slice(start, segments.containing(start + 10).index) + '…';
-  });
+  const hints = goals.map((goal) => distinguishingExcerpt(goal, offset));
   const numbered = new Set(hints).size !== group.length;
   group.forEach(({ work }, index) => {
     const number = numbered || !hints[index] ? `同名第 ${index + 1} 项` : '';

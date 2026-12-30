@@ -463,6 +463,8 @@ test('quote prices stay legible in search, draft and reopened demo at 1366', asy
     await expect(button('确认演示')).toBeEnabled();
     await page.getByRole('link', { name: '新工作', exact: true }).click();
   }
+  const records = page.getByRole('navigation', { name: '工作记录' });
+  for (const quote of quotes) await expect(records.getByText(quote, { exact: true })).toBeVisible();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: '查找工作' });
   const search = dialog.getByRole('searchbox');

@@ -345,7 +345,7 @@ test('long work titles keep complete prices or omit the whole number, including 
       '松果供应社报价 3200 元，不含运费。\n本报价仅用于本次采购预算初审。',
   );
   assert.match(quote.title, /松果供应社报价 3200 元/);
-  for (const amount of ['3,200.50 元', '３，２００．５０ 元']) {
+  for (const amount of ['3,200.50 元', '３，２００．５０ 元', '￥ 3,200.50 元']) {
     const head = await create('甲'.repeat(49) + amount + '尾'.repeat(60));
     const tail = await create('首'.repeat(60) + amount + '乙'.repeat(21));
     assert.ok(head.title.includes(amount), head.title);

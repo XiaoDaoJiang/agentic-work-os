@@ -89,6 +89,38 @@ export function isTextSource(value: unknown): value is TextSource {
   );
 }
 
+const graphemes = new Intl.Segmenter();
+const numbers = /[+−-]?(?:\p{Sc} ?)?\p{Nd}+(?:[,.，．]\p{Nd}+)*(?: ?(?:[万亿]?元|[%％]))?/gu;
+
+export function titleParts(text: string) {
+  const segments = graphemes.segment(text);
+  const amounts = Array.from(text.matchAll(numbers));
+  return (index: number) => {
+    const match = amounts.find((m) => m.index <= index && index < m.index + m[0].length);
+    const first = segments.containing(match?.index ?? index);
+    const last = match ? segments.containing(match.index + match[0].length - 1) : first;
+    return { start: first.index, end: last.index + last.segment.length };
+  };
+}
+
+export function summaryTitle(goal: string) {
+  const title = goal.replace(/\s+/g, ' ');
+  const limit = 80;
+  if (title.length <= limit) return title;
+  const part = titleParts(title);
+  const gap = title.length - limit + 1;
+  // 尾段尽量从完整的一句开始，让报价和前面的供应商留在一起。
+  const suffix = title.length - 27;
+  const sentence = title.lastIndexOf('。', suffix - 1) + 1;
+  const tail = sentence >= title.length - limit / 2 ? sentence : suffix;
+  let head = tail - gap;
+  const left = part(head);
+  const right = part(tail - 1);
+  if (left.start < head && left.end < limit) head = left.end;
+  else if (right.end > tail && right.start >= gap) head = right.start - gap;
+  return title.slice(0, part(head).start) + '…' + title.slice(part(head + gap - 1).end);
+}
+
 export interface WorkSummary {
   id: string;
   driverName?: string | null;
