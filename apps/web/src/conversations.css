@@ -124,3 +124,62 @@
   overflow-wrap: anywhere;
   margin-block: 4px;
 }
+
+.chat-layout {
+  display: grid;
+  gap: 8px;
+  align-items: start;
+}
+.chat-layout > div {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.chat-layout > label {
+  display: none;
+}
+.chat-layout:has(.chat-preview > .tool-focus, .work-graph[open]) {
+  grid-template-rows: max-content 1fr;
+  > label {
+    display: flex;
+    align-items: center;
+    font-size: 12px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  > label input {
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+  }
+  > .chat-tools {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    border-left: 1px solid var(--line);
+    padding-left: 8px;
+  }
+  > .chat-body {
+    grid-column: 1;
+  }
+  .chat-preview {
+    float: none;
+    max-width: 100%;
+  }
+}
+.chat-layout :is(select, button) {
+  max-width: 100%;
+  white-space: normal;
+}
+.chat-layout:has(.tool-focus[aria-pressed='true']) {
+  > label,
+  > .chat-body {
+    display: none;
+  }
+  > .chat-tools {
+    grid-column: 1 / -1;
+    border: 0;
+    padding: 0;
+  }
+  iframe {
+    height: 65vh;
+  }
+}
