@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
 import { json, post } from './studio-request';
 import './conversations.css';
-import { QuoteCards, Reply, type QuoteAction } from './conversation-quotes';
+import { QuoteCards, Reply, type Transfer, type Routing, type QuoteAction } from './conversation-quotes';
 
 import { label, dragType, useReadingPosition, useConversationTabs } from './conversation-tabs';
 const endpoint = '/api/conversations';
@@ -50,34 +50,52 @@ export function ConversationPane({
   controls,
   hidden,
   retain,
+  routing,
+  incoming,
+  consumed,
 }: {
   chat: Conversation;
+  routing: Routing;
+  incoming?: Transfer;
+  consumed: () => void;
   controls: React.ReactNode;
   hidden: boolean;
   retain: (pending: boolean) => void;
   update: (value: Conversation) => void;
 }) {
+  const review = useRef<HTMLDialogElement>(null);
+  const { chats } = routing;
+  const cross = chat.draftQuotes?.some(
+    (q) => chats.find((c) => c.id === q.sourceId)?.project !== chat.project,
+  );
+  const handled = useRef<Transfer | undefined>(undefined);
   const position = useReadingPosition(chat.id);
   const destinations = new Map<string, React.ReactNode[]>();
-  chat.turns.forEach((turn, index) => {
-    for (const quote of turn.quotes ?? []) {
-      if (quote.sourceId !== chat.id) continue;
-      const links = destinations.get(quote.turnId) ?? [];
-      links.push(
-        <button
-          key={quote.id}
-          onClick={() => {
-            const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
-            details.open = true;
-            details.querySelector('summary')?.focus();
-          }}
-        >
-          查看第 {index + 1} 轮引用
-        </button>,
-      );
-      destinations.set(quote.turnId, links);
-    }
-  });
+  for (const target of chats)
+    target.turns.forEach((turn, index) => {
+      for (const quote of turn.quotes ?? []) {
+        if (quote.sourceId !== chat.id) continue;
+        const links = destinations.get(quote.turnId) ?? [];
+        links.push(
+          <button
+            key={quote.id}
+            onClick={() =>
+              routing.transfer({
+                target: target.id,
+                locate: () => {
+                  const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
+                  details.open = true;
+                  details.querySelector('summary')?.focus();
+                },
+              })
+            }
+          >
+            查看{target.id === chat.id ? '' : label(target)}第 {index + 1} 轮引用
+          </button>,
+        );
+        destinations.set(quote.turnId, links);
+      }
+    });
   const [text, setText] = useState(chat.draft);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -120,6 +138,16 @@ export function ConversationPane({
         }
       });
   }
+  useEffect(() => {
+    if (!incoming || hidden || handled.current === incoming) return;
+    handled.current = incoming;
+    consumed();
+    if ('locate' in incoming) return queueMicrotask(incoming.locate);
+    if (!busy && !error) {
+      save(incoming.action);
+      queueMicrotask(() => position.draft.ref.current?.focus());
+    } else setError('未加入引用，请核对目标草稿后重试。');
+  }, [incoming, hidden]);
   return (
     <section hidden={hidden} aria-label={label(chat)}>
       <h2>{label(chat)}</h2>
@@ -129,13 +157,22 @@ export function ConversationPane({
           <article key={turn.id}>
             <small>第 {index + 1} 轮</small>
             <p>{turn.text}</p>
-            {turn.quotes?.length ? <QuoteCards chat={chat} submitted={turn} save={save} disabled /> : null}
-            <Reply turn={turn} round={index + 1} save={save} disabled={busy || !!error} />
+            {turn.quotes?.length ? (
+              <QuoteCards routing={routing} chat={chat} submitted={turn} save={save} disabled />
+            ) : null}
+            <Reply
+              chat={chat}
+              routing={routing}
+              turn={turn}
+              round={index + 1}
+              save={save}
+              disabled={busy || !!error}
+            />
             {destinations.get(turn.id)}
           </article>
         ))}
       </div>
-      <QuoteCards chat={chat} save={save} disabled={busy || !!error} />
+      <QuoteCards routing={routing} chat={chat} save={save} disabled={busy || !!error} />
       <textarea
         {...position.draft}
         aria-label="对话要求"
@@ -161,10 +198,36 @@ export function ConversationPane({
             (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',
           )
         }
-        onClick={() => save('submit', text)}
+        onClick={() => (cross ? review.current?.showModal() : save('submit', text))}
       >
         提交演示
       </button>
+      {cross && (
+        <dialog ref={review} aria-label="核对跨项目引用">
+          <h3>提交到 {label(chat)}</h3>
+          {chat.draftQuotes?.map((q) => {
+            const source = chats.find((c) => c.id === q.sourceId);
+            return (
+              source && (
+                <div key={q.id}>
+                  {label(source)} · {q.scope === 'selection' ? '选段' : '整条回复'}
+                  <p>{q.excerpt}</p>
+                </div>
+              )
+            );
+          })}
+          <p>仅保留以上引用，不带其他消息、附件或执行权限。演示不会发送给助手。</p>
+          <button onClick={() => review.current?.close()}>取消</button>
+          <button
+            onClick={() => {
+              review.current?.close();
+              save('submit', text);
+            }}
+          >
+            确认提交
+          </button>
+        </dialog>
+      )}
       {error ? (
         <p role="alert">{error}</p>
       ) : (
@@ -194,6 +257,7 @@ export function ConversationWorkspace({
   }, []);
   const open = (key: string) => navigate('/?conversation=' + encodeURIComponent(key));
   const [saving, setSaving] = useState<string[]>([]);
+  const [incoming, setIncoming] = useState<Transfer>();
   const tabs = useConversationTabs(id, chats, open);
   if (!chats) return error ? <p role="alert">{error}</p> : <p>正在读取对话…</p>;
   const current = chats.find((chat) => chat.id === id);
@@ -266,6 +330,16 @@ export function ConversationWorkspace({
             const chat = chats.find((item) => item.id === key);
             return chat ? (
               <ConversationPane
+                incoming={incoming?.target === key ? incoming : undefined}
+                consumed={() => setIncoming(undefined)}
+                routing={{
+                  chats,
+                  beside: chats.find((c) => c.id !== key && tabs.active.includes(c.id)),
+                  transfer: (value) => {
+                    tabs.reveal(value.target);
+                    setIncoming(value);
+                  },
+                }}
                 hidden={!tabs.active.includes(key) || (!!tabs.focus && tabs.focus !== key)}
                 retain={(pending) =>
                   setSaving((keys) =>

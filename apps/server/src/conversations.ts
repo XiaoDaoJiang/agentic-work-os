@@ -9,11 +9,14 @@ function invalid(): never {
   throw new ApiError(400, 'INVALID_CONVERSATION', '请核对项目和对话要求。');
 }
 
-function readConversation(data: unknown): Conversation {
-  const chat: Conversation = JSON.parse(String(data));
-  for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+function readConversation(
+  chat: Conversation,
+  lookup: (id: string) => Conversation | undefined,
+): Conversation {
+  const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
+  for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   for (const turn of chat.turns) {
-    for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+    for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   }
   return chat;
 }
@@ -24,16 +27,23 @@ export class Conversations {
   }
 
   list(): Conversation[] {
-    return this.db
+    const chats: Conversation[] = this.db
       .prepare('SELECT data FROM conversations ORDER BY rowid DESC')
       .all()
-      .map((row) => readConversation(row.data));
+      .map((row) => JSON.parse(String(row.data)));
+    const byId = new Map(chats.map((chat) => [chat.id, chat]));
+    return chats.map((chat) => readConversation(chat, (id) => byId.get(id)));
+  }
+
+  private raw(id: string): Conversation | undefined {
+    const row = this.db.prepare('SELECT data FROM conversations WHERE id=?').get(id);
+    return row && JSON.parse(String(row.data));
   }
 
   get(id: string): Conversation {
-    const row = this.db.prepare('SELECT data FROM conversations WHERE id=?').get(id);
-    if (!row) throw new ApiError(404, 'MISSING_CONVERSATION', '找不到这条对话。');
-    return readConversation(row.data);
+    const chat = this.raw(id);
+    if (!chat) throw new ApiError(404, 'MISSING_CONVERSATION', '找不到这条对话。');
+    return readConversation(chat, (key) => this.raw(key));
   }
 
   change(input: unknown): Conversation {
@@ -66,8 +76,10 @@ export class Conversations {
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
     if (action === 'quote') {
-      const { turnId, start, end, scope } = input as Record<string, unknown>;
-      const turn = chat.turns.find((item) => item.id === turnId);
+      const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
+      if (typeof sourceId !== 'string') invalid();
+      const source = sourceId === id ? chat : this.raw(sourceId);
+      const turn = source?.turns.find((item) => item.id === turnId);
       if (
         !turn ||
         (scope !== 'reply' && scope !== 'selection') ||
@@ -81,10 +93,11 @@ export class Conversations {
         end > turn.reply.length
       )
         invalid();
+      if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
       (chat.draftQuotes ??= []).push({
         id: randomUUID(),
         turnId: turn.id,
-        sourceId: chat.id,
+        sourceId,
         version: version(turn.reply),
         selectedBy: 'user',
         sourceStatus: 'current',

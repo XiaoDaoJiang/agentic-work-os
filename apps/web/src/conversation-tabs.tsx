@@ -133,6 +133,10 @@ export function useConversationTabs(
   );
   return {
     toolbar,
+    reveal: (key: string) => {
+      setFocus('');
+      if (!active.includes(key)) open(key);
+    },
     beside: current && !right ? beside : undefined,
     active,
     focus,
