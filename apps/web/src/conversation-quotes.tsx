@@ -121,6 +121,9 @@ export function Reply({
           回复 {i + 2}：{reply}
         </p>
       ))}
+      <button className="nav-item" disabled={disabled} onClick={() => quote()}>
+        {selected ? '引用选段' : '引用整条回复'}
+      </button>
       <details id={'round-' + turn.id}>
         <summary>更多引用范围</summary>
         <p style={{ whiteSpace: 'pre-wrap' }}>{roundText(turn)}</p>
@@ -142,9 +145,6 @@ export function Reply({
           </>
         )}
       </details>
-      <button className="nav-item" disabled={disabled} onClick={() => quote()}>
-        {selected ? '引用选段' : '引用整条回复'}
-      </button>
       {routing.beside && (
         <button disabled={disabled} onClick={() => quote(routing.beside)}>
           引用到 {label(routing.beside)}

@@ -148,7 +148,7 @@ test('并排核对整轮和查询入口，每次按轮取材后可撤销', async
     await b.getByText('提交演示', { exact: true }).click();
     await expect(b.getByRole('dialog')).toContainText('回复 2：演示 · 已复核');
     await b.getByText('确认提交').click();
-    await b.getByText(/整条会话 · 按需查询/).click();
+    await b.getByLabel('已提交引用').getByText(/整条会话 · 按需查询/).click();
     await b.getByText('取材并留存').click();
     await expect(b.getByLabel('已提交引用')).toHaveCount(3);
     await b.getByText('撤销查询入口').click();

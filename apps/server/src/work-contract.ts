@@ -462,7 +462,14 @@ export type DraftQuote = {
   excerpt: string;
 };
 
+export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
+  state: 'pending' | 'withdrawn' | 'submitted';
+  edits: string[];
+};
+
 export type Conversation = {
+  queue?: QueuedMessage[];
+  runState?: 'busy' | 'failed' | 'stopped' | 'approval' | 'blocked';
   parentId?: string;
   draftQuotes?: DraftQuote[];
   id: string;

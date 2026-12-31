@@ -1,3 +1,4 @@
+import { advanceDemo } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -19,7 +20,7 @@ function readConversation(
 ): Conversation {
   const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
   for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
-  for (const turn of chat.turns) {
+  for (const turn of [...chat.turns, ...(chat.queue ?? [])]) {
     for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   }
   return chat;
@@ -97,6 +98,11 @@ export class Conversations {
     const { submissionId } = input as Record<string, unknown>;
     if (action === 'submit' && submissionId !== undefined) {
       if (typeof submissionId !== 'string' || !submissionId || submissionId.length > 128) invalid();
+      const queued = chat.queue?.find((item) => item.submissionId === submissionId);
+      if (queued) {
+        if ((queued.edits[0] ?? queued.text) !== text || queued.submittedRevision !== revision) invalid();
+        return chat;
+      }
       const original = chat.turns.find((turn) => turn.submissionId === submissionId);
       if (original) {
         if (original.text !== text || original.submittedRevision !== revision) invalid();
@@ -122,6 +128,18 @@ export class Conversations {
           targetId: id,
           targetTurnId: target.id,
         });
+      }
+    } else if (action === 'demoResult') {
+      advanceDemo(chat, (input as Record<string, unknown>).result);
+    } else if (action === 'editQueued' || action === 'withdrawQueued') {
+      const { itemId } = input as Record<string, unknown>;
+      const item = chat.queue?.find((entry) => entry.id === itemId);
+      if (!item || item.state !== 'pending') invalid();
+      if (action === 'withdrawQueued') item.state = 'withdrawn';
+      else {
+        if (!text.trim()) invalid();
+        item.edits.push(item.text);
+        item.text = text;
       }
     } else if (action === 'quote') {
       const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
@@ -227,21 +245,30 @@ export class Conversations {
         targetTurnId: turnId,
       }));
       chat.draftQuotes = [];
-      chat.turns.push({
+      const message = {
         id: turnId,
         text,
-        ...(previews && { previews }),
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,
-        additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
-        interrupted: demo === 'interrupted' || undefined,
-        reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
-      });
+      };
+      if (chat.runState) {
+        if (demo) invalid();
+        (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
+      } else {
+        if (demo === 'busy') chat.runState = 'busy';
+        chat.turns.push({
+          ...message,
+          ...(previews && { previews }),
+          additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
+          interrupted: demo === 'interrupted' || undefined,
+          reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
+        });
+      }
       chat.draft = '';
     } else invalid();
     chat.revision++;
     this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
-    return chat;
+    return this.get(id);
   }
 }
