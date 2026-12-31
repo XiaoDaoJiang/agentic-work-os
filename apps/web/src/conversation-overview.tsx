@@ -4,13 +4,18 @@ import type { Conversation, SubmittedQuote } from '../../server/src/work-contrac
 import { scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
-type Props = {
+export type Props = {
   chats: Conversation[];
   edges: Edge[];
   locate: (quote: SubmittedQuote, source: boolean) => void;
 };
 
-function RecordPath({ edge, edges, locate }: Pick<Props, 'edges' | 'locate'> & { edge: Edge }) {
+export function RecordPath({
+  edge,
+  edges,
+  locate,
+  children,
+}: Pick<Props, 'edges' | 'locate'> & { edge: Edge; children?: React.ReactNode }) {
   const [direction, setDirection] = React.useState<'up' | 'down'>();
   const { quote, from, to, target } = edge;
   const rows = direction
@@ -26,6 +31,7 @@ function RecordPath({ edge, edges, locate }: Pick<Props, 'edges' | 'locate'> & {
           </>
         )}
       </summary>
+      {children}
       <button aria-pressed={direction === 'up'} onClick={() => setDirection('up')}>
         追溯来源
       </button>
