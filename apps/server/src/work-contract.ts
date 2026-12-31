@@ -426,7 +426,8 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
   unavailable: number;
 };
 
-export type Turn = { id: string; text: string; reply: string };
+export type Preview = { id: string; page?: string } & WorkResult['outputs'][number];
+export type Turn = { id: string; text: string; reply: string; previews?: Preview[] };
 export type DraftQuote = {
   id: string;
   turnId: string;

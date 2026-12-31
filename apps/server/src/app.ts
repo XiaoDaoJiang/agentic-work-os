@@ -115,7 +115,7 @@ export async function createApplication(options: ApplicationOptions) {
   };
   const token = randomBytes(32).toString('base64url');
   let closing = false; let closePromise: Promise<void> | undefined;
-  const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+  const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
     + (options.annotate ? "; style-src-elem 'self' 'unsafe-inline'" : '');
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 16384 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -158,6 +158,11 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (method === 'GET' && path === '/api/conversations/demo-page') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end('<h1>演示服务在线</h1>');
+      return;
+    }
     if (path === '/api/conversations') {
       if (method === 'GET') { send(res, 200, conversations.list()); return; }
       if (method === 'POST') { send(res, 200, conversations.change(await readJson(req))); return; }
