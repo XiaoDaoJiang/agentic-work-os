@@ -104,40 +104,52 @@ export class Conversations {
     else if (action === 'submit' && text.trim()) {
       if (!chat.turns.length) chat.title = Array.from(text.trim().split('\n')[0]!).slice(0, 32).join('');
       const demo = (input as Record<string, unknown>).demo;
-      const previews =
-        demo === 'web'
+      const incoming =
+        demo === 'audio'
           ? [
               {
                 id: randomUUID(),
-                name: '状态页',
-                page: '/api/conversations/demo-page',
-                mimeType: 'text/html',
-                base64: '',
+                name: '静音样本',
+                mimeType: 'audio/wav',
+                base64:
+                  'UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==',
               },
             ]
-          : demo === 'media' &&
-              !chat.turns.some((turn) => turn.previews?.some((file) => file.id === chat.id + '-video'))
+          : demo === 'web'
             ? [
                 {
                   id: randomUUID(),
-                  name: '封面',
-                  mimeType: 'image/svg+xml',
-                  base64: Buffer.from(
-                    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="teal"/></svg>',
-                  ).toString('base64'),
+                  name: '状态页',
+                  page: '/api/conversations/demo-page',
+                  mimeType: 'text/html',
+                  base64: '',
                 },
-                { id: chat.id + '-video', name: '成片', mimeType: 'video/webm', base64: demoClip },
               ]
-            : demo === 'html'
+            : demo === 'media'
               ? [
                   {
-                    id: randomUUID(),
-                    name: '报价单',
-                    mimeType: 'text/html',
-                    base64: Buffer.from('<h1>演示报价</h1>').toString('base64'),
+                    id: chat.id + '-cover',
+                    name: '封面',
+                    mimeType: 'image/svg+xml',
+                    base64: Buffer.from(
+                      '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="teal"/></svg>',
+                    ).toString('base64'),
                   },
+                  { id: chat.id + '-video', name: '成片', mimeType: 'video/webm', base64: demoClip },
                 ]
-              : undefined;
+              : demo === 'html'
+                ? [
+                    {
+                      id: randomUUID(),
+                      name: '报价单',
+                      mimeType: 'text/html',
+                      base64: Buffer.from('<h1>演示报价</h1>').toString('base64'),
+                    },
+                  ]
+                : undefined;
+      const previews = incoming?.filter(
+        (file) => !chat.turns.some((turn) => turn.previews?.some((existing) => existing.id === file.id)),
+      );
       if (
         chat.draftQuotes?.some(
           (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',

@@ -58,6 +58,16 @@ test('手动打开网页并固定，重复到达不打断另一栏输入', async
     await page.getByText('关闭预览').click();
     await expect(page.locator('iframe')).toHaveCount(0);
     await expect(menu).toBeVisible();
+    await menu.click();
+    await page.getByText('封面 · 图片 · 第 2 轮').click();
+    await expect(page.getByAltText('封面')).toHaveJSProperty('naturalWidth', 160);
+    await sender.getByLabel('对话要求').fill('声音');
+    await sender.getByLabel('演示成果').selectOption('audio', { timeout: 2000 });
+    await sender.getByText('提交演示').click();
+    await expect(menu).toContainText('1 新增');
+    await menu.click();
+    await page.getByText('静音样本 · 音频 · 第 4 轮').click();
+    await expect(page.locator('audio')).toHaveJSProperty('paused', true);
   } finally {
     await app.stop();
     rmSync(dir, { recursive: true, force: true });

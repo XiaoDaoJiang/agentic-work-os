@@ -170,6 +170,7 @@ export function ConversationPane({
           <option value="">无</option>
           <option value="html">报价单</option>
           <option value="web">运行网页</option>
+          <option value="audio">静音样本</option>
           <option value="media">封面与成片（同一批）</option>
         </select>
       </label>
