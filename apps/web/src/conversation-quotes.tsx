@@ -33,6 +33,7 @@ export function Reply({
   );
   const reply = useRef<HTMLTextAreaElement>(null);
   const [selected, setSelected] = useState(false);
+  if (turn.interrupted) return <small>演示已中断，未生成回复</small>;
   function quote(target?: Conversation) {
     const field = reply.current!;
     const start = selected ? field.selectionStart : 0;

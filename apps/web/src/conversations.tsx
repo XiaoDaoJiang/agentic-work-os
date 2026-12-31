@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
 import { json, post } from './studio-request';
 import './conversations.css';
+import { ConversationGraph } from './conversation-graph';
 import { QuoteCards, Reply, type Transfer, type Routing, type QuoteAction } from './conversation-quotes';
 import { Previews, PreviewSources } from './conversation-previews';
 
@@ -129,6 +130,7 @@ export function ConversationPane({
     <section hidden={hidden} aria-label={label(chat)}>
       <Previews chat={chat} />
       <h2>{label(chat)}</h2>
+      <ConversationGraph chat={chat} routing={routing} />
       <div className="pane-controls">{controls}</div>
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
         {chat.turns.map((turn, index) => (
@@ -173,6 +175,7 @@ export function ConversationPane({
         <select disabled={busy || !!chat.runState} value={demo} onChange={(e) => setDemo(e.target.value)}>
           <option value="">无</option>
           <option value="busy">模拟忙碌</option>
+          <option value="interrupted">中断（无成果）</option>
           <option value="html">报价单</option>
           <option value="web">运行网页</option>
           <option value="audio">静音样本</option>
