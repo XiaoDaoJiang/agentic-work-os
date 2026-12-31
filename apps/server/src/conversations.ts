@@ -229,7 +229,8 @@ export class Conversations {
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,
-        reply: '演示 · 已记下要求，未读取目录、未执行、未发送。',
+        interrupted: demo === 'interrupted' || undefined,
+        reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
       });
       chat.draft = '';
     } else invalid();

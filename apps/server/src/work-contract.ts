@@ -436,6 +436,7 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
 
 export type Preview = { id: string; page?: string } & WorkResult['outputs'][number];
 export type Turn = {
+  interrupted?: boolean;
   id: string;
   text: string;
   reply: string;
