@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { Conversation, Turn } from '../../server/src/work-contract';
-import { revisionTerms } from '../../server/src/conversation-revise';
+import { revisionTerms } from '../../server/src/work-contract';
 import { read, save } from './conversation-tabs';
 
 export function useRevision(

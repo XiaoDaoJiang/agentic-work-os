@@ -1,4 +1,4 @@
-import { canStart } from '../../server/src/conversation-revise';
+import { canStart } from '../../server/src/work-contract';
 import React, { useRef, useState } from 'react';
 import { matchesQuote } from '../../server/src/conversation-edges';
 import { roundText } from '../../server/src/conversation-round';

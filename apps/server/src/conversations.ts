@@ -1,4 +1,4 @@
-import { revisionTerms } from './conversation-revise.js';
+import { revisionTerms } from './work-contract.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
