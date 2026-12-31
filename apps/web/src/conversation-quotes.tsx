@@ -50,23 +50,28 @@ export function ExcerptMenu({
   disabled: boolean;
   save: (action: DeleteAction) => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details>
-      <summary>更多</summary>
-      <button
-        disabled={disabled}
-        onClick={() => {
-          if (
-            window.confirm(
-              '删除本条摘录？文字无法恢复，只保留引用记录。依赖它的待发消息会暂停。原文、其他会话和外部副本不受影响。',
-            )
-          )
-            save({ action: 'deleteExcerpt', quoteId });
-        }}
-      >
-        删除摘录
+    <>
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        更多
       </button>
-    </details>
+      {open && (
+        <button
+          disabled={disabled}
+          onClick={() => {
+            if (
+              window.confirm(
+                '删除本条摘录？文字无法恢复，只保留引用记录。依赖它的待发消息会暂停。原文、其他会话和外部副本不受影响。',
+              )
+            )
+              save({ action: 'deleteExcerpt', quoteId });
+          }}
+        >
+          删除摘录
+        </button>
+      )}
+    </>
   );
 }
 
