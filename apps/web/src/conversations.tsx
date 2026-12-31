@@ -1,3 +1,4 @@
+import { dropTurn, draftRound } from './conversation-actions';
 import { CompareResults, useRevision } from './conversation-revise';
 import { useBranch } from './conversation-branch';
 import { ConversationQueue, type QueueAction } from './conversation-queue';
@@ -150,7 +151,7 @@ export function ConversationPane({
       <h2>{label(chat)}</h2>
       {branch.origin}
       {branch.preview}
-      <ConversationGraph chat={chat} routing={routing} />
+      <ConversationGraph created={created} chat={chat} routing={routing} />
       <div className="pane-controls">{controls}</div>
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
         {chat.turns.map((turn, index) => (
@@ -189,6 +190,9 @@ export function ConversationPane({
       {revise.editor}
       <textarea
         {...position.draft}
+        {...dropTurn(chats, (id) => {
+          if (!busy && !error) draftRound(routing, chat.id, id);
+        })}
         aria-label="对话要求"
         rows={4}
         maxLength={12000}

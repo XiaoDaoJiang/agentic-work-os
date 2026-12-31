@@ -1,9 +1,18 @@
+import {
+  useGraphResults,
+  GraphBranch,
+  dropTurn,
+  draftRound,
+  dragTurn,
+  findTurn,
+  type GraphActions,
+} from './conversation-actions';
 import React, { useState } from 'react';
 import { label, read, save } from './conversation-tabs';
 import { RecordPath, type Props } from './conversation-overview';
 import type { Conversation } from '../../server/src/work-contract';
 
-type Input = Props & { chat: Conversation };
+type Input = GraphActions & Props & { chat: Conversation };
 export function WorkGraph(props: Input) {
   const [open, toggle] = useState(false);
   return (
@@ -14,7 +23,8 @@ export function WorkGraph(props: Input) {
   );
 }
 
-function Canvas({ chat, chats, edges, locate }: Input) {
+function Canvas({ chat, chats, edges, locate, routing, created }: Input) {
+  const [cut, preview] = useState('');
   const key = 'graph.' + chat.id + '.';
   const [scope, choose] = useState(() => read(key + 'scope'));
   const [query, search] = useState(() => read(key + 'query'));
@@ -47,6 +57,8 @@ function Canvas({ chat, chats, edges, locate }: Input) {
     }),
   );
   const active = nodes.find((n) => n.turn.id === selected);
+  const results = useGraphResults(chats, active?.turn.id ?? '');
+  const node = findTurn(chats, selected);
   const shown = nodes.filter(({ turn, title }) =>
     [title, turn.text, turn.reply, ...(turn.additionalReplies ?? [])].some((s) => s.includes(query)),
   );
@@ -148,6 +160,7 @@ function Canvas({ chat, chats, edges, locate }: Input) {
       <div
         role="group"
         aria-label="轮次画布"
+        {...dropTurn(chats, preview)}
         tabIndex={0}
         ref={viewport}
         style={{
@@ -198,6 +211,8 @@ function Canvas({ chat, chats, edges, locate }: Input) {
           {points.map(({ turn, title, x, y }) => (
             <button
               key={turn.id}
+              {...dragTurn(turn.id)}
+              {...results.target(turn.id)}
               title={title}
               aria-label={title}
               style={{
@@ -224,6 +239,20 @@ function Canvas({ chat, chats, edges, locate }: Input) {
           ))}
         </div>
       </div>
+      {results.panel}
+      {chats.map((branch) => {
+        const from = branch.branchFrom;
+        if (!from || !core.has(branch.id)) return null;
+        const origin = chats.find((c) => c.id === from.id && c.turns[from.round - 1]?.id === from.turnId);
+        return (
+          <p key={branch.id}>
+            分支起点 · {origin ? label(origin) : '原对话不可用'} · 第 {from.round} 轮 → {label(branch)}
+          </p>
+        );
+      })}
+      {findTurn(chats, cut) && (
+        <GraphBranch key={cut} routing={routing} created={created} id={cut} close={() => preview('')} />
+      )}
       {current && (
         <div>
           {label(current.source)} → {label(current.target)}
@@ -233,6 +262,14 @@ function Canvas({ chat, chats, edges, locate }: Input) {
       {active && (
         <div>
           <strong>{active.title}</strong>
+          {node && (
+            <div className="pane-controls">
+              {node.turn.reply && !node.turn.interrupted && (
+                <button onClick={() => draftRound(routing, chat.id, selected)}>引用整轮到草稿</button>
+              )}
+              <button onClick={() => preview(selected)}>预览分支</button>
+            </div>
+          )}
           <p>{active.turn.text}</p>
           {replies.map((s, i) => (
             <p key={i}>{s || '暂无回复'}</p>

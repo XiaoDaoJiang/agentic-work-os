@@ -3,7 +3,12 @@ import type { Conversation } from '../../server/src/work-contract';
 import { post } from './studio-request';
 import type { Routing } from './conversation-quotes';
 
-export function useBranch(chat: Conversation, routing: Routing, created: (chat: Conversation) => void) {
+export function useBranch(
+  chat: Conversation,
+  routing: Routing,
+  created: (chat: Conversation) => void,
+  closed?: () => void,
+) {
   const dialog = React.useRef<HTMLDialogElement>(null);
   const [cut, setCut] = React.useState(0);
   const [pending, setPending] = React.useState(false);
@@ -56,7 +61,10 @@ export function useBranch(chat: Conversation, routing: Routing, created: (chat: 
         onCancel={(e) => {
           if (pending) e.preventDefault();
         }}
-        onClose={() => setCut(0)}
+        onClose={() => {
+          setCut(0);
+          closed?.();
+        }}
       >
         <h3>截至第 {cut} 轮</h3>
         <p>仅带入以下对话和成果，不带草稿和引用，不回退文件、不复制目录、不继承执行授权。</p>
