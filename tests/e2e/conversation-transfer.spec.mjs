@@ -154,6 +154,15 @@ test('并排核对整轮和查询入口，每次按轮取材后可撤销', async
     await b.getByText('撤销查询入口').click();
     await expect(b.getByText('查询入口已撤销')).toBeVisible();
     await expect(b.getByText('取材并留存')).toHaveCount(0);
+    await round.getByText('更多引用范围').click();
+    await b.getByText('轮次图', { exact: true }).press('Enter');
+    const graph = b.getByRole('region', { name: '轮次图' });
+    const reads = graph.getByText(/第 2 轮 → 第 2 轮 · 一轮对话/);
+    await expect(reads).toHaveCount(2);
+    await reads.last().click();
+    await graph.getByRole('button', { name: '来源 · 定位到第 2 轮' }).click();
+    await expect(round.getByText('更多引用范围')).toBeFocused();
+    await expect(round.locator('details').getByText(/回复 2：演示 · 已复核/)).toBeVisible();
   } finally {
     await app.stop();
     rmSync(dir, { recursive: true, force: true });
