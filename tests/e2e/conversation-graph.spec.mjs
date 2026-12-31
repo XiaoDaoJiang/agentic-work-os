@@ -81,3 +81,40 @@ test('仅有中断的轮次能回看请求，没有回复、成果或引用线',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('并排不造线，提交后从另一栏来回定位，不改写草稿', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-graph-'));
+  const app = await startTestService(dir);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const name of ['复查', '账本']) {
+      await page.goto(app.origin + '/?conversation=new');
+      await page.getByLabel('所属项目').fill('发布');
+      await page.getByText('开始对话', { exact: true }).click();
+      await page.getByLabel('对话要求').fill(name);
+      await page.getByText('提交演示', { exact: true }).click();
+      await expect(page.getByLabel('对话要求')).toHaveValue('');
+    }
+    await page.getByRole('button', { name: '在旁边打开 发布 · 复查' }).click();
+    const a = page.getByRole('region', { name: '发布 · 账本' });
+    const b = page.getByRole('region', { name: '发布 · 复查' });
+    await a.getByText('轮次图', { exact: true }).click();
+    const graph = a.getByRole('region', { name: '轮次图' });
+    await expect(graph.getByText('暂无引用')).toBeVisible();
+    await a.getByLabel('对话要求').fill('保留');
+    await a.getByRole('button', { name: '引用到 发布 · 复查' }).click();
+    await expect(b.getByLabel('草稿引用')).toBeVisible();
+    await b.getByLabel('对话要求').fill('核对');
+    await b.getByText('提交演示', { exact: true }).click();
+    await expect(b.getByLabel('已提交引用')).toBeVisible();
+    await graph.getByText(/第 1 轮 → 第 2 轮/).click({ timeout: 2000 });
+    await graph.getByRole('button', { name: '去向 · 定位到第 2 轮' }).click();
+    await expect(b.getByLabel('已提交引用').locator('summary')).toBeFocused();
+    await graph.getByRole('button', { name: '来源 · 定位到第 1 轮' }).click();
+    await expect(a.getByLabel('第 1 轮回复')).toBeFocused();
+    await expect(a.getByLabel('对话要求')).toHaveValue('保留');
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

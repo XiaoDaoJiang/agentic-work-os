@@ -129,7 +129,7 @@ export function ConversationPane({
     <section hidden={hidden} aria-label={label(chat)}>
       <Previews chat={chat} />
       <h2>{label(chat)}</h2>
-      <ConversationGraph chat={chat} />
+      <ConversationGraph chat={chat} routing={routing} />
       <div className="pane-controls">{controls}</div>
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
         {chat.turns.map((turn, index) => (
