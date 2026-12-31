@@ -1,3 +1,4 @@
+import { useBranch } from './conversation-branch';
 import { ConversationQueue, type QueueAction } from './conversation-queue';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
@@ -21,6 +22,7 @@ import { ConversationList } from './conversation-tree';
 
 export function ConversationPane({
   chat,
+  created,
   update,
   controls,
   hidden,
@@ -36,8 +38,10 @@ export function ConversationPane({
   controls: React.ReactNode;
   hidden: boolean;
   retain: (pending: boolean) => void;
+  created: (chat: Conversation) => void;
   update: (value: Conversation) => void;
 }) {
+  const branch = useBranch(chat, routing, created);
   const review = useRef<HTMLDialogElement>(null);
   const { chats } = routing;
   const cross = chat.draftQuotes?.some(
@@ -137,12 +141,18 @@ export function ConversationPane({
     <section hidden={hidden} aria-label={label(chat)}>
       <Previews chat={chat} />
       <h2>{label(chat)}</h2>
+      {branch.origin}
+      {branch.preview}
       <ConversationGraph chat={chat} routing={routing} />
       <div className="pane-controls">{controls}</div>
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
         {chat.turns.map((turn, index) => (
-          <article key={turn.id}>
+          <article key={turn.id} id={'turn-' + turn.id} tabIndex={-1}>
             <small>第 {index + 1} 轮</small>
+            <button
+              disabled={pending || !!error || (!!chat.runState && index === chat.turns.length - 1)}
+              onClick={() => branch.start(index + 1)}
+            >从这轮分支</button>
             <p>{turn.text}</p>
             {turn.quotes?.length ? (
               <QuoteCards
@@ -390,6 +400,10 @@ export function ConversationWorkspace({
                 controls={tabs.controls(key)}
                 key={chat.id}
                 chat={chat}
+                created={(saved) => {
+                  setChats((items) => [saved, ...items!]);
+                  open(saved.id);
+                }}
                 update={(saved) =>
                   setChats((items) =>
                     items!.map((item) =>

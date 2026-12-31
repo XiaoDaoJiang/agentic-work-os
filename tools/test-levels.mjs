@@ -18,6 +18,7 @@ const groups = {
     'work-slots',
   ],
   T2: [
+    'conversation-branch',
     'conversation-queue-restart',
     'artifact-crash-worker',
     'artifact-db',

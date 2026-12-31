@@ -73,6 +73,29 @@ export class Conversations {
   change(input: unknown): Conversation {
     if (!input || typeof input !== 'object') invalid();
     const { action, project, id, text, revision, parentId } = input as Record<string, unknown>;
+    if (action === 'branch' && typeof id === 'string') {
+      const source = this.get(id);
+      if (revision !== source.revision)
+        throw new ApiError(409, 'CONVERSATION_CHANGED', '原对话已更新，请刷新后重新核对。');
+      const { turnId } = input as Record<string, unknown>;
+      const index = source.turns.findIndex((turn) => turn.id === turnId);
+      if (index < 0 || typeof turnId !== 'string') invalid();
+      if (source.runState && index === source.turns.length - 1)
+        throw new ApiError(409, 'TURN_ACTIVE', '这一轮尚未结束。');
+      const chat: Conversation = {
+        id: randomUUID(),
+        project: source.project,
+        title: source.title + ' · 第 ' + (index + 1) + ' 轮分支',
+        branchFrom: { id, turnId, round: index + 1 },
+        revision: 0,
+        draft: '',
+        turns: source.turns.slice(0, index + 1).map(({ text, reply, additionalReplies, previews, interrupted }) => ({
+          id: randomUUID(), text, reply, additionalReplies, previews, interrupted,
+        })),
+      };
+      this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
+      return chat;
+    }
     if (action === 'create') {
       if (typeof project !== 'string' || project.includes('\0') || project.length > 120) invalid();
       const chat: Conversation = {
