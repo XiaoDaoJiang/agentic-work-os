@@ -434,12 +434,14 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
   unavailable: number;
 };
 
+export type Preview = { id: string; page?: string } & WorkResult['outputs'][number];
 export type Turn = {
   id: string;
   text: string;
   reply: string;
   submissionId?: string;
   submittedRevision?: number;
+  previews?: Preview[];
   quotes?: SubmittedQuote[];
 };
 export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };

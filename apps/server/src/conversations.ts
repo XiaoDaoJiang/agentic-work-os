@@ -6,6 +6,9 @@ import { ApiError } from './contracts.js';
 import { checkQuote, version } from './conversation-source.js';
 import type { Conversation } from './work-contract.js';
 
+// One second of synthetic colour bars, 32 × 24 VP8.
+const demoClip =
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEj7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIZnHOp9LxHxGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QT3kNV4JCwgSC6gRiagQJVsIRVuYEBElTDZ9dzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3OyY8CLY8WIZnHOp9LxHxFnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMCBsaWJ2cHgfQ7Z1Q5zngQCjQwqBAACAcBcAnQEqIAAYAABHCIWFiIWEiAICAnW6JMG+K/i7+t38B6HjQXth+u2UE+A/hP8+/F3/AbxF9mfAB/RX+u+zx/Af5z1gP6KeoD/AesB/hn8l9Dn9M/gB/VH+n+4D/C/5L96V4g5HH1A8zPVCfIvyK/ED2M/oB4gP8P/JD8kqAB/tP4zbID/Af7Z/Af2M9kH90/FX+gegD/VfyA+gr+LfxP+mflL/Xf//ykX6xe19fCoDw93xx9pZGrtopVDo74B+H/ZFc9D+//hOeoR/9bne8e//mBb49CxYXX9t3wJOM8K2RtX8/lDFQAYW48dTeS1QfZo9AjLIq1yla3IYd/81w4YUlTg7bY+JymHUiR2ejh3N6ffaOmnmDD3DEPXNxaTzcf7MH/oVKRA+gCOta+zV1//bRg3AwQEyDrP8wLLjQ4KlEW1Ez8h5+pGUVamaGq/1wqV3/6fzE6ukjJLzv5gBTJi/MWMtS8kFC/EdPW59O3/+fwsFelS5MW/a+BXxP8ATLKkUkf/7RcTBawOpBwA9Fb9f7Zz0mALIY2pcf83oOPpImr1i/zZL3q//RIJ4PzhneiIM//dLyCri/8C+qnOZ/9qeldKsF01xoXitP9k9aW49PFf3bqyKP9PuiT/O0yCYL9G6Z//n5mKWdWIQ73nocHhP5ILW2y4sTHYvzz/88AI7h7/UpC8Nw7WR//N0jIo125ufYL0bIZ0mvecVqZ1GJF39DFdEk0UHXkUhIrQsa/9736R2ycO2cR5Z4Rf+qyC1eJEoMmLQvFdOJMwhsm2BMY//7+F1mlRwoGPU5tUkFC+uRUbB91NsUllHFfFeWf/AnFEtr010dIDfEx/r/mzfItnD8aIFhsXApSuXl0Hew2QiMraxXv+ZavLb0o//TdCnJsB0N0FtRdwPVO1WYuJYpW93hHsCilIc+5rdGjgiLpNI1bo0cC+8wFGyNZyP4AvvMBRsjWcj+Af+vkDX7b+KgOETwZRnCmteTWRoyjOFNNP//2L6gp8Q/RaGn//7F9QU+IfotAAAo8uBAU0AUQIABRCsABgIU6r4fTxBAGfmAVmE2envAkAyL081T5H9bi6+//FSs6j2qbHaUu0A/iPhZffov5XHZ9uiKR7Beixb3sAmoACjvYECmwDxAQAJEKwAGAHt/h+QMnNgpWKx3p2/5TvmRwHZZTQMsACXG5nozP0EZZ0aUSpgQ0qcWS/SAsrwyrA=';
 function invalid(): never {
   throw new ApiError(400, 'INVALID_CONVERSATION', '请核对项目和对话要求。');
 }
@@ -127,6 +130,53 @@ export class Conversations {
     } else if (action === 'draft') chat.draft = text;
     else if (action === 'submit' && text.trim()) {
       if (!chat.turns.length) chat.title = Array.from(text.trim().split('\n')[0]!).slice(0, 32).join('');
+      const demo = (input as Record<string, unknown>).demo;
+      const incoming =
+        demo === 'audio'
+          ? [
+              {
+                id: randomUUID(),
+                name: '静音样本',
+                mimeType: 'audio/wav',
+                base64:
+                  'UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==',
+              },
+            ]
+          : demo === 'web'
+            ? [
+                {
+                  id: randomUUID(),
+                  name: '状态页',
+                  page: '/api/conversations/demo-page',
+                  mimeType: 'text/html',
+                  base64: '',
+                },
+              ]
+            : demo === 'media'
+              ? [
+                  {
+                    id: chat.id + '-cover',
+                    name: '封面',
+                    mimeType: 'image/svg+xml',
+                    base64: Buffer.from(
+                      '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="teal"/></svg>',
+                    ).toString('base64'),
+                  },
+                  { id: chat.id + '-video', name: '成片', mimeType: 'video/webm', base64: demoClip },
+                ]
+              : demo === 'html'
+                ? [
+                    {
+                      id: randomUUID(),
+                      name: '报价单',
+                      mimeType: 'text/html',
+                      base64: Buffer.from('<h1>演示报价</h1>').toString('base64'),
+                    },
+                  ]
+                : undefined;
+      const previews = incoming?.filter(
+        (file) => !chat.turns.some((turn) => turn.previews?.some((existing) => existing.id === file.id)),
+      );
       if (
         chat.draftQuotes?.some(
           (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',
@@ -143,6 +193,7 @@ export class Conversations {
       chat.turns.push({
         id: turnId,
         text,
+        previews,
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,

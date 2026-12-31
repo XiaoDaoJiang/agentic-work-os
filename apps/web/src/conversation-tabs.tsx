@@ -4,14 +4,14 @@ import type { Conversation } from '../../server/src/work-contract';
 export const label = (chat: Conversation) => (chat.project || '未归入项目') + ' · ' + chat.title;
 export const dragType = 'application/x-awos-conversation';
 
-function read(key: string) {
+export function read(key: string) {
   try {
     return localStorage.getItem('awos.chat.' + key) ?? '';
   } catch {
     return '';
   }
 }
-function save(key: string, value: string) {
+export function save(key: string, value: string) {
   try {
     localStorage.setItem('awos.chat.' + key, value);
   } catch {
