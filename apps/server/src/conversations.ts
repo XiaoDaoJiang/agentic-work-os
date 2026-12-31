@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApiError } from './contracts.js';
 
-import { checkQuote, version } from './conversation-source.js';
+import { checkQuote, version, wholeQuote } from './conversation-source.js';
 import type { Conversation } from './work-contract.js';
 
 // One second of synthetic colour bars, 32 × 24 VP8.
@@ -105,11 +105,29 @@ export class Conversations {
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'quote') {
+    if (action === 'queryQuote' || action === 'revokeQuery') {
+      const { quoteId, turnId } = input as Record<string,unknown>;
+      const target = chat.turns.find(t => t.quotes?.some(q => q.id === quoteId));
+      const entry = target?.quotes?.find(q => q.id === quoteId);
+      if (!target?.quotes || !entry?.sourceId || entry.scope !== 'conversation') invalid();
+      if (action === 'revokeQuery') entry.revoked = true;
+      else {
+        const source = this.raw(entry.sourceId);
+        const turn = source?.turns.find(t => t.id === turnId);
+        if (!turn || checkQuote(entry,source) !== 'current')
+          throw new ApiError(409,'QUERY_UNAVAILABLE','查询入口已撤销或来源不可用。');
+        target.quotes.push({...wholeQuote(entry.sourceId,turn,'round'),entryId:entry.id,targetId:id,targetTurnId:target.id});
+      }
+    } else if (action === 'quote') {
       const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
       if (typeof sourceId !== 'string') invalid();
       const source = sourceId === id ? chat : this.raw(sourceId);
       const turn = source?.turns.find((item) => item.id === turnId);
+      if (turn && (scope === 'round' || scope === 'conversation')) {
+        const quote = wholeQuote(sourceId,turn,scope);
+        if (quote.excerpt !== excerpt) invalid();
+        (chat.draftQuotes ??= []).push(quote);
+      } else {
       if (
         !turn ||
         (scope !== 'reply' && scope !== 'selection') ||
@@ -136,6 +154,7 @@ export class Conversations {
         scope,
         excerpt: turn.reply.slice(start, end),
       });
+      }
     } else if (action === 'removeQuote') {
       const { quoteId } = input as Record<string, unknown>;
       if (!chat.draftQuotes?.some((item) => item.id === quoteId)) invalid();

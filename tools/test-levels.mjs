@@ -3,7 +3,7 @@ import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const groups = {
-  T0: ['change-package', 'verification-invocation', 'work-domain'],
+  T0: ['conversation-round', 'change-package', 'verification-invocation', 'work-domain'],
   T1: [
     'api',
     'conversation-submit',

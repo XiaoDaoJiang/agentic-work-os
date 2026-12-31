@@ -439,6 +439,7 @@ export type Turn = {
   id: string;
   text: string;
   reply: string;
+  additionalReplies?: string[];
   submissionId?: string;
   submittedRevision?: number;
   previews?: Preview[];
@@ -454,7 +455,9 @@ export type DraftQuote = {
   turnId: string;
   start: number;
   end: number;
-  scope: 'selection' | 'reply';
+  scope: 'selection' | 'reply' | 'round' | 'conversation';
+  entryId?: string;
+  revoked?: boolean;
   excerpt: string;
 };
 
