@@ -29,7 +29,15 @@ test('演示忙时逐条排队，重开后只继续未撤回的要求', async ({
     await expect(page.getByText('甲改', { exact: true })).toBeVisible();
     await button('撤回').last().click();
     await expect(page.getByText('已撤回 · 未提供')).toBeVisible();
+    await draft.fill('先复核预算');
+    await button('加入队列').click();
+    await expect(button('转为引导')).toHaveCount(2);
+    await button('转为引导').last().press('Enter');
+    const receipt = page.getByText('第 1 轮已收到引导，未确认执行');
+    await expect(receipt).toBeVisible();
+    await expect(button('停止演示')).toBeEnabled();
     await page.reload();
+    await expect(receipt).toBeVisible();
     await button('模拟等待授权').click();
     await expect(page.getByText('等待授权 · 队列暂停')).toBeVisible();
     await button('恢复队列').click();

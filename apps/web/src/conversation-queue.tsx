@@ -5,6 +5,7 @@ import { ExcerptMenu, type DeleteAction } from './conversation-quotes';
 
 export type QueueAction =
   | DeleteAction
+  | { action: 'steerQueued'; itemId: string; expectedTurnId: string }
   | { action: 'editQueued' | 'withdrawQueued'; itemId: string }
   | { action: 'demoResult'; result: string };
 
@@ -28,6 +29,7 @@ export function ConversationQueue({
   const [editing, setEditing] = useState('');
   const [text, setText] = useState('');
   const state = chat.runState;
+  const expectedTurnId = state === 'busy' && chat.turns.at(-1)?.id;
   if (!state && !chat.queue?.length) return null;
   function result(value: string) {
     save({ action: 'demoResult', result: value }, '');
@@ -38,11 +40,15 @@ export function ConversationQueue({
       {chat.queue?.map((item) => (
         <article key={item.id}>
           <small>
-            {item.state === 'pending'
-              ? '待发'
-              : item.state === 'withdrawn'
-                ? '已撤回 · 未提供'
-                : '已转入演示轮 · 未提供'}
+            {item.state === 'steered'
+              ? '演示 · 第 ' +
+                (chat.turns.findIndex((t) => t.id === item.receipt?.turnId) + 1) +
+                ' 轮已收到引导，未确认执行'
+              : item.state === 'pending'
+                ? '待发'
+                : item.state === 'withdrawn'
+                  ? '已撤回 · 未提供'
+                  : '已转入演示轮 · 未提供'}
           </small>
           <p>{item.text}</p>
           {item.quotes?.map((q) =>
@@ -116,6 +122,14 @@ export function ConversationQueue({
                 >
                   撤回
                 </button>
+                {expectedTurnId && (
+                  <button
+                    disabled={disabled || !!editing}
+                    onClick={() => save({ action: 'steerQueued', itemId: item.id, expectedTurnId }, '')}
+                  >
+                    转为引导
+                  </button>
+                )}
               </>
             ))}
         </article>

@@ -81,3 +81,21 @@ test('忙时两条独立排队，编辑保留原文，撤回不形成轮次，�
   assert.deepEqual(send(2, '甲', { submissionId: 'a' }), saved);
   assert.equal(chats.get(id).turns.length, 1);
 });
+
+test('转为引导有单独回执，结束后不再进入下一轮', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const chats = new Conversations(db);
+  const { id } = chats.change({ action: 'create', project: '核对' });
+  const [turn] = chats.change({ id, action: 'submit', revision: 0, text: '原轮', demo: 'busy' }).turns;
+  const [item] = chats.change({ id, action: 'submit', revision: 1, text: '核对金额' }).queue;
+  const request = { id, action: 'steerQueued', revision: 2, text: '', itemId: item.id, expectedTurnId: turn.id };
+  const saved = chats.change(request);
+  assert.equal(saved.runState, 'busy');
+  assert.equal(saved.queue[0].state, 'steered');
+  assert.deepEqual(chats.get(id).queue[0].receipt, { turnId: turn.id, requestId: item.id, status: 'received' });
+  assert.throws(() => chats.change(request));
+  const done = chats.change({ id, action: 'demoResult', revision: 3, text: '', result: 'completed' });
+  assert.deepEqual(done.turns, [turn]);
+  assert.equal(done.runState, undefined);
+});
