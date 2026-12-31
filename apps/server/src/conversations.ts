@@ -1,5 +1,5 @@
-import { forgetSource } from './conversation-delete.js';
-import { revisionTerms } from './work-contract.js';
+import { forgetSource } from './work-contract.js';
+import { revisionTerms, selectedReply } from './work-contract.js';
 import { steerQueued, demoSteer, type Steer } from './conversation-steer.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
@@ -20,21 +20,34 @@ function invalid(): never {
 
 function readConversation(
   chat: Conversation,
+  retain: boolean,
+  redact: boolean,
   lookup: (id: string) => Conversation | undefined,
 ): Conversation {
   const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
-  for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+  for (const quote of chat.draftQuotes ?? []) {
+    quote.sourceStatus = retain ? checkQuote(quote, source(quote.sourceId)) : 'unavailable';
+    if (redact && (!retain || !source(quote.sourceId))) quote.excerpt = '';
+  }
   for (const turn of [...chat.turns, ...(chat.queue ?? [])]) {
     for (const quote of turn.quotes ?? []) {
-      if (quote.sourceStatus !== 'erased') quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+      if (quote.sourceStatus === 'erased') continue;
+      quote.sourceStatus = retain ? checkQuote(quote, source(quote.sourceId)) : 'unavailable';
+      if (redact && !retain) quote.excerpt = '';
     }
   }
   return chat;
 }
 
 export class Conversations {
-  constructor(readonly db: DatabaseSync, private readonly steer: Steer | null = demoSteer) {
+  constructor(
+    readonly db: DatabaseSync,
+    private readonly steer: Steer | null = demoSteer,
+  ) {
     db.exec('CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS conversation_revocations (id TEXT, permission TEXT, PRIMARY KEY(id,permission))',
+    );
     db.exec('CREATE TABLE IF NOT EXISTS deleted_conversations (id TEXT PRIMARY KEY)');
   }
 
@@ -57,26 +70,40 @@ export class Conversations {
     if (error) throw new ApiError(400, 'INVALID_PLACEMENT', error);
   }
 
+  private allowed(id: string, permission: 'read' | 'retain') {
+    return !this.db
+      .prepare('SELECT 1 FROM conversation_revocations WHERE id=? AND permission=?')
+      .get(id, permission);
+  }
+
   list(): Conversation[] {
     const chats: Conversation[] = this.db
       .prepare('SELECT data FROM conversations ORDER BY rowid DESC')
       .all()
-      .map((row) => JSON.parse(String(row.data)));
+      .map((row) => JSON.parse(String(row.data)))
+      .filter((chat) => this.allowed(chat.id, 'read'));
     const byId = new Map(chats.map((chat) => [chat.id, chat]));
-    return chats.map((chat) => readConversation(chat, (id) => byId.get(id)));
+    return chats.map((chat) =>
+      readConversation(chat, this.allowed(chat.id, 'retain'), true, (id) => byId.get(id)),
+    );
   }
 
   private raw(id: string): Conversation | undefined {
+    if (!this.allowed(id, 'read')) return;
     const row = this.db.prepare('SELECT data FROM conversations WHERE id=?').get(id);
     return row && JSON.parse(String(row.data));
   }
 
   get(id: string): Conversation {
+    return this.load(id, true);
+  }
+
+  private load(id: string, redact: boolean) {
     const chat = this.raw(id);
     if (!chat && this.db.prepare('SELECT id FROM deleted_conversations WHERE id=?').get(id))
       throw new ApiError(410, 'DELETED_CONVERSATION', '会话已删除。');
     if (!chat) throw new ApiError(404, 'MISSING_CONVERSATION', '找不到这条对话。');
-    return readConversation(chat, (key) => this.raw(key));
+    return readConversation(chat, this.allowed(chat.id, 'retain'), redact, (key) => this.raw(key));
   }
 
   change(input: unknown): Conversation | { deleted: string } {
@@ -92,7 +119,8 @@ export class Conversations {
         this.db.prepare('DELETE FROM conversations WHERE id=?').run(id);
         this.db.prepare('INSERT INTO deleted_conversations VALUES (?)').run(id);
         const update = this.db.prepare('UPDATE conversations SET data=? WHERE id=?');
-        for (const other of this.list()) {
+        for (const row of this.db.prepare('SELECT data FROM conversations').all()) {
+          const other: Conversation = JSON.parse(String(row.data));
           if (forgetSource(other, id)) update.run(JSON.stringify(other), other.id);
         }
         this.db.exec('COMMIT');
@@ -118,9 +146,17 @@ export class Conversations {
         branchFrom: { id, turnId, round: index + 1 },
         revision: 0,
         draft: '',
-        turns: source.turns.slice(0, index + 1).map(({ text, reply, additionalReplies, previews, interrupted }) => ({
-          id: randomUUID(), text, reply, additionalReplies, previews, interrupted,
-        })),
+        turns: source.turns
+          .slice(0, index + 1)
+          .map(({ text, reply, additionalReplies, previews, interrupted }) => ({
+            id: randomUUID(),
+            text,
+            reply,
+            replyIds: additionalReplies && [reply, ...additionalReplies].map(() => randomUUID()),
+            additionalReplies,
+            previews,
+            interrupted,
+          })),
       };
       this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
       return chat;
@@ -137,7 +173,12 @@ export class Conversations {
       };
       const { directory } = input as Record<string, unknown>;
       if (directory !== undefined && directory !== '') {
-        if (typeof directory !== 'string' || directory.length > 4096 || directory.includes('\0') || !isAbsolute(directory))
+        if (
+          typeof directory !== 'string' ||
+          directory.length > 4096 ||
+          directory.includes('\0') ||
+          !isAbsolute(directory)
+        )
           throw new ApiError(400, 'INVALID_DIRECTORY', '请填写完整目录路径，或留空。');
         chat.directory = resolve(directory);
       }
@@ -149,37 +190,44 @@ export class Conversations {
       return chat;
     }
     if ((action === 'move' || action === 'archive' || action === 'restore') && typeof id === 'string') {
-      const chat = this.get(id);
+      const chat = this.load(id, false);
       if (action === 'move') this.place(chat, parentId);
       else chat.archived = action === 'archive';
       this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
-      return chat;
+      return this.get(id);
     }
     if (typeof id !== 'string' || typeof text !== 'string' || text.length > 12000) invalid();
-    const chat = this.get(id);
+    const chat = this.load(id, false);
     const { submissionId } = input as Record<string, unknown>;
     if (action === 'submit' && submissionId !== undefined) {
       if (typeof submissionId !== 'string' || !submissionId || submissionId.length > 128) invalid();
       const queued = chat.queue?.find((item) => item.submissionId === submissionId);
       if (queued) {
         if ((queued.edits[0] ?? queued.text) !== text || queued.submittedRevision !== revision) invalid();
-        return chat;
+        return this.get(id);
       }
       const original = chat.turns.find((turn) => turn.submissionId === submissionId);
       if (original) {
         if (original.text !== text || original.submittedRevision !== revision) invalid();
-        return chat;
+        return this.get(id);
       }
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
+    if ((action === 'quote' || action === 'queryQuote') && !this.allowed(id, 'retain')) invalid();
     if (action === 'deleteExcerpt') {
       deleteExcerpt(chat, (input as Record<string, unknown>).quoteId);
     } else if (action === 'queryQuote' || action === 'revokeQuery') {
       const { quoteId, turnId } = input as Record<string, unknown>;
       const target = chat.turns.find((t) => t.quotes?.some((q) => q.id === quoteId));
       const entry = target?.quotes?.find((q) => q.id === quoteId);
-      if (!target?.quotes || entry?.sourceStatus === 'erased' || !entry?.sourceId || entry.scope !== 'conversation') invalid();
+      if (
+        !target?.quotes ||
+        entry?.sourceStatus === 'erased' ||
+        !entry?.sourceId ||
+        entry.scope !== 'conversation'
+      )
+        invalid();
       if (action === 'revokeQuery') entry.revoked = true;
       else {
         const source = this.raw(entry.sourceId);
@@ -208,7 +256,7 @@ export class Conversations {
         item.text = text;
       }
     } else if (action === 'quote') {
-      const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
+      const { turnId, replyId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
       if (typeof sourceId !== 'string') invalid();
       const source = sourceId === id ? chat : this.raw(sourceId);
       const turn = source?.turns.find((item) => item.id === turnId);
@@ -217,31 +265,36 @@ export class Conversations {
         if (quote.excerpt !== excerpt) invalid();
         (chat.draftQuotes ??= []).push(quote);
       } else {
+        if (replyId !== undefined && typeof replyId !== 'string') invalid();
+        const reply = turn && selectedReply(turn, replyId);
         if (
           !turn ||
+          turn.interrupted ||
+          !reply ||
           (scope !== 'reply' && scope !== 'selection') ||
-          (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
+          (scope === 'reply' && (start !== 0 || end !== reply.length)) ||
           typeof start !== 'number' ||
           typeof end !== 'number' ||
           !Number.isInteger(start) ||
           !Number.isInteger(end) ||
           start < 0 ||
           start >= end ||
-          end > turn.reply.length
+          end > reply.length
         )
           invalid();
-        if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
+        if ((sourceId !== id || excerpt !== undefined) && excerpt !== reply.slice(start, end)) invalid();
         (chat.draftQuotes ??= []).push({
           id: randomUUID(),
           turnId: turn.id,
           sourceId,
-          version: version(turn.reply),
+          replyId,
+          version: version(reply),
           selectedBy: 'user',
           sourceStatus: 'current',
           start,
           end,
           scope,
-          excerpt: turn.reply.slice(start, end),
+          excerpt: reply.slice(start, end),
         });
       }
     } else if (action === 'removeQuote') {
@@ -325,13 +378,15 @@ export class Conversations {
         (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
       } else {
         if (demo !== 'interrupted' && demo !== 'busy') {
-          if (terms.updateDefault || (!terms.baseId && !chat.defaultPeople)) chat.defaultPeople = terms.people;
+          if (terms.updateDefault || (!terms.baseId && !chat.defaultPeople))
+            chat.defaultPeople = terms.people;
         }
         if (demo === 'busy') chat.runState = 'busy';
         chat.turns.push({
           ...message,
           ...terms,
           ...(previews && { previews }),
+          replyIds: demo === 'multiple' ? [randomUUID(), randomUUID()] : undefined,
           additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
           interrupted: demo === 'interrupted' || undefined,
           reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',

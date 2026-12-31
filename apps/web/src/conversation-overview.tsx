@@ -1,5 +1,5 @@
 import React from 'react';
-import { exchanges, trace, type Edge } from '../../server/src/conversation-edges';
+import { exchanges, trace, type Edge } from '../../server/src/work-contract';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
 import { scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
@@ -17,14 +17,14 @@ export function RecordPath({
   children,
 }: Pick<Props, 'edges' | 'locate'> & { edge: Edge; children?: React.ReactNode }) {
   const [direction, setDirection] = React.useState<'up' | 'down'>();
-  const { quote, from, to, target } = edge;
+  const { quote, from, to, destination, target } = edge;
   const rows = direction
     ? trace(edges, direction === 'up' ? quote.targetTurnId : quote.turnId, direction)
     : [edge];
   return (
     <details>
       <summary>
-        第 {from} 轮 → 第 {to} 轮 · {target.turns[to - 1]?.text.slice(0, 32)} · {scopeName[quote.scope]}{' '}
+        第 {from} 轮 → {destination} · {target.turns[to - 1]?.text.slice(0, 32)} · {scopeName[quote.scope]}{' '}
         {quote.scope !== 'conversation' && (
           <>
             [{quote.start}, {quote.end})
@@ -44,10 +44,10 @@ export function RecordPath({
         </p>
       )}
       <ol>
-        {rows.map(({ quote, source, target, from, to }) => (
+        {rows.map(({ quote, source, target, from, destination }) => (
           <li key={quote.id}>
             <small>
-              {label(source)} 第 {from} 轮 → {label(target)} 第 {to} 轮 · {scopeName[quote.scope]}{' '}
+              {label(source)} 第 {from} 轮 → {label(target)} {destination} · {scopeName[quote.scope]}{' '}
               {quote.scope !== 'conversation' && (
                 <>
                   [{quote.start}, {quote.end})
@@ -56,7 +56,7 @@ export function RecordPath({
             </small>
             <p>{quote.excerpt}</p>
             <button onClick={() => locate(quote, true)}>来源 · 定位到第 {from} 轮</button>
-            <button onClick={() => locate(quote, false)}>去向 · 定位到第 {to} 轮</button>
+            <button onClick={() => locate(quote, false)}>去向 · 定位到{destination}</button>
           </li>
         ))}
       </ol>

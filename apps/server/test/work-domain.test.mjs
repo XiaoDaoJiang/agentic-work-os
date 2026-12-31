@@ -164,7 +164,7 @@ test('会话归属检查整棵子树、项目和循环，调低限制后仍可�
 });
 
 test('仅在来源可读且原选择仍可核对时沿用旧版', async () => {
-  const { checkQuote } = await import('../src/conversation-source.ts');
+  const { checkQuote } = await import('../dist/conversation-source.js');
   const quote = {
     sourceId: 'A',
     turnId: '1',

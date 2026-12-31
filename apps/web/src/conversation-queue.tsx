@@ -24,7 +24,7 @@ export function ConversationQueue({
 }: {
   chat: Conversation;
   disabled: boolean;
-  save: (action: QueueAction, value?: string) => void;
+  save: (action: QueueAction, value?: string) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState('');
   const [text, setText] = useState('');
@@ -58,7 +58,7 @@ export function ConversationQueue({
               </small>
             ) : (
               <React.Fragment key={q.id}>
-                <small key={q.id}>
+                <small tabIndex={-1} id={item.state === 'submitted' ? undefined : 'quote-' + q.id}>
                   {q.sourceStatus === 'updated'
                     ? '来源有更新，保留原选择'
                     : q.sourceStatus === 'current'
@@ -89,14 +89,15 @@ export function ConversationQueue({
                   aria-label="编辑待发要求"
                   maxLength={12000}
                   value={text}
-                  disabled={disabled}
+                  readOnly={disabled}
                   onChange={(e) => setText(e.target.value)}
                 />
                 <button
                   disabled={disabled || !text.trim()}
                   onClick={() => {
-                    save({ action: 'editQueued', itemId: item.id }, text);
-                    setEditing('');
+                    void save({ action: 'editQueued', itemId: item.id }, text).then((saved) => {
+                      if (saved) setEditing('');
+                    });
                   }}
                 >
                   保存修改

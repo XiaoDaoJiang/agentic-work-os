@@ -2,7 +2,7 @@ import type { Turn, Conversation } from '../../server/src/work-contract';
 import { label } from './conversation-tabs';
 import React from 'react';
 import type { Routing } from './conversation-quotes';
-import { roundText } from '../../server/src/conversation-round';
+import { roundText } from '../../server/src/work-contract';
 import { useBranch } from './conversation-branch';
 
 export type GraphActions = { routing: Routing; created: (chat: Conversation) => void };
@@ -55,7 +55,8 @@ export function GraphBranch({
 }: GraphActions & { id: string; close: () => void }) {
   const node = findTurn(routing.chats, id);
   const branch = useBranch(node!.source, routing, created, close);
-  React.useEffect(() => branch.start(node!.round), []);
+  const initial = React.useRef(() => branch.start(node!.round));
+  React.useEffect(() => initial.current(), []);
   return branch.preview;
 }
 export function useGraphResults(chats: Conversation[], selected: string) {

@@ -94,12 +94,17 @@ test('并排选段进入目标原光标，核对双方项目后取消再提交',
     await page.reload();
     const savedCard = b.getByLabel('已提交引用');
     await expect(savedCard).toContainText('甲 · 账本');
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await expect(other.getByLabel('已提交引用')).toContainText('甲 · 账本');
     await savedCard.getByText('更多', { exact: true }).press('Enter', { timeout: 2000 });
     page.once('dialog', dialog => dialog.accept());
     await savedCard.getByText('删除摘录').press('Enter');
     await expect(savedCard).toContainText('摘录已删除');
     await page.reload();
     await expect(savedCard).toContainText('摘录已删除');
+    await expect(other.getByLabel('已提交引用')).toContainText('摘录已删除');
+    await other.close();
     await expect(savedCard.getByText('删除摘录')).toHaveCount(0);
     expect((await records())[1].quotes[0].excerpt).toBeUndefined();
   } finally {
@@ -149,6 +154,14 @@ test('并排核对整轮和查询入口，每次按轮取材后可撤销', async
     const a = page.getByRole('region', { name: '甲 · 账本' });
     const b = page.getByRole('region', { name: '乙 · 评审' });
     const round = a.locator('article').nth(1);
+    const second = round.getByLabel('第 2 轮第 2 条回复');
+    await second.press('Control+End');
+    await second.press('Shift+ArrowLeft');
+    await expect(second).toHaveJSProperty('selectionStart',7);
+    await round.getByText('引用选段',{exact:true}).click();
+    await expect(a.getByLabel('草稿引用')).toContainText('选段 · 核');
+    await a.getByLabel('草稿引用').getByText('定位原文').click();
+    await expect(second).toBeFocused();
     await round.getByText('更多引用范围').press('Enter');
     await expect(round).toContainText('回复 2：演示 · 已复核');
     await round.getByText('整轮引用到 乙 · 评审').press('Enter');

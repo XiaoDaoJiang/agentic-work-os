@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Conversations } from '../dist/conversations.js';
-import { visibleEdges } from '../dist/conversation-edges.js';
+import { visibleEdges } from '../dist/work-contract.js';
 
 test('删除归档来源保留独立摘录，删除目标后重启也不能恢复正文或预览', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'awos-delete-'));
@@ -89,4 +89,39 @@ test('删除归档来源保留独立摘录，删除目标后重启也不能恢�
   assert.equal(remaining[0].turns[0].quotes[0].sourceStatus, 'erased');
   assert.ok(!output.includes(c.turns[0].previews[0].id));
   assert.ok(!output.includes('清除'));
+});
+test('第二条回复按身份取材，撤权后不能重读或发送，独立摘录另行核权', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const chats = new Conversations(db);
+  const create = () => chats.change({ action: 'create', project: '演示' });
+  const change = (chat, action, extra) =>
+    chats.change({ id: chat.id, revision: chat.revision, text: '', action, ...extra });
+  const a = change(create(), 'submit', { text: '来源', demo: 'multiple' });
+  const turn = a.turns[0];
+  const excerpt = '演示 · 已复核';
+  const quote = {
+    sourceId: a.id,
+    turnId: turn.id,
+    replyId: turn.replyIds[1],
+    scope: 'reply',
+    start: 0,
+    end: excerpt.length,
+    excerpt,
+  };
+  const b = change(change(create(), 'quote', quote), 'submit', { text: '目标' });
+  const c = change(create(), 'quote', quote);
+  assert.equal(b.turns[0].quotes[0].replyId, quote.replyId);
+  const revoke = (id, right) =>
+    db.prepare('INSERT INTO conversation_revocations VALUES (?,?)').run(id, right);
+  revoke(a.id, 'read');
+  assert.ok(!chats.list().some((chat) => chat.id === a.id));
+  assert.throws(() => chats.get(a.id));
+  assert.throws(() => change(create(), 'quote', quote));
+  assert.throws(() => change(c, 'submit', { text: '禁止发送' }));
+  assert.equal(chats.get(c.id).draftQuotes[0].excerpt, '');
+  assert.equal(chats.get(b.id).turns[0].quotes[0].excerpt, excerpt);
+  revoke(b.id, 'retain');
+  assert.equal(chats.get(b.id).turns[0].quotes[0].excerpt, '');
+  assert.throws(() => change(b, 'quote', quote));
 });

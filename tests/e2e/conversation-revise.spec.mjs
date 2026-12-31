@@ -49,6 +49,20 @@ test('从首稿改为本次 10 人，保留默认人数与手选版本', async (
     expect(chat.turns[4].people).toBe(20);
     expect(chat.turns[3].baseId).toBe(chat.turns[0].id);
     await expect(page.getByLabel('比较成果')).toContainText('演示未验收、未交付');
+    await draft.fill('改为 12 人');
+    await page.getByText('引用整条回复', { exact: true }).first().click();
+    await start.click();
+    await page.getByLabel('本次人数').fill('12');
+    await page.getByLabel('更新默认人数').check();
+    await submit.click();
+    await expect(draft).toHaveValue('');
+    await page.reload();
+    await expect(page.getByText('默认人数 12 人')).toBeVisible();
+    await draft.fill('继续使用新默认');
+    await submit.click();
+    await expect(draft).toHaveValue('');
+    const [updated] = await (await page.request.get(app.origin + '/api/conversations')).json();
+    expect(updated.turns[6].people).toBe(12);
     await page.route('**/api/conversations', (route) =>
       route.fulfill({
         json: [

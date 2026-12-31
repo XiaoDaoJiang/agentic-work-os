@@ -1,7 +1,7 @@
 import { canStart } from '../../server/src/work-contract';
 import React, { useRef, useState } from 'react';
-import { matchesQuote } from '../../server/src/conversation-edges';
-import { roundText } from '../../server/src/conversation-round';
+import { matchesQuote } from '../../server/src/work-contract';
+import { roundText } from '../../server/src/work-contract';
 import type { Conversation, Turn, DraftQuote } from '../../server/src/work-contract';
 
 import { label } from './conversation-tabs';
@@ -14,13 +14,16 @@ export const scopeName = {
 export function locateQuote(q: DraftQuote) {
   if (q.scope === 'round' || q.scope === 'conversation') {
     const details = document.getElementById('round-' + q.turnId) as HTMLDetailsElement;
+    if (!details) return false;
     details.open = true;
     details.querySelector('summary')?.focus();
-    return;
+    return true;
   }
-  const reply = document.getElementById('reply-' + q.turnId) as HTMLTextAreaElement;
+  const reply = document.getElementById('reply-' + (q.replyId ?? q.turnId)) as HTMLTextAreaElement;
+  if (!reply || reply.value.slice(q.start, q.end) !== q.excerpt) return false;
   reply.focus();
   reply.setSelectionRange(q.start, q.end);
+  return true;
 }
 
 export type Transfer = { target: string } & ({ action: QuoteAction } | { locate: () => void });
@@ -31,6 +34,7 @@ export type QuoteAction =
       sourceId?: string;
       excerpt?: string;
       turnId: string;
+      replyId?: string;
       scope: DraftQuote['scope'];
       start: number;
       end: number;
@@ -92,66 +96,77 @@ export function Reply({
     (c) => c.id !== chat.id && label(c).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const reply = useRef<HTMLTextAreaElement>(null);
+  const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(false);
   if (turn.interrupted) return <small>演示已中断，未生成回复</small>;
   function quote(target?: Conversation, scope?: 'round' | 'conversation') {
     const field = reply.current!;
     const start = selected ? field.selectionStart : 0;
-    const end = selected ? field.selectionEnd : turn.reply.length;
+    const end = selected ? field.selectionEnd : field.value.length;
     const action: QuoteAction = {
       action: 'quote',
       sourceId: chat.id,
       turnId: turn.id,
+      replyId: scope ? undefined : turn.replyIds?.[active],
       scope: scope ?? (selected ? 'selection' : 'reply'),
       start,
       end,
       excerpt:
-        scope === 'round' ? roundText(turn) : scope === 'conversation' ? '' : turn.reply.slice(start, end),
+        scope === 'round' ? roundText(turn) : scope === 'conversation' ? '' : field.value.slice(start, end),
     };
     if (target) routing.transfer({ target: target.id, action });
     else save(action);
   }
   return (
     <div>
-      <textarea
-        aria-label={`第 ${round} 轮回复`}
-        id={'reply-' + turn.id}
-        readOnly
-        ref={reply}
-        value={turn.reply}
-        onKeyDown={(event) => {
-          const field = event.currentTarget;
-          const { selectionStart: start, selectionEnd: end, selectionDirection } = field;
-          const backwards = selectionDirection === 'backward';
-          const caret = backwards ? start : end;
-          if (event.key === 'Escape') {
-            field.setSelectionRange(caret, caret);
-            setSelected(false);
-            return;
-          }
-          if (
-            !['ArrowLeft', 'ArrowRight'].includes(event.key) ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.metaKey
-          )
-            return;
-          event.preventDefault();
-          const next = Math.max(0, Math.min(turn.reply.length, caret + (event.key === 'ArrowLeft' ? -1 : 1)));
-          const anchor = event.shiftKey ? (backwards ? end : start) : next;
-          field.setSelectionRange(
-            Math.min(anchor, next),
-            Math.max(anchor, next),
-            next < anchor ? 'backward' : 'forward',
-          );
-          setSelected(anchor !== next);
-        }}
-        onSelect={({ currentTarget: field }) => setSelected(field.selectionStart !== field.selectionEnd)}
-      />
-      {turn.additionalReplies?.map((reply, i) => (
-        <p key={i}>
-          回复 {i + 2}：{reply}
-        </p>
+      {[turn.reply, ...(turn.additionalReplies ?? [])].map((value, index) => (
+        <textarea
+          key={index}
+          aria-label={index ? `第 ${round} 轮第 ${index + 1} 条回复` : `第 ${round} 轮回复`}
+          onFocus={() => {
+            setActive(index);
+            if (active !== index) setSelected(false);
+          }}
+          id={'reply-' + (turn.replyIds?.[index] ?? turn.id)}
+          readOnly
+          ref={active === index ? reply : undefined}
+          value={value}
+          onKeyDown={(event) => {
+            const field = event.currentTarget;
+            const { selectionStart: start, selectionEnd: end, selectionDirection } = field;
+            const backwards = selectionDirection === 'backward';
+            const caret = backwards ? start : end;
+            if (event.ctrlKey && !event.shiftKey && (event.key === 'End' || event.key === 'Home')) {
+              event.preventDefault();
+              const position = event.key === 'End' ? value.length : 0;
+              field.setSelectionRange(position, position);
+              setSelected(false);
+              return;
+            }
+            if (event.key === 'Escape') {
+              field.setSelectionRange(caret, caret);
+              setSelected(false);
+              return;
+            }
+            if (
+              !['ArrowLeft', 'ArrowRight'].includes(event.key) ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.metaKey
+            )
+              return;
+            event.preventDefault();
+            const next = Math.max(0, Math.min(value.length, caret + (event.key === 'ArrowLeft' ? -1 : 1)));
+            const anchor = event.shiftKey ? (backwards ? end : start) : next;
+            field.setSelectionRange(
+              Math.min(anchor, next),
+              Math.max(anchor, next),
+              next < anchor ? 'backward' : 'forward',
+            );
+            setSelected(anchor !== next);
+          }}
+          onSelect={({ currentTarget: field }) => setSelected(field.selectionStart !== field.selectionEnd)}
+        />
       ))}
       <button className="nav-item" disabled={disabled} onClick={() => quote()}>
         {selected ? '引用选段' : '引用整条回复'}
@@ -257,8 +272,8 @@ export function QuoteCards({
                 : quote.sourceStatus === 'deleted'
                   ? '来源会话已删除'
                   : quote.sourceStatus === 'legacy'
-                  ? '旧版缺少来源锚点'
-                  : '无法核对原文'}
+                    ? '旧版缺少来源锚点'
+                    : '无法核对原文'}
           </summary>
           {submitted && quote.scope !== 'conversation' && (
             <small>

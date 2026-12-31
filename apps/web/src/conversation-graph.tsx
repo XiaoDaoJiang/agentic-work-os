@@ -8,44 +8,15 @@ import { locateQuote, scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
 import { ConversationOverview } from './conversation-overview';
-import { visibleEdges } from '../../server/src/conversation-edges';
+import { visibleEdges } from '../../server/src/work-contract';
 
 export function ConversationGraph({ chat, routing, created }: GraphActions & { chat: Conversation }) {
   const [unavailable, setUnavailable] = React.useState(false);
   const allEdges = visibleEdges(routing.chats);
   const edges = allEdges.filter(({ source, target }) => source.id === chat.id || target.id === chat.id);
 
-  async function locate(quote: SubmittedQuote, source: boolean) {
-    const chats = await json<Conversation[]>('/api/conversations').catch(() => []);
-    const saved = visibleEdges(chats).find(
-      ({ quote: item }) =>
-        item.id === quote.id && item.targetId === quote.targetId && item.targetTurnId === quote.targetTurnId,
-    )?.quote;
-    if (
-      !saved ||
-      saved.sourceId !== quote.sourceId ||
-      saved.turnId !== quote.turnId ||
-      saved.version !== quote.version ||
-      saved.start !== quote.start ||
-      saved.end !== quote.end ||
-      saved.excerpt !== quote.excerpt
-    ) {
-      setUnavailable(true);
-      return;
-    }
-    routing.transfer({
-      target: source ? saved.sourceId! : saved.targetId,
-      locate: () => {
-        if (source) {
-          locateQuote(quote);
-        } else {
-          const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
-          details.open = true;
-          details.querySelector('summary')?.focus();
-        }
-      },
-    });
-  }
+  const locate = (quote: SubmittedQuote, source: boolean) =>
+    locateRecord(routing, setUnavailable, quote, source);
 
   return (
     <>
@@ -72,10 +43,10 @@ export function ConversationGraph({ chat, routing, created }: GraphActions & { c
                 </details>
               ))}
               {!edges.length && <small>暂无引用</small>}
-              {edges.map(({ quote, from, to, source, target }) => (
+              {edges.map(({ quote, from, destination, source, target }) => (
                 <details key={quote.id}>
                   <summary>
-                    第 {from} 轮 → 第 {to} 轮 · {scopeName[quote.scope]}{' '}
+                    第 {from} 轮 → {destination} · {scopeName[quote.scope]}{' '}
                     {quote.scope !== 'conversation' && (
                       <>
                         [{quote.start}, {quote.end})
@@ -89,7 +60,7 @@ export function ConversationGraph({ chat, routing, created }: GraphActions & { c
                   )}
                   <p>{quote.excerpt}</p>
                   <button onClick={() => locate(quote, true)}>来源 · 定位到第 {from} 轮</button>
-                  <button onClick={() => locate(quote, false)}>去向 · 定位到第 {to} 轮</button>
+                  <button onClick={() => locate(quote, false)}>去向 · 定位到{destination}</button>
                 </details>
               ))}
             </>
@@ -114,4 +85,45 @@ export function ConversationGraph({ chat, routing, created }: GraphActions & { c
       )}
     </>
   );
+}
+
+export async function locateRecord(
+  routing: GraphActions['routing'],
+  setUnavailable: (missing: boolean) => void,
+  quote: SubmittedQuote,
+  source: boolean,
+) {
+  const chats = await json<Conversation[]>('/api/conversations').catch(() => []);
+  const saved = visibleEdges(chats).find(
+    ({ quote: item }) =>
+      item.id === quote.id && item.targetId === quote.targetId && item.targetTurnId === quote.targetTurnId,
+  )?.quote;
+  if (
+    !saved ||
+    saved.sourceId !== quote.sourceId ||
+    saved.turnId !== quote.turnId ||
+    saved.replyId !== quote.replyId ||
+    saved.version !== quote.version ||
+    saved.start !== quote.start ||
+    saved.end !== quote.end ||
+    saved.excerpt !== quote.excerpt
+  ) {
+    setUnavailable(true);
+    return;
+  }
+  routing.transfer({
+    target: source ? saved.sourceId! : saved.targetId,
+    locate: () => {
+      if (source) {
+        if (!locateQuote(quote)) setUnavailable(true);
+      } else {
+        const details = document.getElementById('quote-' + quote.id);
+        if (!details) return setUnavailable(true);
+        if (details instanceof HTMLDetailsElement) {
+          details.open = true;
+          details.querySelector('summary')?.focus();
+        } else details.focus();
+      }
+    },
+  });
 }

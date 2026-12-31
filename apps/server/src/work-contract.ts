@@ -444,6 +444,7 @@ export type Turn = {
   id: string;
   text: string;
   reply: string;
+  replyIds?: string[];
   additionalReplies?: string[];
   submissionId?: string;
   submittedRevision?: number;
@@ -453,6 +454,7 @@ export type Turn = {
 export type ErasedQuote = { id: string; targetId: string; targetTurnId: string; sourceStatus: 'erased' };
 export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };
 export type DraftQuote = {
+  replyId?: string;
   sourceId?: string;
   version?: string;
   selectedBy?: 'user';
@@ -518,4 +520,119 @@ export function revisionTerms(chat: Conversation, text: string, request: unknown
     return;
   if (counts.some((n) => n !== people) || (chat.defaultPeople && !people)) return;
   return { people, baseId: quote.turnId, baseQuoteId: quote.id, updateDefault: scope === 'default' };
+}
+
+export function roundText(turn: Turn) {
+  return [
+    '提问：' + turn.text,
+    ...[turn.reply, ...(turn.additionalReplies ?? [])].map((reply, i) => '回复 ' + (i + 1) + '：' + reply),
+  ].join('\n');
+}
+
+export function forgetSource(chat: Conversation, id: string) {
+  let changed = false;
+  if (chat.parentId === id) {
+    delete chat.parentId;
+    changed = true;
+  }
+  for (const quote of chat.draftQuotes ?? []) {
+    if (quote.sourceId !== id) continue;
+    quote.excerpt = '';
+    quote.sourceStatus = 'deleted';
+    changed = true;
+  }
+  for (const record of [...chat.turns, ...(chat.queue ?? [])]) {
+    for (const quote of record.quotes ?? []) {
+      if (quote.sourceStatus === 'erased' || quote.sourceId !== id) continue;
+      quote.sourceStatus = 'deleted';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function selectedReply(turn: Turn, replyId?: string) {
+  if (replyId === undefined) return turn.reply;
+  const index = turn.replyIds?.indexOf(replyId) ?? -1;
+  return index === 0 ? turn.reply : turn.additionalReplies?.[index - 1];
+}
+
+export function matchesQuote(turn: Turn | undefined, q: DraftQuote) {
+  if (!turn || turn.interrupted || q.revoked) return false;
+  if (q.scope === 'round') return roundText(turn) === q.excerpt;
+  if (q.scope === 'conversation') return !q.excerpt;
+  return selectedReply(turn, q.replyId)?.slice(q.start, q.end) === q.excerpt;
+}
+
+export function visibleEdges(chats: Conversation[]) {
+  const byId = new Map(chats.map((chat) => [chat.id, chat]));
+  return chats.flatMap((target) =>
+    [...target.turns, ...(target.queue ?? []).filter((item) => item.state !== 'submitted')].flatMap(
+      (turn, index) =>
+        (turn.quotes ?? []).flatMap((quote) => {
+          if (quote.sourceStatus === 'erased') return [];
+          const source = quote.sourceId && byId.get(quote.sourceId);
+          if (
+            !source ||
+            quote.targetId !== target.id ||
+            quote.targetTurnId !== turn.id ||
+            !['current', 'updated'].includes(quote.sourceStatus ?? '')
+          )
+            return [];
+          const i = source.turns.findIndex((item) => item.id === quote.turnId);
+          if (i < 0 || !matchesQuote(source.turns[i], quote)) return [];
+          const item = 'state' in turn ? turn : undefined;
+          const receipt = item?.receipt;
+          const to = item
+            ? receipt?.status === 'received' && receipt.requestId === item.id
+              ? target.turns.findIndex((t) => t.id === receipt.turnId) + 1
+              : 0
+            : index + 1;
+          const state = item?.state ?? 'submitted';
+          const destination =
+            state === 'pending'
+              ? '待发'
+              : state === 'withdrawn'
+                ? '已撤回 · 未提供'
+                : state === 'steered'
+                  ? to
+                    ? '第 ' + to + ' 轮已收到引导'
+                    : '引导回执缺失'
+                  : '第 ' + to + ' 轮' + (turn.interrupted ? ' · 已中断' : '');
+          return [{ quote, source, target, from: i + 1, to, state, destination }];
+        }),
+    ),
+  );
+}
+
+export type Edge = ReturnType<typeof visibleEdges>[number];
+
+export function exchanges(edges: Edge[], chatId: string) {
+  const groups = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    const { source, target } = edge;
+    if (source.id === target.id || (source.id !== chatId && target.id !== chatId)) continue;
+    const key = JSON.stringify([source.id, target.id]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(edge);
+  }
+  return [...groups.values()];
+}
+
+export function trace(edges: Edge[], turnId: string, direction: 'up' | 'down') {
+  const paths = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    const id = direction === 'up' ? edge.quote.targetTurnId : edge.quote.turnId;
+    if (!paths.has(id)) paths.set(id, []);
+    paths.get(id)!.push(edge);
+  }
+  const result: Edge[] = [];
+  const pending = new Set([turnId]);
+  for (const id of pending) {
+    for (const edge of paths.get(id) ?? []) {
+      result.push(edge);
+      pending.add(direction === 'up' ? edge.quote.turnId : edge.quote.targetTurnId);
+    }
+  }
+  return result;
 }

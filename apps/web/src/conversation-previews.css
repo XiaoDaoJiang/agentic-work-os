@@ -44,14 +44,4 @@
   overflow: auto;
   max-width: 70vw;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .chat-preview span {
-    display: inline-block;
-    animation: preview-arrival 0.32s ease-out;
-  }
-}
-@keyframes preview-arrival {
-  50% {
-    transform: translateY(-2px);
-  }
-}
+.chat-preview span {display:inline-block;}

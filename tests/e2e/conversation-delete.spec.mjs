@@ -15,6 +15,10 @@ test('仅在归档列表确认删除，取消保留原会话，旁栏不受影�
       await page.getByRole('button', { name: '开始对话' }).click();
       await expect(page.getByLabel('对话要求')).toBeVisible();
     }
+    const other = await page.context().newPage();
+    const [ , source ] = await (await page.request.get(app.origin + '/api/conversations')).json();
+    await other.goto(app.origin + '/?conversation=' + source.id);
+    await expect(other.getByLabel('对话要求')).toBeVisible();
     const nav = page.getByRole('navigation', { name: '项目对话' });
     const button = (name) => nav.getByRole('button', { name, exact: true });
     await button('在旁边打开 乙 · 新对话').click();
@@ -37,6 +41,8 @@ test('仅在归档列表确认删除，取消保留原会话，旁栏不受影�
     await remove.click();
     await expect(remove).toHaveCount(0);
     await expect(page.getByLabel('对话要求')).toHaveCount(1);
+    await expect(other.getByLabel('对话要求')).toHaveCount(0);
+    await other.close();
     await page.reload();
     await button('已归档').click();
     await expect(button('乙 · 新对话')).toHaveCount(0);

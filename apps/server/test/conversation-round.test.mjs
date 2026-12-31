@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roundText } from '../src/conversation-round.ts';
+import { roundText } from '../src/work-contract.ts';
 
 test('整轮逐项列出公开回复，不带文件、内部推理或其他轮次', () => {
   assert.equal(

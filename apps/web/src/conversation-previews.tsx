@@ -91,6 +91,20 @@ export function Previews({ chat }: { chat: Conversation }) {
   const items = chat.turns
     .flatMap((turn, i) => turn.previews?.map((file) => ({ ...file, round: i + 1 })) ?? [])
     .reverse();
+  const ids = items.map((item) => item.id);
+  const previous = useRef(ids);
+  const badge = useRef<HTMLSpanElement>(null);
+  React.useLayoutEffect(() => {
+    if (
+      ids.some((id) => !previous.current.includes(id)) &&
+      matchMedia('(prefers-reduced-motion: no-preference)').matches
+    )
+      badge.current?.animate(
+        [{ transform: 'translateY(0)' }, { transform: 'translateY(-2px)' }, { transform: 'translateY(0)' }],
+        320,
+      );
+    previous.current = ids;
+  });
   if (!items.length) return null;
   const unread = items.filter((item) => !view.seen.includes(item.id)).length;
   const active = items.find((item) => item.id === view.current);
@@ -146,7 +160,7 @@ export function Previews({ chat }: { chat: Conversation }) {
           onClick={() => setList(!list)}
         >
           预览 ·{' '}
-          <span key={unread} aria-live="polite">
+          <span ref={badge} aria-live="polite">
             {unread} 新增
           </span>{' '}
           ⌄

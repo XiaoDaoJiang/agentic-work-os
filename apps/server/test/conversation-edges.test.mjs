@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { visibleEdges, exchanges, trace } from '../dist/conversation-edges.js';
+import { visibleEdges, exchanges, trace } from '../dist/work-contract.js';
 
 const turn = (id, ...sources) => ({
   id,
@@ -32,4 +32,20 @@ test('只沿同一轮的可见引用追溯，往返后不连接相邻轮次', ()
   assert.deepEqual(ids(trace(edges, 'C1', 'up')), ['C10', 'A20', 'B10', 'B11']);
   assert.deepEqual(ids(trace(edges, 'B1', 'down')), ['A20', 'C10']);
   assert.deepEqual(ids(trace(edges, 'B2', 'up')), []);
+});
+test('待发、撤回、已引导分别留证，已转入轮次只计一次', () => {
+  const queue = ['pending', 'withdrawn', 'steered', 'submitted'].map((state, i) => ({
+    ...turn('B' + (i + 2), 'A1'),
+    state,
+    receipt: state === 'steered' ? { turnId: 'B1', requestId: 'B4', status: 'received' } : undefined,
+  }));
+  const rows = visibleEdges([
+    { id: 'A', turns: [turn('A1')] },
+    { id: 'B', turns: [turn('B1'), turn('B5', 'A1')], queue },
+  ]);
+  assert.deepEqual(
+    rows.map((e) => e.state),
+    ['submitted', 'pending', 'withdrawn', 'steered'],
+  );
+  assert.equal(rows[3].to, 1);
 });

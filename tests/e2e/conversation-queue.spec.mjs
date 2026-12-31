@@ -43,6 +43,16 @@ test('演示忙时逐条排队，重开后只继续未撤回的要求', async ({
     await button('恢复队列').click();
     await expect(page.getByLabel('对话记录')).toContainText('甲改');
     await expect(page.getByLabel('对话记录')).not.toContainText('乙');
+    await draft.fill('测试断线');
+    await button('加入队列').click();
+    await button('编辑').first().click();
+    const editor = page.getByLabel('编辑待发要求');
+    await editor.fill('断线保留');
+    await page.route('**/api/conversations', route=>route.abort());
+    await button('保存修改').click();
+    await expect(page.getByText(/请复制保留输入/)).toBeVisible();
+    await expect(editor).toHaveValue('断线保留');
+    await expect(editor).toBeEnabled();
   } finally {
     await app.stop();
     rmSync(dir, { recursive: true, force: true });
