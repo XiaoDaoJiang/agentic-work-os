@@ -32,9 +32,11 @@ test('同名对话在重启后保留各项目的要求和草稿，未授权不�
     for (const project of ['账本', '客户端']) {
       await page.getByRole('button', { name: project + ' · 发布评审', exact: true }).click();
       await expect(draft).toHaveValue(project + '草稿');
-      await expect(page.getByText(project + '的上线条件', { exact: true })).toBeVisible();
-      await expect(page.getByText(/的上线条件$/)).toHaveCount(1);
-      await expect(page.getByText(/未执行/).first()).toBeVisible();
+      await expect(
+        page.getByLabel('对话记录').getByText(project + '的上线条件', { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByLabel('对话记录').getByText(/的上线条件$/)).toHaveCount(1);
+      await expect(page.getByLabel('对话记录').getByText(/未执行/).first()).toBeVisible();
     }
     expect([...new Set(writes)]).toEqual(['/api/conversations']);
   } finally {

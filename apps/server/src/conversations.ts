@@ -112,9 +112,10 @@ export class Conversations {
       this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
       return chat;
     }
-    if (action === 'move' && typeof id === 'string') {
+    if ((action === 'move' || action === 'archive' || action === 'restore') && typeof id === 'string') {
       const chat = this.get(id);
-      this.place(chat, parentId);
+      if (action === 'move') this.place(chat, parentId);
+      else chat.archived = action === 'archive';
       this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
       return chat;
     }

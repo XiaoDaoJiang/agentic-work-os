@@ -308,7 +308,7 @@ export function ConversationWorkspace({
           setChats((items) =>
             created
               ? [saved, ...items!]
-              : items!.map((item) => (item.id === saved.id ? { ...item, parentId: saved.parentId } : item)),
+              : items!.map((item) => (item.id === saved.id ? { ...item, parentId: saved.parentId, archived: saved.archived } : item)),
           );
           if (created) open(saved.id);
         }}
@@ -407,7 +407,7 @@ export function ConversationWorkspace({
                 update={(saved) =>
                   setChats((items) =>
                     items!.map((item) =>
-                      item.id === saved.id ? { ...saved, parentId: item.parentId } : item,
+                      item.id === saved.id ? { ...saved, parentId: item.parentId, archived: item.archived } : item,
                     ),
                   )
                 }
