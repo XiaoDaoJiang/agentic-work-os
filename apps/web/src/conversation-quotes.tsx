@@ -67,19 +67,33 @@ export function Reply({ turn, round, save, disabled }: Controls & { turn: Turn; 
   );
 }
 
-export function QuoteCards({ chat, save, disabled }: Controls & { chat: Conversation }) {
-  return chat.draftQuotes?.map((quote) => {
+export function QuoteCards({
+  chat,
+  save,
+  disabled,
+  submitted,
+}: Controls & { chat: Conversation; submitted?: Turn }) {
+  return (submitted ? submitted.quotes : chat.draftQuotes)?.map((quote) => {
     const index = chat.turns.findIndex((turn) => turn.id === quote.turnId);
-    const valid = chat.turns[index]?.reply.slice(quote.start, quote.end) === quote.excerpt;
+    const valid =
+      (quote.sourceStatus === 'current' || quote.sourceStatus === 'updated') &&
+      chat.turns[index]?.reply.slice(quote.start, quote.end) === quote.excerpt;
     return (
-      <div key={quote.id} role="group" aria-label="草稿引用">
-        <details>
+      <div key={quote.id} role="group" aria-label={submitted ? '已提交引用' : '草稿引用'}>
+        <details id={'quote-' + quote.id}>
           <summary>
             {valid
               ? `${chat.project || '未归入项目'} · ${chat.title} · 第 ${index + 1} 轮 · ${quote.scope === 'selection' ? '选段' : '整条回复'} · ${quote.excerpt.slice(0, 32)}`
-              : '无法核对原文'}
+              : quote.sourceStatus === 'legacy'
+                ? '旧版缺少来源锚点'
+                : '无法核对原文'}
           </summary>
-          {valid && <p>{quote.excerpt}</p>}
+          {submitted && (
+            <small>
+              当时摘录 · 由你选择 · 版本 {quote.version?.slice(0, 10)} · 范围 [{quote.start}, {quote.end})
+            </small>
+          )}
+          {(submitted || valid) && <p>{quote.excerpt}</p>}
         </details>
         <button
           disabled={!valid}
@@ -91,9 +105,14 @@ export function QuoteCards({ chat, save, disabled }: Controls & { chat: Conversa
         >
           定位原文
         </button>
-        <button disabled={disabled} onClick={() => save({ action: 'removeQuote', quoteId: quote.id })}>
-          移除
-        </button>
+        {quote.sourceStatus === 'updated' && <small>原件已更新，沿用原选择</small>}
+        {submitted ? (
+          <small>演示未提供给助手 · 无收到或采用凭据</small>
+        ) : (
+          <button disabled={disabled} onClick={() => save({ action: 'removeQuote', quoteId: quote.id })}>
+            移除
+          </button>
+        )}
       </div>
     );
   });
