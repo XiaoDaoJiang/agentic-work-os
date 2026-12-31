@@ -9,12 +9,14 @@ export function ConversationList({
   id,
   open,
   beside,
+  onDelete,
   onChange,
 }: {
   chats: Conversation[];
   id: string;
   open: (key: string) => void;
   beside?: (key: string) => void;
+  onDelete: (key: string) => void;
   onChange: (chat: Conversation, created: boolean) => void;
 }) {
   const [archived, showArchived] = useState(false);
@@ -119,6 +121,27 @@ export function ConversationList({
             >
               {archived ? '恢复' : '归档'}
             </button>
+            {archived && (
+              <button
+                disabled={busy}
+                aria-label={'删除会话 ' + label(chat)}
+                onClick={() => {
+                  if (!window.confirm(
+                    '删除「' + label(chat) + '」？会话内容不可恢复。\n' +
+                    '将删除正文、草稿、预览和本会话持有的引用摘录，仅保留已删除的会话编号。\n' +
+                    '其他会话保留引用记录和独立摘录。子会话转为主会话。底层 Codex 会话不变，外部副本无法收回。',
+                  )) return;
+                  void run(async () => {
+                    const { deleted } = await post<{ deleted: string }>('/api/conversations', {
+                      action: 'delete', id: chat.id, revision: chat.revision,
+                    });
+                    onDelete(deleted);
+                  });
+                }}
+              >
+                删除会话
+              </button>
+            )}
             {count > 0 && (
               <button
                 disabled={!!term}

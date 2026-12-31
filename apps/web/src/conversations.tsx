@@ -1,3 +1,4 @@
+import { forgetSource } from '../../server/src/conversation-delete';
 import { CompareResults, useRevision } from './conversation-revise';
 import { useBranch } from './conversation-branch';
 import { ConversationQueue, type QueueAction } from './conversation-queue';
@@ -314,6 +315,13 @@ export function ConversationWorkspace({
   return (
     <div className="conversation-workspace">
       <ConversationList
+        onDelete={(key) => {
+          setChats((items) => items!.filter((item) => item.id !== key).map((item) => {
+            const next = structuredClone(item);
+            return forgetSource(next, key) ? next : item;
+          }));
+          tabs.remove(key);
+        }}
         onChange={(saved, created) => {
           setChats((items) =>
             created
