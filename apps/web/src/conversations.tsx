@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
 import { json, post } from './studio-request';
 import './conversations.css';
+import { QuoteCards, Reply, type QuoteAction } from './conversation-quotes';
 
 const endpoint = '/api/conversations';
 const label = (chat: Conversation) => (chat.project || '未归入项目') + ' · ' + chat.title;
@@ -43,11 +44,16 @@ export function ConversationPane({
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const last = useRef(Promise.resolve(chat));
-  function save(action: 'draft' | 'submit', value: string) {
+  function save(action: 'draft' | 'submit' | QuoteAction, value = text) {
     setPending(true);
     if (action === 'submit') setBusy(true);
     const request = last.current.then(({ id, revision }) =>
-      post<Conversation>(endpoint, { action, id, revision, text: value }),
+      post<Conversation>(endpoint, {
+        ...(typeof action === 'string' ? { action } : action),
+        id,
+        revision,
+        text: value,
+      }),
     );
     last.current = request;
     request
@@ -72,9 +78,10 @@ export function ConversationPane({
         <article key={turn.id}>
           <small>第 {index + 1} 轮</small>
           <p>{turn.text}</p>
-          <p>{turn.reply}</p>
+          <Reply turn={turn} round={index + 1} save={save} disabled={busy || !!error} />
         </article>
       ))}
+      <QuoteCards chat={chat} save={save} disabled={busy || !!error} />
       <textarea
         aria-label="对话要求"
         rows={4}
@@ -87,10 +94,11 @@ export function ConversationPane({
           save('draft', event.target.value);
         }}
       />
+      {!!chat.draftQuotes?.length && <p>引用仅保存在草稿中。移除引用后可提交演示。</p>}
       <p>仅保存在本机。访问目录、写文件或执行前需另行授权。</p>
       <button
         className="nav-item"
-        disabled={busy || !!error || !text.trim()}
+        disabled={busy || !!error || !text.trim() || !!chat.draftQuotes?.length}
         onClick={() => save('submit', text)}
       >
         提交演示
@@ -98,7 +106,9 @@ export function ConversationPane({
       {error ? (
         <p role="alert">{error}</p>
       ) : (
-        <small role="status">{pending ? '保存中…' : chat.draft ? '草稿已保存' : ''}</small>
+        <small role="status">
+          {pending ? '保存中…' : chat.draft || chat.draftQuotes?.length ? '草稿已保存' : ''}
+        </small>
       )}
     </section>
   );
