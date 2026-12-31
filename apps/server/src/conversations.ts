@@ -46,8 +46,36 @@ export class Conversations {
     const chat = this.get(id);
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'draft') chat.draft = text;
-    else if (action === 'submit' && text.trim()) {
+    if (action === 'quote') {
+      const { turnId, start, end, scope } = input as Record<string, unknown>;
+      const turn = chat.turns.find((item) => item.id === turnId);
+      if (
+        !turn ||
+        (scope !== 'reply' && scope !== 'selection') ||
+        (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
+        typeof start !== 'number' ||
+        typeof end !== 'number' ||
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        start >= end ||
+        end > turn.reply.length
+      )
+        invalid();
+      (chat.draftQuotes ??= []).push({
+        id: randomUUID(),
+        turnId: turn.id,
+        start,
+        end,
+        scope,
+        excerpt: turn.reply.slice(start, end),
+      });
+    } else if (action === 'removeQuote') {
+      const { quoteId } = input as Record<string, unknown>;
+      if (!chat.draftQuotes?.some((item) => item.id === quoteId)) invalid();
+      chat.draftQuotes = chat.draftQuotes.filter((item) => item.id !== quoteId);
+    } else if (action === 'draft') chat.draft = text;
+    else if (action === 'submit' && text.trim() && !chat.draftQuotes?.length) {
       if (!chat.turns.length) chat.title = Array.from(text.trim().split('\n')[0]!).slice(0, 32).join('');
       chat.turns.push({ id: randomUUID(), text, reply: '演示 · 已记下要求，未读取目录、未执行、未发送。' });
       chat.draft = '';
