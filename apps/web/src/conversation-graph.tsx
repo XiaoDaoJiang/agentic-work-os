@@ -2,7 +2,7 @@ import React from 'react';
 import { json } from './studio-request';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
 
-import type { Routing } from './conversation-quotes';
+import { type Routing, matchesQuote, locateQuote, scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
 export function visibleEdges(chats: Conversation[]) {
@@ -19,7 +19,7 @@ export function visibleEdges(chats: Conversation[]) {
         )
           return [];
         const i = source.turns.findIndex((item) => item.id === quote.turnId);
-        if (i < 0 || source.turns[i]?.reply.slice(quote.start, quote.end) !== quote.excerpt) return [];
+        if (i < 0 || !matchesQuote(source.turns[i], quote)) return [];
         return [{ quote, source, target, from: i + 1, to: index + 1 }];
       }),
     ),
@@ -54,9 +54,7 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
       target: source ? saved.sourceId! : saved.targetId,
       locate: () => {
         if (source) {
-          const reply = document.getElementById('reply-' + quote.turnId) as HTMLTextAreaElement;
-          reply.focus();
-          reply.setSelectionRange(quote.start, quote.end);
+          locateQuote(quote);
         } else {
           const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
           details.open = true;
@@ -81,6 +79,9 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
                 </summary>
                 <p>{turn.text}</p>
                 <p>{turn.interrupted ? '中断，未生成回复' : turn.reply || '暂无回复'}</p>
+                {turn.additionalReplies?.map((reply, i) => (
+                  <p key={i}>{reply}</p>
+                ))}
                 {turn.previews?.map((item) => (
                   <small key={item.id}>{item.name} </small>
                 ))}
@@ -90,8 +91,12 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
             {edges.map(({ quote, from, to, source, target }) => (
               <details key={quote.id}>
                 <summary>
-                  第 {from} 轮 → 第 {to} 轮 · {quote.scope === 'selection' ? '选段' : '整条回复'} [
-                  {quote.start}, {quote.end})
+                  第 {from} 轮 → 第 {to} 轮 · {scopeName[quote.scope]}{' '}
+                  {quote.scope !== 'conversation' && (
+                    <>
+                      [{quote.start}, {quote.end})
+                    </>
+                  )}
                 </summary>
                 {source.id !== target.id && (
                   <small>

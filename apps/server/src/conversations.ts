@@ -106,54 +106,59 @@ export class Conversations {
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
     if (action === 'queryQuote' || action === 'revokeQuery') {
-      const { quoteId, turnId } = input as Record<string,unknown>;
-      const target = chat.turns.find(t => t.quotes?.some(q => q.id === quoteId));
-      const entry = target?.quotes?.find(q => q.id === quoteId);
+      const { quoteId, turnId } = input as Record<string, unknown>;
+      const target = chat.turns.find((t) => t.quotes?.some((q) => q.id === quoteId));
+      const entry = target?.quotes?.find((q) => q.id === quoteId);
       if (!target?.quotes || !entry?.sourceId || entry.scope !== 'conversation') invalid();
       if (action === 'revokeQuery') entry.revoked = true;
       else {
         const source = this.raw(entry.sourceId);
-        const turn = source?.turns.find(t => t.id === turnId);
-        if (!turn || checkQuote(entry,source) !== 'current')
-          throw new ApiError(409,'QUERY_UNAVAILABLE','查询入口已撤销或来源不可用。');
-        target.quotes.push({...wholeQuote(entry.sourceId,turn,'round'),entryId:entry.id,targetId:id,targetTurnId:target.id});
+        const turn = source?.turns.find((t) => t.id === turnId);
+        if (!turn || turn.interrupted || checkQuote(entry, source) !== 'current')
+          throw new ApiError(409, 'QUERY_UNAVAILABLE', '查询入口已撤销或来源不可用。');
+        target.quotes.push({
+          ...wholeQuote(entry.sourceId, turn, 'round'),
+          entryId: entry.id,
+          targetId: id,
+          targetTurnId: target.id,
+        });
       }
     } else if (action === 'quote') {
       const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
       if (typeof sourceId !== 'string') invalid();
       const source = sourceId === id ? chat : this.raw(sourceId);
       const turn = source?.turns.find((item) => item.id === turnId);
-      if (turn && (scope === 'round' || scope === 'conversation')) {
-        const quote = wholeQuote(sourceId,turn,scope);
+      if (turn && !turn.interrupted && (scope === 'round' || scope === 'conversation')) {
+        const quote = wholeQuote(sourceId, turn, scope);
         if (quote.excerpt !== excerpt) invalid();
         (chat.draftQuotes ??= []).push(quote);
       } else {
-      if (
-        !turn ||
-        (scope !== 'reply' && scope !== 'selection') ||
-        (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
-        typeof start !== 'number' ||
-        typeof end !== 'number' ||
-        !Number.isInteger(start) ||
-        !Number.isInteger(end) ||
-        start < 0 ||
-        start >= end ||
-        end > turn.reply.length
-      )
-        invalid();
-      if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
-      (chat.draftQuotes ??= []).push({
-        id: randomUUID(),
-        turnId: turn.id,
-        sourceId,
-        version: version(turn.reply),
-        selectedBy: 'user',
-        sourceStatus: 'current',
-        start,
-        end,
-        scope,
-        excerpt: turn.reply.slice(start, end),
-      });
+        if (
+          !turn ||
+          (scope !== 'reply' && scope !== 'selection') ||
+          (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
+          typeof start !== 'number' ||
+          typeof end !== 'number' ||
+          !Number.isInteger(start) ||
+          !Number.isInteger(end) ||
+          start < 0 ||
+          start >= end ||
+          end > turn.reply.length
+        )
+          invalid();
+        if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
+        (chat.draftQuotes ??= []).push({
+          id: randomUUID(),
+          turnId: turn.id,
+          sourceId,
+          version: version(turn.reply),
+          selectedBy: 'user',
+          sourceStatus: 'current',
+          start,
+          end,
+          scope,
+          excerpt: turn.reply.slice(start, end),
+        });
       }
     } else if (action === 'removeQuote') {
       const { quoteId } = input as Record<string, unknown>;
@@ -229,6 +234,7 @@ export class Conversations {
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,
+        additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
         interrupted: demo === 'interrupted' || undefined,
         reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
       });
