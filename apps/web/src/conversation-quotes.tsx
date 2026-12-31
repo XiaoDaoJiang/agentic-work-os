@@ -1,3 +1,4 @@
+import { canStart } from '../../server/src/work-contract';
 import React, { useRef, useState } from 'react';
 import { matchesQuote } from '../../server/src/conversation-edges';
 import { roundText } from '../../server/src/conversation-round';
@@ -221,12 +222,13 @@ export function Reply({
 }
 
 export function QuoteCards({
+  start,
   chat,
   save,
   disabled,
   submitted,
   routing,
-}: Controls & { chat: Conversation; routing: Routing; submitted?: Turn }) {
+}: Controls & { chat: Conversation; routing: Routing; start?: (id: string) => void; submitted?: Turn }) {
   return (submitted ? submitted.quotes : chat.draftQuotes)?.map((quote) => {
     if (quote.sourceStatus === 'erased')
       return (
@@ -241,6 +243,11 @@ export function QuoteCards({
       matchesQuote(source?.turns[index], quote);
     return (
       <div key={quote.id} role="group" aria-label={submitted ? '已提交引用' : '草稿引用'}>
+        {start && valid && canStart(chat, quote) && (
+          <button disabled={disabled || !!chat.runState} onClick={() => start(quote.id)}>
+            以这版为起点
+          </button>
+        )}
         <details id={'quote-' + quote.id}>
           <summary>
             {quote.revoked
