@@ -89,7 +89,12 @@ const newRouting = `    if (["item/tool/requestUserInput", "item/commandExecutio
 ${oldRouting}`;
 const oldEmptyReply = '        await sendResult({ answers: {} });';
 const newEmptyReply = '        if (!handlers.onToolRequestUserInput) await sendError(-32601, "Question handler unavailable");';
-const patches = [[original, replacement], [oldClose, newClose], [oldPool, newPool], [oldStart, newStart],
+// The SDK stream filters child threads and closes on turn completion. Observe validated notices until EOF.
+const oldNotice = '      this.emit("notification", data.method, data.params ?? {});';
+const newNotice = `      if (["item/started", "item/completed"].includes(data.method) && data.params?.item?.type === "collabAgentToolCall")
+        process.emit("awos:collaboration", data.params);
+${oldNotice}`;
+const patches = [[oldNotice, newNotice], [original, replacement], [oldClose, newClose], [oldPool, newPool], [oldStart, newStart],
   [oldBinding, newBinding], [oldRouting, newRouting], [oldEmptyReply, newEmptyReply]];
 const source = readFileSync(file, 'utf8');
 const pristine = patches.reduce((value, [before, after]) => value.replace(after, before), source);

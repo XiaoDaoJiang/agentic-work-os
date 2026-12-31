@@ -1,3 +1,4 @@
+import { NativeActivity } from './native-activity.js';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -23,6 +24,12 @@ async function main() {
   const abort=new AbortController();
   const rejectProtocol = () => { protocolWarning = true; process.exitCode = 1; abort.abort(); };
   const questions=await codexQuestions(input.interactionId,abort);
+  // This process owns exactly one stateless app-server instance.
+  const activity = new NativeActivity();
+  const publish = (assistant: unknown) => process.stdout.write(JSON.stringify({ type:'assistant', assistant }) + '\n');
+  process.on('awos:collaboration', ({ threadId, turnId, item }) => {
+    activity.observe({ ...item, type:'collaboration', thread:threadId, turn:turnId }, publish);
+  });
   const provider = createCodexAppServer({ defaultSettings: {
     codexPath: input.executable, cwd: input.cwd, threadMode: 'stateless',
     approvalPolicy: 'never', sandboxPolicy: 'workspace-write', autoApprove: false,
@@ -54,7 +61,9 @@ async function main() {
           const turn = event.params?.turn;
           if (receivedHash && event.method === 'turn/started' && event.params?.threadId && turn?.id)
             questions.received(receivedHash);
-          await emit({ type: event.method.replace('/', '.'), thread_id: event.params?.threadId, turn_id: turn?.id, status: turn?.status });
+          const notice = { type: event.method.replace('/', '.'), thread_id: event.params?.threadId, turn_id: turn?.id, status: turn?.status };
+          activity.observe(notice, publish);
+          await emit(notice);
           if (event.method === 'turn/completed') completed = turn?.status === 'completed';
         }
       } else if (['text-delta', 'reasoning-delta', 'tool-call', 'tool-result', 'tool-error'].includes(part.type)) await emit(part);

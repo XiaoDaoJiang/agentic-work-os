@@ -115,6 +115,7 @@ test('only observable progress is shown, failures stop before any review step', 
 });
 
 for (const [model, text] of [
+  ['children', 'hello'],
   ['success', 'hello'],
   ['work-result', '给你的最终回答。'],
 ]) {
@@ -130,6 +131,19 @@ for (const [model, text] of [
       timeout: 15000,
     });
     assert.equal(result.status, 0);
+    if (model === 'children') {
+      const rpc = readFileSync(join(cwd, 'rpc.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(rpc.filter(row => row.method === 'turn/start').length, 1);
+      assert.doesNotMatch(result.stdout, /错误归属|不可归属|不可展示的委派内容/);
+      const steps = workProgress({state:'completed'}, [output(result.stdout)], 'Codex');
+      assert.deepEqual(steps[0].assistants, [
+        { id:'one', parent:null, status:'处理中' },
+        { id:'two', parent:null, status:'已完成', result:'已核对' },
+        { id:'three', parent:'one', status:'已完成' },
+        { id:'four', parent:'three', status:'处理中' },
+        { id:'five', parent:'four', status:'已完成', result:'迟到的核对结果' },
+      ]);
+    }
     const events = result.stdout.trim().split('\n').map(JSON.parse);
     assert.deepEqual(
       events.filter((row) => row.type === 'answer').map((row) => row.text),

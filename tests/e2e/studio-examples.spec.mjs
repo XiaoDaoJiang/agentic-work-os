@@ -385,6 +385,14 @@ test('edited sample stays editable and unavailable Codex explains how to recheck
     await expect(input).toHaveValue(sample);
     await page.getByRole('button', { name: '恢复原文' }).click();
     await expect(input).toHaveValue(sample + '加一句玩笑。');
+    await page.getByRole('button', { name: '本机 Codex', exact: true }).click();
+    const start = page.getByRole('button', {name:'开始工作'});
+    await expect(start).toBeEnabled();
+    await page.getByLabel('必须禁止原生子助手').check();
+    await expect(start).toBeDisabled();
+    await expect(page.getByText('当前执行方式无法保证该限制，不能启动。')).toBeVisible();
+    await input.press('Control+Enter');
+    await expect(input).toHaveValue(sample + '加一句玩笑。');
     expect(posts).toEqual([]);
   } finally {
     await server.close();

@@ -160,7 +160,15 @@ export interface WorkAttempt {
   finishedAt: string | null;
 }
 
+export interface NativeAssistant {
+  id: string;
+  parent: string | null;
+  status: string;
+  result?: string;
+}
+
 export interface WorkStep {
+  assistants?: NativeAssistant[];
   label: string;
   status: 'active' | 'complete' | 'error';
 }

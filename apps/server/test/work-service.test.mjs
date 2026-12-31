@@ -744,7 +744,12 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
       inspectWork(run) {
         const proof = store.getRunEvidence(run.id);
         return {
-          progress: proof.output.map((frame) => ({ label: frame.text, status: 'complete' })),
+          progress: proof.output.map((frame) => ({
+            label: frame.text, status: 'complete',
+            ...(frame.text === '完成检查 1' ? {
+              assistants: [{ id: 'one', parent: null, status: '已完成', result: '核对无误' }],
+            } : {}),
+          })),
           result: resultReadable ? output(run) : null,
           pkg: otherPackage
             ? { id: 'replacement', sha256: 'a'.repeat(64) }
@@ -816,9 +821,11 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   const first = await work.create(input);
   const id = first.work.id;
   assert.equal(first.current.state, 'ready');
+  assert.equal(first.progress[0].assistants[0].result, '核对无误');
   assert.equal('repository_path' in store.getTask(id), false);
   assert.equal('verification_draft' in store.getRun(first.current.id).input_snapshot.task, false);
   ({ work, store } = reopen({ canRun: () => true }));
+  assert.equal((await work.detail(id)).progress[0].assistants, undefined);
   assert.deepEqual((await work.detail(id)).actions, []);
   await assert.rejects(work.handoff(id, first.current.id), { code: 'WORK_ACTION_UNAVAILABLE' });
   for (const action of ['accept', 'revise']) {
@@ -849,7 +856,10 @@ test('W6 W7 W8 real review and delivery keep the same package across rejection, 
   for (const i of [1, 3]) assert.equal(projected.trace[i + 1].replyTo, projected.trace[i].id);
   assert.equal(projected.trace.at(-1).resources, 'released');
   assert.ok(!JSON.stringify(projected).includes('完成检查'));
-  assert.deepEqual(first.progress, [{ label: '完成检查 1', status: 'complete' }]);
+  assert.deepEqual(first.progress, [{
+    label: '完成检查 1', status: 'complete',
+    assistants: [{ id: 'one', parent: null, status: '已完成', result: '核对无误' }],
+  }]);
   assert.ok(!first.actions.includes('archive'));
   await assert.rejects(work.change(id, 'archive', change(first.current)), {
     code: 'WORK_ACTION_UNAVAILABLE',
@@ -1088,4 +1098,12 @@ test('W6 only the exact decided package is eligible for reading and delivery', (
   ]) {
     assert.equal(deliveryState(output, { ...run, ...mismatch }), 'missing');
   }
+});
+
+test('无法强制限制原生子助手时不启动', async t => {
+  const { work } = fixture(t, { canRun: () => true }).reopen();
+  await assert.rejects(work.create({
+    mode: 'codex', requestId: randomUUID(), instruction: '核对通知', requireNoSubagents: true,
+  }), /无法保证禁止原生子助手/);
+  assert.deepEqual(work.list().works, []);
 });
