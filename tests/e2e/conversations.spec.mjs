@@ -108,7 +108,12 @@ test('跨项目并排在窄窗、聚焦、拆合和重开时保留输入和阅�
     await right.getByText('拆为独立标签').click();
     await page.getByRole('button', { name: '切换到 客户端 · 评审' }).click();
     await expect(right).toBeHidden();
-    await page.getByRole('button', { name: '账本 · 评审', exact: true }).dragTo(left, { steps: 10 });
+    // Playwright 1.52 的 dragTo 不支持 steps，滚动目标时可能跳过 dragstart。
+    await page.getByRole('button', { name: '账本 · 评审', exact: true }).hover();
+    const target = await left.boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + 40, { steps: 10 });
+    await page.mouse.up();
     for (const width of [730, 1440]) {
       await page.setViewportSize({ width, height: 850 });
       if (width === 1440) await page.reload();

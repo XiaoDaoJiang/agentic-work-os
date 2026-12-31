@@ -67,6 +67,10 @@
   }
   .conversation-workspace nav > div {
     min-width: 145px;
+    overflow-y: auto;
+  }
+  .conversation-workspace nav > div:first-child {
+    order: 1;
   }
 }
 
