@@ -435,7 +435,17 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
 };
 
 export type Turn = { id: string; text: string; reply: string };
+export type DraftQuote = {
+  id: string;
+  turnId: string;
+  start: number;
+  end: number;
+  scope: 'selection' | 'reply';
+  excerpt: string;
+};
+
 export type Conversation = {
+  draftQuotes?: DraftQuote[];
   id: string;
   project: string;
   title: string;
