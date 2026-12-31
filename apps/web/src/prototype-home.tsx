@@ -1,4 +1,4 @@
-// PROTOTYPE · 同一个首页 /?variant=A|B|C，对话为主、并排对读或沿引用查证，哪个更顺手？
+// PROTOTYPE · 同一工作台，外层组合标签和两侧独立分栏能否兼顾查阅与输入？
 // 只在内存里模拟会话。既有工作作为会话呈现，不设置阶段或独立工作入口。
 import {
   useEffect,
@@ -12,6 +12,9 @@ import {
 import './prototype-home.css';
 
 const paths = {
+  grid: 'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z',
+  swap: 'M3 8h17l-4-4m5 12H4l4 4',
+  columns: 'M3 4h18v16H3zM9 4v16M15 4v16',
   panel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
   edit: 'M12 4H6q-3 0-3 3v11q0 3 3 3h11q3 0 3-3v-6M19 2l3 3-11 11-4 1 1-4Z',
   search: 'M17 10.5a6.9 6.9 0 1 1-13.8 0 6.9 6.9 0 1 1 13.8 0ZM15 15.4l6 6',
@@ -215,8 +218,15 @@ type Chat = {
   files: string[];
   unread: string[];
   pin?: boolean;
-  doc?: number;
-  chart?: boolean;
+  doc?: string;
+  pages: string[];
+  pins: string[];
+  view: 'chat' | 'preview' | 'graph';
+  together: boolean;
+  balance: number;
+  positions: Record<string, number>;
+  graphState?: { scale: number; pt: number[]; choice?: Ref };
+  lastExtra?: 'graph' | 'preview';
   scroll?: number;
   caret?: number;
 };
@@ -246,6 +256,12 @@ function chat(
     refs: [],
     files,
     unread: [...files],
+    pages: [],
+    pins: [],
+    view: 'chat',
+    together: false,
+    balance: 50,
+    positions: {},
   };
 }
 function examples() {
@@ -299,6 +315,18 @@ function examples() {
     'release',
   );
   release.history[0]!.refs = [{ id: ledger.id, text: ledger.history[0]!.a }];
+  const screen =
+    new URLSearchParams(location.search).get('layout') === 'four' ? Math.max(innerWidth, 1200) : innerWidth;
+  // 示例首次打开后，窗口尺寸变化不替人切换视图。
+  if (screen >= 1200) preview(home, home.files[0]!);
+  home.balance = 53;
+  if (screen >= 930) {
+    boat.view = 'graph';
+    boat.together = true;
+    boat.balance = 51;
+  }
+  release.view = 'graph';
+  release.together = true;
   return [
     home,
     boat,
@@ -315,6 +343,14 @@ function examples() {
     release,
     ledger,
   ];
+}
+function preview(c: Chat, name: string) {
+  if (!c.pages.includes(name)) c.pages.push(name);
+  c.doc = name;
+  c.unread = c.unread.filter((f) => f !== name);
+  if (c.view === 'chat') c.together = true;
+  c.view = 'preview';
+  c.lastExtra = 'preview';
 }
 const variants = ['A', 'B', 'C'] as const;
 type V = (typeof variants)[number];
@@ -351,7 +387,7 @@ function PrototypeSwitcher({ mode, change }: { mode: V; change: (v: V) => void }
         ) : (
           <>
             <small>原型</small>
-            {mode} · {{ A: '单会话', B: '双栏对读', C: '工作图' }[mode]}
+            {mode} · {{ A: '单会话', B: '双会话', C: '对话与图' }[mode]}
           </>
         )}
       </button>
@@ -361,7 +397,7 @@ function PrototypeSwitcher({ mode, change }: { mode: V; change: (v: V) => void }
 }
 type Menu = { x: number; y: number; items: [string, () => void, Icon?][]; title?: string };
 type Pop = { id: string; other?: string; text: string; x: number; y: number };
-function Divider({ value, resize }: { value: number; resize: (v: number) => void }) {
+function Divider({ value, resize, label }: { value: number; resize: (v: number) => void; label: string }) {
   function step(v: number) {
     resize(Math.max(31, Math.min(69, v)));
   }
@@ -371,12 +407,15 @@ function Divider({ value, resize }: { value: number; resize: (v: number) => void
       tabIndex={0}
       role="separator"
       aria-orientation="vertical"
-      aria-label="左右分栏比例"
+      aria-label={label}
       aria-valuenow={Math.round(value)}
       aria-valuemin={31}
       aria-valuemax={69}
       onKeyDown={(e) => {
-        if (e.key.startsWith('Arrow')) step(value + (e.key === 'ArrowLeft' ? -3 : 3));
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          step(value + (e.key === 'ArrowLeft' ? -3 : 3));
+        }
       }}
       onDoubleClick={() => resize(50)}
       onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
@@ -400,9 +439,21 @@ function Graph({
   open: (id: string) => void;
   inspect: (r: Ref) => void;
 }) {
-  const [scale, zoom] = useState(1),
-    [pt, move] = useState([0, 0]),
-    [choice, pick] = useState<Ref>();
+  const [scale, zoom] = useState(root.graphState?.scale ?? 1),
+    [pt, move] = useState(root.graphState?.pt ?? [0, 0]),
+    [choice, pick] = useState<Ref | undefined>(root.graphState?.choice);
+  useLayoutEffect(() => {
+    root.graphState = { scale, pt, choice };
+  }, [root, scale, pt, choice]);
+  const [mapWidth, setWidth] = useState(600);
+  const compact = mapWidth < 500,
+    mini = mapWidth < 240;
+  const graphElement = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const obs = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    obs.observe(graphElement.current!);
+    return () => obs.disconnect();
+  }, []);
   const edges = list.flatMap((t) =>
     t.history.flatMap((m) => (m.refs || []).filter((r) => r.id !== t.id).map((r) => ({ ...r, to: t.id }))),
   );
@@ -425,18 +476,23 @@ function Graph({
   const points = nodes.map((c) => {
     const l = levels.get(c.id)!;
     const row = nodes.filter((a) => levels.get(a.id) === l);
-    return { c, x: 360 + (row.indexOf(c) - (row.length - 1) / 2) * 305, y: 235 + (l - (lo + hi) / 2) * 158 };
+    return {
+      c,
+      x: 360 + (row.indexOf(c) - (row.length - 1) / 2) * (mini ? 140 : compact ? 178 : 305),
+      y: 235 + (l - (lo + hi) / 2) * (compact ? 205 : 158),
+    };
   });
   const maxRow = Math.max(...points.map((p) => Math.abs(p.x - 360)));
-  const w = Math.max(720, 2 * maxRow + 295),
-    h = Math.max(480, 160 * (hi - lo + 1));
+  const w = compact ? Math.max(210, 2 * maxRow + (mini ? 153 : 200)) : Math.max(720, 2 * maxRow + 295),
+    h = Math.max(460, (compact ? 205 : 160) * (hi - lo + 1));
+  const card = mini ? 128 : compact ? 163 : 240;
   const sel = edges.find(
     (e) =>
       e === choice ||
       (choice && choice.id === e.id && choice.text === e.text && e.to === (choice as typeof e).to),
   );
   return (
-    <div className="ph-graph">
+    <div className="ph-graph" ref={graphElement}>
       <div className="ph-canvas-head">
         <b>工作图</b>
         <span>
@@ -524,7 +580,7 @@ function Graph({
           {points.map(({ c, x, y }) => (
             <g
               key={c.id}
-              transform={'translate(' + (x - 120) + ' ' + (y - 40) + ')'}
+              transform={'translate(' + (x - card / 2) + ' ' + (y - 40) + ')'}
               role="button"
               aria-label={c.name}
               tabIndex={0}
@@ -535,19 +591,31 @@ function Graph({
               className="ph-node"
             >
               <rect
-                width="240"
+                width={card}
                 height="80"
                 rx="15"
                 fill={root === c ? 'var(--tint)' : 'var(--paper)'}
                 stroke={c === root ? 'var(--blue)' : 'var(--line)'}
                 strokeWidth="2"
               />
-              <text x="16" y="31" fontWeight="600" fontSize="18" fill="var(--ink)">
-                {c.name.slice(0, 11)}
+              <text
+                x={mini ? 10 : 16}
+                y={mini ? 47 : 31}
+                fontWeight="600"
+                fontSize={mini ? 19 : 18}
+                fill="var(--ink)"
+              >
+                {c.name.slice(0, mini ? 5 : compact ? 7 : 11)}
               </text>
-              <text x="16" y="58" fontSize="14" fill="var(--muted)">
-                {c.history.at(-1)?.a.slice(0, 14) || '尚无回复'}
-                {(c.history.at(-1)?.a.length || 0) > 14 ? '…' : ''}
+              <text
+                style={{ display: mini ? 'none' : undefined }}
+                x="16"
+                y="58"
+                fontSize="14"
+                fill="var(--muted)"
+              >
+                {c.history.at(-1)?.a.slice(0, compact ? 8 : 14) || '尚无回复'}
+                {(c.history.at(-1)?.a.length || 0) > (compact ? 8 : 14) ? '…' : ''}
               </text>
             </g>
           ))}
@@ -584,17 +652,36 @@ function Graph({
   );
 }
 
-type Tab = { left: string; right?: string };
+type Tab = { left: string; right?: string; ratio?: number; last?: string };
+const starters: Record<V, string> = { A: 'book', B: 'trip', C: 'release' };
+function without(tabs: Tab[], id: string): Tab[] {
+  return tabs.flatMap((t) =>
+    t.left === id ? (t.right ? [{ left: t.right }] : []) : t.right === id ? [{ left: t.left }] : [t],
+  );
+}
 const pair = (tab: Tab) => [tab.left, tab.right].filter(Boolean) as string[];
 export function PrototypeHome({ projects }: { projects: string[] }) {
-  const [mode, setMode] = useState<V>(
-    () => variants.find((v) => v === new URLSearchParams(location.search).get('variant')) || 'A',
-  );
+  const variant = new URLSearchParams(location.search).get('variant');
+  const initial = variants.find((v) => v === variant) ?? 'B';
+  const [mode, setMode] = useState<V>(initial);
   const [data, setData] = useState(examples);
-  const [tabs, setTabs] = useState<Tab[]>([{ left: 'trip' }]),
-    [at, index] = useState(0);
+  const [tabs, setTabs] = useState<Tab[]>([
+      {
+        left: 'trip',
+        right: 'boat',
+        ratio:
+          innerWidth >= 930 &&
+          innerWidth < 1200 &&
+          new URLSearchParams(location.search).get('layout') !== 'four'
+            ? 41
+            : 50,
+      },
+      { left: 'book' },
+      { left: 'release' },
+    ]),
+    [at, index] = useState(initial === 'B' ? 0 : initial === 'A' ? 1 : 2);
   const [focus, focusOn] = useState(''),
-    [rail, sidebar] = useState(mode === 'A' && innerWidth >= 920);
+    [rail, sidebar] = useState(innerWidth >= 1420 || (initial !== 'B' && innerWidth >= 920));
   const [small, narrow] = useState(innerWidth < 920),
     [dark, theme] = useState(false);
   const [closed, toggle] = useState([club, dev]),
@@ -603,21 +690,19 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
     [selection, select] = useState<Pop>(),
     [find, search] = useState(false),
     [term, filter] = useState('');
-  const [ratio, resize] = useState(mode === 'C' ? 55 : 50),
-    [hint, tell] = useState('');
+  const [hint, tell] = useState('');
   const [highlight, locate] = useState<Ref>();
-  const [canvas, showMap] = useState(mode === 'C');
-
+  const [drop, showDrop] = useState('');
+  const [drag, dragging] = useState('');
+  const [dragTab, setDragTab] = useState<number>();
   const btn = useRef<HTMLElement | null>(null),
     time = useRef(0);
   const lookup = (id: string) => data.find((d) => d.id === id)!;
-  const tab = tabs[at]!,
-    first = lookup(tab.left);
-  const buddy = (id: string) =>
-    data.find((c) => !c.archived && c.id !== id && c.project === lookup(id).project) ||
-    data.find((c) => c.id !== id && !c.archived);
-  const beside = canvas ? undefined : tab.right || (mode === 'B' ? buddy(first.id)?.id : undefined);
-  const shown = focus ? [focus] : canvas ? [first.id] : [first.id, ...(beside ? [beside] : [])];
+  const tab = tabs[at],
+    first = tab ? lookup(tab.left) : undefined;
+  const beside = tab?.right;
+  const shown = focus ? [focus] : tab ? pair(tab) : [];
+  const four = !!first && !!beside && first.together && lookup(beside).together;
   const current = [...new Set([...data.map((c) => c.project), ...projects])];
   const refresh = () => {
     setData([...data]);
@@ -644,66 +729,106 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
     u.searchParams.set('variant', v);
     history.replaceState(null, '', u);
     setMode(v);
-    if (v === 'A' && tab.right) setTabs(tabs.map((t, i) => (i === at ? { left: t.left } : t)));
-    focusOn('');
-    showMap(v === 'C');
-    resize(v === 'C' ? 55 : 50);
-    sidebar(v === 'A' && !small);
-    popup(undefined);
-    select(undefined);
-    search(false);
-    locate(undefined);
+    const target = lookup(starters[v]);
+    target.archived = false;
+    open(target.id);
   }
-  function choose(i: number) {
+  function restoreInput(id?: string) {
+    if (!id) return;
+    requestAnimationFrame(() => {
+      const field = document.getElementById('write-' + id) as HTMLTextAreaElement | null;
+      if (!field) return;
+      const pos = lookup(id).caret ?? field.value.length;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(pos, pos);
+    });
+  }
+  function choose(i: number, next = tabs) {
+    const t = next[i];
     index(i);
     focusOn('');
-    showMap(mode === 'C' && !tabs[i]?.right);
-    if (small) sidebar(false);
-    locate(undefined);
     select(undefined);
+    locate(undefined);
+    if (small) sidebar(false);
+    if (t) {
+      const names = pair(t);
+      toggle((old) =>
+        old.filter((k) => !names.some((id) => lookup(id)?.project === k || lookup(id)?.parent === k)),
+      );
+      const v = variants.find((key) => names.includes(starters[key]));
+      if (v) setMode(v);
+      restoreInput(t.last);
+    }
+  }
+  useLayoutEffect(() => {
+    document.querySelector('.ph-tabs .is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [at, tabs.length, beside]);
+  function combine(id: string, left = false) {
+    if (!tab || tab.right || tab.left === id || !lookup(id) || lookup(id).archived) return;
+    const next = without(tabs, id);
+    const i = next.findIndex((t) => t.left === tab.left);
+    next[i] = left ? { left: id, right: tab.left } : { left: tab.left, right: id };
+    setTabs(next);
+    choose(i, next);
   }
   function open(id: string, side = false) {
     const exists = tabs.findIndex((t) => pair(t).includes(id));
-    if (side && id !== first.id) {
-      const group = { left: first.id, right: id };
-      setTabs(tabs.map((t, i) => (i === at ? group : t)));
-      showMap(false);
-      focusOn('');
-      resize(50);
-    } else if (exists >= 0) {
-      choose(exists);
-    } else {
-      setTabs([...tabs, { left: id }]);
-      choose(tabs.length);
+    if (side && tab && !beside && id !== tab.left) combine(id);
+    else if (exists >= 0) choose(exists);
+    else {
+      const next = [...tabs, { left: id }];
+      setTabs(next);
+      choose(next.length - 1, next);
     }
-    if (small) sidebar(false);
     search(false);
     filter('');
     archives(false);
-    toggle((old) => old.filter((v) => v !== lookup(id)?.project));
   }
   function closeTab(i: number) {
     const next = tabs.filter((_, j) => i !== j);
-    if (!next.length) {
-      const n = chat(crypto.randomUUID(), first.project, '新对话');
-      setData([...data, n]);
-      next.push({ left: n.id });
+    setTabs(next);
+    if (at === i) choose(Math.max(0, Math.min(i, next.length - 1)), next);
+    else if (i < at) index(at - 1);
+  }
+  function detach(id: string) {
+    if (!tab || !beside) return;
+    const keep = id === tab.left ? beside : tab.left;
+    const next = tabs.flatMap((t, i) => (i === at ? [{ left: keep }, { left: id }] : [t]));
+    setTabs(next);
+    choose(at, next);
+  }
+  function swap() {
+    if (!tab || !beside) return;
+    setTabs(
+      tabs.map((t) => (t === tab ? { ...t, left: beside, right: t.left, ratio: 100 - (t.ratio ?? 50) } : t)),
+    );
+  }
+  function arrange() {
+    if (!first || !beside) return;
+    for (const c of [first, lookup(beside)]) {
+      if (four) {
+        c.view = 'chat';
+        c.together = false;
+        continue;
+      }
+      if (c.view === 'chat') {
+        if (c.doc || c.files.length) preview(c, c.doc || c.files[0]!);
+        else c.view = 'graph';
+      }
+      c.together = true;
     }
-    setTabs(next);
-    choose(Math.min(at > i ? at - 1 : at, next.length - 1));
-  }
-  function detach() {
-    if (!beside) return;
-    const next = tabs
-      .flatMap((t, i) => (i === at ? [{ left: first.id }, { left: beside }] : [t]))
-      .filter((t, i) => i === at + 1 || t.left !== beside);
-    setTabs(next);
-    index(next.findIndex((t) => t.left === first.id));
+    if (!four && innerWidth < 1420) sidebar(false);
+    if (tab && !four) tab.ratio = 50;
     focusOn('');
-    showMap(false);
-    if (mode === 'B') change('A');
+    refresh();
   }
-  function fresh(project = first.project, parent?: string, from?: Chat) {
+  function focusPane(id: string) {
+    if (focus) {
+      focusOn('');
+      restoreInput(tab?.last);
+    } else focusOn(id);
+  }
+  function fresh(project = first?.project ?? trip, parent?: string, from?: Chat) {
     const n = chat(crypto.randomUUID(), project, from ? from.name + ' · 分支' : '新对话', '', '', parent);
     if (from) n.history = structuredClone(from.history);
     data.push(n);
@@ -713,13 +838,9 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
     requestAnimationFrame(() => document.getElementById('write-' + n.id)?.focus());
   }
   function inspect(r: Ref) {
-    if (!shown.includes(r.id)) {
-      open(r.id, !canvas && !beside);
-      if (canvas) showMap(true);
-    }
+    if (!shown.includes(r.id)) open(r.id, !beside);
     const c = lookup(r.id);
-    c.doc = undefined;
-    c.chart = false;
+    if (c.view !== 'chat') c.together = true;
     refresh();
     locate(r);
     requestAnimationFrame(() =>
@@ -734,8 +855,7 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
     c.refs.push({ id: r.id, text: r.text });
     refresh();
     select(undefined);
-    c.doc = undefined;
-    c.chart = false;
+    if (c.view !== 'chat') c.together = true;
     if (!shown.includes(id)) open(id, true);
     requestAnimationFrame(() => {
       const field = document.getElementById('write-' + id) as HTMLTextAreaElement | null;
@@ -759,7 +879,6 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
     if (file && !c.files.includes(file)) {
       c.files.unshift(file);
       c.unread.push(file);
-      if (c.doc !== undefined) c.doc++;
     }
     c.history.push({
       q,
@@ -785,11 +904,18 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
   function options(c: Chat) {
     pop(
       [
-        [
-          '在旁边打开',
-          () => (c.id === first.id ? chooser(c.id, (id) => open(id, true), '并排查看') : open(c.id, true)),
-          'split',
-        ],
+        ...(beside && shown.includes(c.id)
+          ? [['拆为独立标签', () => detach(c.id), 'detach'] as Menu['items'][number]]
+          : !beside && tab && !c.archived
+            ? [
+                [
+                  '在旁边打开',
+                  () =>
+                    c.id === tab.left ? chooser(c.id, (id) => open(id, true), '并排查看') : open(c.id, true),
+                  'split',
+                ] as Menu['items'][number],
+              ]
+            : []),
         ['新建子会话', () => fresh(c.project, c.id), 'branch'],
         [
           c.pin ? '取消置顶' : '置顶会话',
@@ -805,15 +931,9 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
             c.archived = !c.archived;
             refresh();
             if (c.archived) {
-              const next = tabs.filter((t) => !pair(t).includes(c.id));
-              const other = data.find((d) => !d.archived);
-              if (!other) {
-                const n = chat(crypto.randomUUID(), c.project, '新对话');
-                data.push(n);
-                refresh();
-              }
-              setTabs(next.length ? next : [{ left: (other || data.at(-1)!).id }]);
-              choose(0);
+              const next = without(tabs, c.id);
+              setTabs(next);
+              choose(Math.max(0, Math.min(at, next.length - 1)), next);
             }
             notify(c.archived ? '已移到归档' : '已恢复到项目');
           },
@@ -845,13 +965,17 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
           btn.current?.focus();
         } else if (find) search(false);
         else if (selection) select(undefined);
-        else if (focus) focusOn('');
+        else if (focus) focusPane(focus);
         else if (small && rail) sidebar(false);
-        else if (first.doc !== undefined || first.chart) {
-          first.doc = undefined;
-          first.chart = false;
-          refresh();
-        } else if (canvas) showMap(false);
+        else if (tab) {
+          const which = (e.target as HTMLElement).closest('.ph-pane')?.id.slice(3);
+          const c = lookup(which || tab.left);
+          if (c) {
+            c.view = 'chat';
+            c.together = false;
+            refresh();
+          }
+        }
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -876,8 +1000,9 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
         <div
           className={'ph-row' + (shown.includes(c.id) ? ' is-on' : '')}
           style={{ paddingLeft: depth * 15 + 3 }}
-          draggable
-          onDragStart={(e) => e.dataTransfer.setData('text/awos', c.id)}
+          draggable={!archive}
+          onDragStart={(e) => startDrag(e, c.id)}
+          onDragEnd={endDrag}
         >
           {kids.length && !archive ? (
             <Tool
@@ -902,6 +1027,16 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
             {c.draft && <em>草稿</em>}
             {!!kids.length && <small>{kids.length}</small>}
           </button>
+          {tab && !beside && !archive && c.id !== tab.left && (
+            <button
+              className="ph-tool ph-beside"
+              aria-label={'在旁边打开' + c.name}
+              title="在旁边打开"
+              onClick={() => open(c.id, true)}
+            >
+              <I n="split" s={15} />
+            </button>
+          )}
           <Tool icon="more" label={'管理' + c.name} click={() => options(c)} />
         </div>
         {!folded && !archive && kids.length > 0 && (
@@ -993,7 +1128,14 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
               {data
                 .filter((c) => !c.archived && ['book', 'release', 'budget'].includes(c.id))
                 .map((c) => (
-                  <button className="ph-recent" key={c.id} onClick={() => open(c.id)}>
+                  <button
+                    className="ph-recent"
+                    key={c.id}
+                    onClick={() => open(c.id)}
+                    draggable
+                    onDragStart={(e) => startDrag(e, c.id)}
+                    onDragEnd={endDrag}
+                  >
                     <I n="chat" s={15} />
                     {c.name}
                   </button>
@@ -1028,6 +1170,23 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
       </div>
     </nav>
   );
+  function startDrag(e: React.DragEvent, id: string) {
+    e.dataTransfer.setData('text/awos', id);
+    e.dataTransfer.effectAllowed = 'move';
+    dragging(id);
+  }
+  function endDrag() {
+    dragging('');
+    setDragTab(undefined);
+    showDrop('');
+  }
+  function reorder(i: number) {
+    if (dragTab === undefined || dragTab === i || !tab) return;
+    const next = tabs.slice();
+    next.splice(i, 0, ...next.splice(dragTab, 1));
+    setTabs(next);
+    index(next.indexOf(tab));
+  }
   function draw(c: Chat, other?: string) {
     return (
       <Pane
@@ -1047,24 +1206,13 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
           current,
           options,
         }}
-        graph={() => {
-          if (!beside) {
-            showMap(!canvas);
-            resize(55);
-          } else {
-            c.chart = !c.chart;
-            c.doc = undefined;
-            refresh();
-          }
-        }}
-        chart={canvas || !!c.chart}
         map={
           <Graph
             list={data}
             root={c}
             open={(id) => {
-              if (c.id === id) {
-                c.chart = false;
+              if (id === c.id) {
+                c.together = true;
                 refresh();
               } else open(id);
             }}
@@ -1087,25 +1235,14 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
                 '选择要引用的最新回复',
               )
         }
-        split={() =>
-          chooser(
-            c.id,
-            (id) => {
-              if (c.id !== first.id) open(c.id);
-              else open(id, true);
-            },
-            '在旁边打开',
-          )
-        }
-        paired={!!beside && !canvas}
-        detach={detach}
+        paired={!!beside}
+        detach={() => detach(c.id)}
         focused={focus === c.id}
-        focus={() => focusOn(focus ? '' : c.id)}
+        focus={() => focusPane(c.id)}
       />
     );
   }
-  const unit = draw(first, beside);
-  const cells = { '--ratio': ratio + '%' } as CSSProperties;
+  const cells = { '--ratio': (tab?.ratio ?? 50) + '%' } as CSSProperties;
   return (
     <div
       className={'ph ' + (dark ? 'ph-dark ' : '') + (rail ? 'wide' : 'slim')}
@@ -1116,64 +1253,130 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
       {rail && small && <button className="ph-veil" aria-label="隐藏侧栏" onClick={() => sidebar(false)} />}
       {side}
       <div
-        className="ph-stage"
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('text/awos')) e.preventDefault();
-        }}
-        onDrop={(e) => {
-          const id = e.dataTransfer.getData('text/awos');
-          if (id && id !== first.id) open(id, true);
+        className={'ph-stage' + (variant ? ' ph-study' : '')}
+        onFocusCapture={(e) => {
+          if (tab && e.target instanceof HTMLTextAreaElement) tab.last = e.target.id.slice(6);
         }}
       >
-        {(tabs.length > 1 || beside || canvas) && (
-          <header className="ph-tabs">
-            {tabs.map((t, i) => (
-              <div className={at === i ? 'is-active' : ''} key={i}>
-                <button onClick={() => choose(i)}>
-                  <I
-                    n={at === i && canvas ? 'graph' : t.right || (i === at && beside) ? 'split' : 'chat'}
-                    s={15}
-                  />
-                  <span>
-                    {lookup(t.left).name}
-                    {(t.right || (i === at && beside)) && !(at === i && canvas)
-                      ? '  /  ' + lookup(t.right || beside!).name
-                      : ''}
-                  </span>
-                </button>
-                <Tool icon="x" label="关闭标签" click={() => closeTab(i)} />
-              </div>
-            ))}
+        <header className="ph-strip">
+          <div className="ph-tabs" aria-label="会话标签">
+            {tabs.map((t, i) => {
+              const title = pair(t)
+                .map((id) => lookup(id).name)
+                .join(' ＋ ');
+              return (
+                <div
+                  className={at === i ? 'is-active' : ''}
+                  key={t.left}
+                  draggable
+                  onDragStart={(e) => {
+                    startDrag(e, t.right ? '' : t.left);
+                    setDragTab(i);
+                  }}
+                  onDragEnd={endDrag}
+                  onDragOver={(e) => {
+                    if (dragTab !== undefined) {
+                      e.preventDefault();
+                      showDrop('tab-' + i);
+                    }
+                  }}
+                  data-over={dragTab !== i && drop === 'tab-' + i}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    reorder(i);
+                    endDrag();
+                  }}
+                >
+                  <button
+                    title={title}
+                    onClick={() => choose(i)}
+                    aria-current={i === at ? 'page' : undefined}
+                  >
+                    <I n={t.right ? 'split' : 'chat'} s={15} />
+                    <span>{title}</span>
+                  </button>
+                  <Tool icon="x" label={'关闭标签 · ' + title} click={() => closeTab(i)} />
+                </div>
+              );
+            })}
             <Tool icon="plus" label="新对话" click={() => fresh()} />
-          </header>
-        )}
-        {focus ? (
-          <div className="ph-fields">{draw(lookup(focus), focus === first.id ? beside : first.id)}</div>
-        ) : canvas ? (
-          <VariantC
-            chat={unit}
-            cells={cells}
-            divider={<Divider value={ratio} resize={resize} />}
-            graph={
-              <Graph
-                key={'map-' + first.id}
-                root={first}
-                list={data}
-                open={(id) => open(id)}
-                inspect={inspect}
-              />
-            }
-          />
-        ) : beside ? (
-          <VariantB
-            left={unit}
-            right={draw(lookup(beside), first.id)}
-            cells={cells}
-            divider={<Divider value={ratio} resize={resize} />}
-          />
-        ) : (
-          <VariantA chat={unit} />
-        )}
+          </div>
+          {first && (
+            <div className="ph-arrange">
+              {beside ? (
+                <>
+                  <Tool icon="swap" label="互换左右" click={swap} />
+                  <Tool icon="grid" label={four ? '收为两栏' : '四区并看'} click={arrange}>
+                    <span>{four ? '收为两栏' : '四区并看'}</span>
+                  </Tool>
+                </>
+              ) : (
+                <Tool
+                  icon="split"
+                  label="在旁边打开"
+                  click={() => chooser(first.id, (id) => open(id, true), '选择并排会话')}
+                >
+                  <span>并排</span>
+                </Tool>
+              )}
+            </div>
+          )}
+        </header>
+        <div
+          className={'ph-desk ph-fields' + (beside && !focus ? ' duo' : '')}
+          style={cells}
+          onDragOver={(e) => {
+            if (!drag || !first || drag === first.id || beside) return;
+            e.preventDefault();
+            const r = e.currentTarget.getBoundingClientRect();
+            showDrop(e.clientX - r.x < r.width / 2 ? 'left' : 'right');
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) showDrop('');
+          }}
+          onDrop={(e) => {
+            if (!drag) return;
+            e.preventDefault();
+            combine(drag, drop === 'left');
+            endDrag();
+          }}
+        >
+          {!first ? (
+            <div className="ph-closed">
+              <Mark size={38} />
+              <h2>会话和草稿都还在</h2>
+              <button
+                onClick={() => {
+                  sidebar(true);
+                  archives(false);
+                }}
+              >
+                查看项目
+              </button>
+              <button onClick={() => fresh()}>新对话</button>
+            </div>
+          ) : (
+            <>
+              {(!focus || focus === first.id) && draw(first, beside)}
+              {beside && !focus && (
+                <Divider
+                  label="调整两条会话的宽度"
+                  value={tab!.ratio ?? 50}
+                  resize={(n) => {
+                    tab!.ratio = n;
+                    refresh();
+                  }}
+                />
+              )}
+              {beside && (!focus || focus === beside) && draw(lookup(beside), first.id)}
+            </>
+          )}
+          {(drop === 'left' || drop === 'right') && (
+            <div className={'ph-drop ' + drop}>
+              <I n="split" />在{drop === 'left' ? '左' : '右'}侧打开
+            </div>
+          )}
+        </div>
       </div>
       {find && (
         <div className="ph-dim" onMouseDown={() => search(false)}>
@@ -1254,52 +1457,10 @@ export function PrototypeHome({ projects }: { projects: string[] }) {
           {hint}
         </div>
       )}
-      <PrototypeSwitcher mode={mode} change={change} />
+      {variant && <PrototypeSwitcher mode={mode} change={change} />}
     </div>
   );
 }
-export function VariantA({ chat }: { chat: ReactNode }) {
-  return <div className="ph-fields">{chat}</div>;
-}
-export function VariantB({
-  left,
-  right,
-  cells,
-  divider,
-}: {
-  left: ReactNode;
-  right: ReactNode;
-  cells: CSSProperties;
-  divider: ReactNode;
-}) {
-  return (
-    <div className="ph-fields duo" style={cells}>
-      {left}
-      {divider}
-      {right}
-    </div>
-  );
-}
-export function VariantC({
-  graph,
-  chat,
-  cells,
-  divider,
-}: {
-  graph: ReactNode;
-  chat: ReactNode;
-  cells: CSSProperties;
-  divider: ReactNode;
-}) {
-  return (
-    <div className="ph-fields duo canvas" style={cells}>
-      {graph}
-      {divider}
-      {chat}
-    </div>
-  );
-}
-
 type Props = {
   c: Chat;
   lookup: (id: string) => Chat;
@@ -1314,12 +1475,9 @@ type Props = {
   notify: (s: string) => void;
   current: string[];
   options: (c: Chat) => void;
-  graph: () => void;
-  chart: boolean;
   map: ReactNode;
   fork: (m: Msg) => void;
   otherQuote: (r: Ref) => void;
-  split: () => void;
   paired: boolean;
   detach: () => void;
   focused: boolean;
@@ -1339,45 +1497,38 @@ function Pane({
   notify,
   current,
   options,
-  graph,
-  chart,
   map,
   fork,
   otherQuote,
-  split,
   paired,
   detach,
   focused,
   focus,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, size] = useState(800),
-    [balance, adjust] = useState(50),
-    [full, expand] = useState(false);
-  const last = c.history.at(-1),
-    empty = !last;
-  const article = c.doc !== undefined && c.files[c.doc];
-  const content = article ? (
-    <DocumentView {...{ c, refresh, full, expand, article }} />
-  ) : c.chart ? (
-    map
-  ) : null;
-  const solo = !!content && (full || width < 610);
-  useLayoutEffect(() => {
-    const node = document.getElementById('ph-' + c.id)!;
-    const observer = new ResizeObserver((entries) => size(entries[0]!.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [c]);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const empty = !c.history.length;
+  const article = c.view === 'preview' ? c.doc : undefined;
+  const solo = c.view !== 'chat' && !c.together;
+  const content = article ? <DocumentView {...{ c, refresh, article }} /> : c.view === 'graph' ? map : null;
   useLayoutEffect(() => {
     if (box.current) box.current.scrollTop = c.scroll || 0;
-  }, [c, solo]);
+    const pos = c.caret ?? c.draft.length;
+    input.current?.setSelectionRange(pos, pos);
+  }, [c, solo, !!content]);
   function showFile(name: string) {
-    c.doc = c.files.indexOf(name);
-    c.chart = false;
-    c.unread = c.unread.filter((f) => f !== name);
-    expand(false);
+    preview(c, name);
     refresh();
+  }
+  function view(v: Chat['view'], together = false) {
+    c.view = v;
+    c.together = together;
+    if (v !== 'chat') c.lastExtra = v;
+    refresh();
+  }
+  function toggleSplit() {
+    const next = c.view === 'chat' ? c.lastExtra || 'graph' : c.view;
+    view(next, !c.together);
   }
   function chosen(el: HTMLElement) {
     const s = getSelection();
@@ -1391,6 +1542,7 @@ function Pane({
       y: Math.max(4, r.top - 49),
     });
   }
+  const label = c.together ? (article ? '只看预览' : '只看图') : c.view === 'chat' ? '分栏' : '并看对话';
   const top = (
     <header className="ph-title">
       <div className="ph-crumb">
@@ -1403,8 +1555,27 @@ function Pane({
           <strong>{c.name}</strong>
           <I n="down" s={13} />
         </button>
+        {paired && (
+          <div className="ph-pairtools">
+            {!focused && <Tool icon="detach" label="拆为独立标签" click={detach} />}
+            <Tool
+              icon={focused ? 'restore' : 'focus'}
+              label={focused ? '退出聚焦' : '聚焦会话'}
+              click={focus}
+            />
+          </div>
+        )}
       </div>
       <div className="ph-actions">
+        <Tool icon="chat" label="对话" active={c.view === 'chat'} click={() => view('chat')}>
+          对话
+        </Tool>
+        <Tool icon="graph" label="工作图" active={c.view === 'graph'} click={() => view('graph', c.together)}>
+          工作图
+        </Tool>
+        <Tool icon="split" label={label} active={c.together} click={toggleSplit}>
+          <span>{label}</span>
+        </Tool>
         {c.files.length > 0 && (
           <Tool
             icon="preview"
@@ -1412,7 +1583,7 @@ function Pane({
             active={!!article}
             click={() =>
               pop(
-                c.files.map((name, i) => [
+                c.files.map((name) => [
                   name + (c.unread.includes(name) ? ' · 未读' : ''),
                   () => showFile(name),
                   'file',
@@ -1423,42 +1594,8 @@ function Pane({
           >
             <span>预览</span>
             {c.unread.length > 0 && <b>{c.unread.length}</b>}
+            <I n="down" s={13} />
           </Tool>
-        )}
-        <Tool
-          icon="graph"
-          label="工作图"
-          active={chart}
-          click={() => {
-            expand(false);
-            graph();
-          }}
-        >
-          <span>工作图</span>
-        </Tool>
-        {paired ? (
-          <>
-            <Tool
-              icon={focused ? 'restore' : 'focus'}
-              label={focused ? '退出聚焦' : '聚焦会话'}
-              click={focus}
-            />
-            <Tool icon="detach" label="拆成独立标签" click={detach} />
-          </>
-        ) : (
-          <Tool icon="split" label="在旁边打开" click={split} />
-        )}
-        {content && (
-          <Tool
-            icon="x"
-            label="回到对话"
-            click={() => {
-              c.chart = false;
-              c.doc = undefined;
-              expand(false);
-              refresh();
-            }}
-          />
         )}
       </div>
     </header>
@@ -1484,6 +1621,7 @@ function Pane({
           </div>
         ))}
         <textarea
+          ref={input}
           id={'write-' + c.id}
           rows={2}
           aria-label={'输入到' + c.name}
@@ -1491,7 +1629,11 @@ function Pane({
           value={c.draft}
           onChange={(e) => {
             c.draft = e.currentTarget.value;
+            c.caret = e.currentTarget.selectionStart;
             refresh();
+          }}
+          onBlur={(e) => {
+            c.caret = e.currentTarget.selectionStart;
           }}
           onSelect={(e) => {
             c.caret = e.currentTarget.selectionStart;
@@ -1677,13 +1819,13 @@ function Pane({
                   )}
                   {m.file && (
                     <button className="ph-output" onClick={() => showFile(m.file!)}>
-                      {c.id === 'trip' && <Coast />}
+                      {c.id === 'trip' && article !== m.file && <Coast />}
                       <div>
                         <i>
                           <I n={c.id === 'trip' ? 'map' : 'file'} s={19} />
                         </i>
                         <b>{m.file}</b>
-                        <small>{c.id === 'trip' ? '行程单' : '文稿'}</small>
+                        <small>{article === m.file ? '已打开' : c.id === 'trip' ? '行程单' : '文稿'}</small>
                         <I n="detach" s={16} />
                       </div>
                     </button>
@@ -1745,12 +1887,19 @@ function Pane({
       {content ? (
         <div
           className={'ph-fields' + (solo ? '' : ' duo')}
-          style={{ '--ratio': balance + '%' } as CSSProperties}
+          style={{ '--ratio': c.balance + '%' } as CSSProperties}
         >
           {!solo && (
             <>
               {dialog}
-              <Divider value={balance} resize={adjust} />
+              <Divider
+                label={c.name + '内部分栏比例'}
+                value={c.balance}
+                resize={(n) => {
+                  c.balance = n;
+                  refresh();
+                }}
+              />
             </>
           )}
           {content}
@@ -1761,19 +1910,25 @@ function Pane({
     </section>
   );
 }
-function DocumentView({
-  c,
-  article,
-  refresh,
-  full,
-  expand,
-}: {
-  c: Chat;
-  article: string;
-  refresh: () => void;
-  full: boolean;
-  expand: (x: boolean) => void;
-}) {
+function DocumentView({ c, article, refresh }: { c: Chat; article: string; refresh: () => void }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = body.current!;
+    el.scrollTop = c.positions[article] ?? 0;
+    el.querySelector('.ph-page-on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [article, c]);
+  function shut(name: string) {
+    c.pages = c.pages.filter((s) => s !== name);
+    c.pins = c.pins.filter((s) => s !== name);
+    if (c.doc === name) c.doc = c.pages.at(-1);
+    if (!c.doc) {
+      c.view = 'chat';
+      c.lastExtra = undefined;
+      c.together = false;
+    }
+    refresh();
+  }
+  const pinned = c.pins.includes(article);
   const days = article.includes('住宿')
     ? ['冈山站旁 · 1 晚', '高松站旁 · 2 晚', '尾道商店街 · 2 晚', '广岛市区 · 1 晚']
     : article.includes('备选')
@@ -1788,16 +1943,37 @@ function DocumentView({
           '广岛 · 返程',
         ];
   return (
-    <div className="ph-doc">
+    <div
+      className="ph-doc"
+      ref={body}
+      onScroll={(e) => {
+        c.positions[article] = e.currentTarget.scrollTop;
+      }}
+    >
       <div>
-        <b>预览</b>
-        <Tool icon={full ? 'restore' : 'focus'} label="切换预览大小" click={() => expand(!full)} />
+        <section className="ph-pages">
+          {[...c.pins, ...c.pages.filter((name) => !c.pins.includes(name))].map((name) => (
+            <div key={name} className={name === article ? 'ph-page-on' : ''}>
+              <button
+                title={name}
+                onClick={() => {
+                  c.doc = name;
+                  refresh();
+                }}
+              >
+                <I n={c.pins.includes(name) ? 'pin' : 'file'} s={14} />
+                <span>{name}</span>
+              </button>
+              <Tool icon="x" label={'关闭预览 · ' + name} click={() => shut(name)} />
+            </div>
+          ))}
+        </section>
         <Tool
-          icon="x"
-          label="关闭预览"
+          icon="pin"
+          active={pinned}
+          label={pinned ? '取消固定' : '固定当前预览'}
           click={() => {
-            c.doc = undefined;
-            expand(false);
+            c.pins = pinned ? c.pins.filter((s) => s !== article) : [...c.pins, article];
             refresh();
           }}
         />
