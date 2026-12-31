@@ -61,7 +61,8 @@ export function useBranch(
         onCancel={(e) => {
           if (pending) e.preventDefault();
         }}
-        onClose={() => {
+        onClose={(event) => {
+          if (event.currentTarget.open) return;
           setCut(0);
           closed?.();
         }}

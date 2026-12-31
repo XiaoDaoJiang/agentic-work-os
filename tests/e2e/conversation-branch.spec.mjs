@@ -28,6 +28,15 @@ test('键盘预览截止轮后另开分支，重开可回到原稿', async ({ pa
     await page.keyboard.press('Escape');
     await expect(start).toBeFocused();
     await start.press('Enter');
+    // 同一事件循环内重开，上一轮的原生 close 事件会在新预览之后到达。
+    await start.evaluate(async (button) => {
+      const dialog = document.querySelector('dialog[open]');
+      const closed = new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
+      dialog.close();
+      button.click();
+      await closed;
+    });
+    await expect(preview).toContainText('截至第 1 轮');
     await preview.getByText('创建分支').click();
     await expect(draft).toHaveValue('');
     await page.reload();
