@@ -75,41 +75,44 @@ export function ConversationList({
         return (
           <div
             key={chat.id}
+            draggable
+            onDragStart={(e) => {
+              e.stopPropagation();
+              e.dataTransfer.setData(dragType, chat.id);
+            }}
             style={{ paddingLeft: parent ? 10 : 0, borderLeft: parent ? '1px solid var(--line)' : undefined }}
           >
-            <div draggable onDragStart={(e) => e.dataTransfer.setData(dragType, chat.id)}>
+            <button
+              className="nav-item"
+              aria-current={chat.id === id ? 'page' : undefined}
+              onClick={() => {
+                setError('');
+                open(chat.id);
+              }}
+            >
+              {label(chat)}
+            </button>
+            {count > 0 && (
+              <button
+                disabled={!!term}
+                aria-expanded={!folded}
+                aria-label={(folded ? '展开 ' : '折叠 ') + chat.title}
+                onClick={() =>
+                  collapse(folded ? collapsed.filter((key) => key !== chat.id) : [...collapsed, chat.id])
+                }
+              >
+                {folded ? '▸' : '▾'} <span>{count} 个子会话</span>
+              </button>
+            )}
+            {beside && id !== chat.id && (
               <button
                 className="nav-item"
-                aria-current={chat.id === id ? 'page' : undefined}
-                onClick={() => {
-                  setError('');
-                  open(chat.id);
-                }}
+                aria-label={'在旁边打开 ' + label(chat)}
+                onClick={() => beside(chat.id)}
               >
-                {label(chat)}
+                在旁边打开
               </button>
-              {count > 0 && (
-                <button
-                  disabled={!!term}
-                  aria-expanded={!folded}
-                  aria-label={(folded ? '展开 ' : '折叠 ') + chat.title}
-                  onClick={() =>
-                    collapse(folded ? collapsed.filter((key) => key !== chat.id) : [...collapsed, chat.id])
-                  }
-                >
-                  {folded ? '▸' : '▾'} <span>{count} 个子会话</span>
-                </button>
-              )}
-              {beside && id !== chat.id && (
-                <button
-                  className="nav-item"
-                  aria-label={'在旁边打开 ' + label(chat)}
-                  onClick={() => beside(chat.id)}
-                >
-                  在旁边打开
-                </button>
-              )}
-            </div>
+            )}
             {!folded && rows(chat.id)}
           </div>
         );
