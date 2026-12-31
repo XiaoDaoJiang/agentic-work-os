@@ -1,6 +1,7 @@
 import React from 'react';
 import { exchanges, trace, type Edge } from '../../server/src/conversation-edges';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
+import { scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
 type Props = {
@@ -18,7 +19,12 @@ function RecordPath({ edge, edges, locate }: Pick<Props, 'edges' | 'locate'> & {
   return (
     <details>
       <summary>
-        第 {from} 轮 → 第 {to} 轮 · {target.turns[to - 1]?.text.slice(0, 32)} · [{quote.start}, {quote.end})
+        第 {from} 轮 → 第 {to} 轮 · {target.turns[to - 1]?.text.slice(0, 32)} · {scopeName[quote.scope]}{' '}
+        {quote.scope !== 'conversation' && (
+          <>
+            [{quote.start}, {quote.end})
+          </>
+        )}
       </summary>
       <button aria-pressed={direction === 'up'} onClick={() => setDirection('up')}>
         追溯来源
@@ -35,8 +41,12 @@ function RecordPath({ edge, edges, locate }: Pick<Props, 'edges' | 'locate'> & {
         {rows.map(({ quote, source, target, from, to }) => (
           <li key={quote.id}>
             <small>
-              {label(source)} 第 {from} 轮 → {label(target)} 第 {to} 轮 ·{' '}
-              {quote.scope === 'selection' ? '选段' : '整条回复'} [{quote.start}, {quote.end})
+              {label(source)} 第 {from} 轮 → {label(target)} 第 {to} 轮 · {scopeName[quote.scope]}{' '}
+              {quote.scope !== 'conversation' && (
+                <>
+                  [{quote.start}, {quote.end})
+                </>
+              )}
             </small>
             <p>{quote.excerpt}</p>
             <button onClick={() => locate(quote, true)}>来源 · 定位到第 {from} 轮</button>

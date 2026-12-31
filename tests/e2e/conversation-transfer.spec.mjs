@@ -125,3 +125,46 @@ test('搜索其他项目加入整条回复，提交后往返定位', async ({ pa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('并排核对整轮和查询入口，每次按轮取材后可撤销', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-round-'));
+  const app = await startTestService(dir);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await prepare(page, app);
+    await page.getByLabel('演示成果').selectOption('multiple', { timeout: 2500 });
+    await page.getByLabel('对话要求').fill('第二轮核价');
+    await page.getByText('提交演示', { exact: true }).click();
+    await page.getByRole('button', { name: '在旁边打开 乙 · 评审' }).click();
+    const a = page.getByRole('region', { name: '甲 · 账本' });
+    const b = page.getByRole('region', { name: '乙 · 评审' });
+    const round = a.locator('article').nth(1);
+    await round.getByText('更多引用范围').press('Enter');
+    await expect(round).toContainText('回复 2：演示 · 已复核');
+    await round.getByText('整轮引用到 乙 · 评审').press('Enter');
+    await expect(b.getByLabel('草稿引用')).toContainText('一轮对话');
+    await round.getByText('查询入口到 乙 · 评审').click();
+    await b.getByLabel('对话要求').fill('查看');
+    await b.getByText('提交演示', { exact: true }).click();
+    await expect(b.getByRole('dialog')).toContainText('回复 2：演示 · 已复核');
+    await b.getByText('确认提交').click();
+    await b.getByLabel('已提交引用').getByText(/整条会话 · 按需查询/).click();
+    await b.getByText('取材并留存').click();
+    await expect(b.getByLabel('已提交引用')).toHaveCount(3);
+    await b.getByText('撤销查询入口').click();
+    await expect(b.getByText('查询入口已撤销')).toBeVisible();
+    await expect(b.getByText('取材并留存')).toHaveCount(0);
+    await round.getByText('更多引用范围').click();
+    await b.getByText('轮次图', { exact: true }).press('Enter');
+    const graph = b.getByRole('region', { name: '轮次图' });
+    const reads = graph.getByText(/第 2 轮 → 第 2 轮 · 一轮对话/);
+    await expect(reads).toHaveCount(2);
+    await reads.last().click();
+    await graph.getByRole('button', { name: '来源 · 定位到第 2 轮' }).click();
+    await expect(round.getByText('更多引用范围')).toBeFocused();
+    await expect(round.locator('details').getByText(/回复 2：演示 · 已复核/)).toBeVisible();
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

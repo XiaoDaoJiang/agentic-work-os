@@ -1,4 +1,11 @@
-import type { Conversation } from './work-contract.js';
+import type { Conversation, Turn, DraftQuote } from './work-contract.js';
+import { roundText } from './conversation-round.js';
+export function matchesQuote(turn: Turn | undefined, q: DraftQuote) {
+  if (!turn || turn.interrupted || q.revoked) return false;
+  if (q.scope === 'round') return roundText(turn) === q.excerpt;
+  if (q.scope === 'conversation') return !q.excerpt;
+  return turn.reply.slice(q.start, q.end) === q.excerpt;
+}
 
 export function visibleEdges(chats: Conversation[]) {
   const byId = new Map(chats.map((chat) => [chat.id, chat]));
@@ -14,7 +21,7 @@ export function visibleEdges(chats: Conversation[]) {
         )
           return [];
         const i = source.turns.findIndex((item) => item.id === quote.turnId);
-        if (i < 0 || source.turns[i]?.reply.slice(quote.start, quote.end) !== quote.excerpt) return [];
+        if (i < 0 || !matchesQuote(source.turns[i], quote)) return [];
         return [{ quote, source, target, from: i + 1, to: index + 1 }];
       }),
     ),

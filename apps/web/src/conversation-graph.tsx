@@ -2,11 +2,12 @@ import React from 'react';
 import { json } from './studio-request';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
 
-import type { Routing } from './conversation-quotes';
+import { type Routing, locateQuote, scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
 import { ConversationOverview } from './conversation-overview';
 import { visibleEdges } from '../../server/src/conversation-edges';
+
 export function ConversationGraph({ chat, routing }: { chat: Conversation; routing: Routing }) {
   const [unavailable, setUnavailable] = React.useState(false);
   const allEdges = visibleEdges(routing.chats);
@@ -34,9 +35,7 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
       target: source ? saved.sourceId! : saved.targetId,
       locate: () => {
         if (source) {
-          const reply = document.getElementById('reply-' + quote.turnId) as HTMLTextAreaElement;
-          reply.focus();
-          reply.setSelectionRange(quote.start, quote.end);
+          locateQuote(quote);
         } else {
           const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
           details.open = true;
@@ -62,6 +61,9 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
                   </summary>
                   <p>{turn.text}</p>
                   <p>{turn.interrupted ? '中断，未生成回复' : turn.reply || '暂无回复'}</p>
+                  {turn.additionalReplies?.map((reply, i) => (
+                    <p key={i}>{reply}</p>
+                  ))}
                   {turn.previews?.map((item) => (
                     <small key={item.id}>{item.name} </small>
                   ))}
@@ -71,8 +73,12 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
               {edges.map(({ quote, from, to, source, target }) => (
                 <details key={quote.id}>
                   <summary>
-                    第 {from} 轮 → 第 {to} 轮 · {quote.scope === 'selection' ? '选段' : '整条回复'} [
-                    {quote.start}, {quote.end})
+                    第 {from} 轮 → 第 {to} 轮 · {scopeName[quote.scope]}{' '}
+                    {quote.scope !== 'conversation' && (
+                      <>
+                        [{quote.start}, {quote.end})
+                      </>
+                    )}
                   </summary>
                   {source.id !== target.id && (
                     <small>
@@ -88,7 +94,11 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
           )}
         </div>
       </details>
-      {!unavailable && <ConversationOverview chats={routing.chats} edges={allEdges} locate={locate} />}
+      {unavailable ? (
+        <p role="alert">无法核对来往引用，请刷新后重试。</p>
+      ) : (
+        <ConversationOverview chats={routing.chats} edges={allEdges} locate={locate} />
+      )}
     </>
   );
 }

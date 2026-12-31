@@ -1,9 +1,10 @@
+import { advanceDemo } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApiError } from './contracts.js';
 
-import { checkQuote, version } from './conversation-source.js';
+import { checkQuote, version, wholeQuote } from './conversation-source.js';
 import type { Conversation } from './work-contract.js';
 
 // One second of synthetic colour bars, 32 × 24 VP8.
@@ -19,7 +20,7 @@ function readConversation(
 ): Conversation {
   const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
   for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
-  for (const turn of chat.turns) {
+  for (const turn of [...chat.turns, ...(chat.queue ?? [])]) {
     for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   }
   return chat;
@@ -97,6 +98,11 @@ export class Conversations {
     const { submissionId } = input as Record<string, unknown>;
     if (action === 'submit' && submissionId !== undefined) {
       if (typeof submissionId !== 'string' || !submissionId || submissionId.length > 128) invalid();
+      const queued = chat.queue?.find((item) => item.submissionId === submissionId);
+      if (queued) {
+        if ((queued.edits[0] ?? queued.text) !== text || queued.submittedRevision !== revision) invalid();
+        return chat;
+      }
       const original = chat.turns.find((turn) => turn.submissionId === submissionId);
       if (original) {
         if (original.text !== text || original.submittedRevision !== revision) invalid();
@@ -105,37 +111,73 @@ export class Conversations {
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'quote') {
+    if (action === 'queryQuote' || action === 'revokeQuery') {
+      const { quoteId, turnId } = input as Record<string, unknown>;
+      const target = chat.turns.find((t) => t.quotes?.some((q) => q.id === quoteId));
+      const entry = target?.quotes?.find((q) => q.id === quoteId);
+      if (!target?.quotes || !entry?.sourceId || entry.scope !== 'conversation') invalid();
+      if (action === 'revokeQuery') entry.revoked = true;
+      else {
+        const source = this.raw(entry.sourceId);
+        const turn = source?.turns.find((t) => t.id === turnId);
+        if (!turn || turn.interrupted || checkQuote(entry, source) !== 'current')
+          throw new ApiError(409, 'QUERY_UNAVAILABLE', '查询入口已撤销或来源不可用。');
+        target.quotes.push({
+          ...wholeQuote(entry.sourceId, turn, 'round'),
+          entryId: entry.id,
+          targetId: id,
+          targetTurnId: target.id,
+        });
+      }
+    } else if (action === 'demoResult') {
+      advanceDemo(chat, (input as Record<string, unknown>).result);
+    } else if (action === 'editQueued' || action === 'withdrawQueued') {
+      const { itemId } = input as Record<string, unknown>;
+      const item = chat.queue?.find((entry) => entry.id === itemId);
+      if (!item || item.state !== 'pending') invalid();
+      if (action === 'withdrawQueued') item.state = 'withdrawn';
+      else {
+        if (!text.trim()) invalid();
+        item.edits.push(item.text);
+        item.text = text;
+      }
+    } else if (action === 'quote') {
       const { turnId, start, end, scope, sourceId = id, excerpt } = input as Record<string, unknown>;
       if (typeof sourceId !== 'string') invalid();
       const source = sourceId === id ? chat : this.raw(sourceId);
       const turn = source?.turns.find((item) => item.id === turnId);
-      if (
-        !turn ||
-        (scope !== 'reply' && scope !== 'selection') ||
-        (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
-        typeof start !== 'number' ||
-        typeof end !== 'number' ||
-        !Number.isInteger(start) ||
-        !Number.isInteger(end) ||
-        start < 0 ||
-        start >= end ||
-        end > turn.reply.length
-      )
-        invalid();
-      if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
-      (chat.draftQuotes ??= []).push({
-        id: randomUUID(),
-        turnId: turn.id,
-        sourceId,
-        version: version(turn.reply),
-        selectedBy: 'user',
-        sourceStatus: 'current',
-        start,
-        end,
-        scope,
-        excerpt: turn.reply.slice(start, end),
-      });
+      if (turn && !turn.interrupted && (scope === 'round' || scope === 'conversation')) {
+        const quote = wholeQuote(sourceId, turn, scope);
+        if (quote.excerpt !== excerpt) invalid();
+        (chat.draftQuotes ??= []).push(quote);
+      } else {
+        if (
+          !turn ||
+          (scope !== 'reply' && scope !== 'selection') ||
+          (scope === 'reply' && (start !== 0 || end !== turn.reply.length)) ||
+          typeof start !== 'number' ||
+          typeof end !== 'number' ||
+          !Number.isInteger(start) ||
+          !Number.isInteger(end) ||
+          start < 0 ||
+          start >= end ||
+          end > turn.reply.length
+        )
+          invalid();
+        if (sourceId !== id && excerpt !== turn.reply.slice(start, end)) invalid();
+        (chat.draftQuotes ??= []).push({
+          id: randomUUID(),
+          turnId: turn.id,
+          sourceId,
+          version: version(turn.reply),
+          selectedBy: 'user',
+          sourceStatus: 'current',
+          start,
+          end,
+          scope,
+          excerpt: turn.reply.slice(start, end),
+        });
+      }
     } else if (action === 'removeQuote') {
       const { quoteId } = input as Record<string, unknown>;
       if (!chat.draftQuotes?.some((item) => item.id === quoteId)) invalid();
@@ -203,20 +245,30 @@ export class Conversations {
         targetTurnId: turnId,
       }));
       chat.draftQuotes = [];
-      chat.turns.push({
+      const message = {
         id: turnId,
         text,
-        ...(previews && { previews }),
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,
-        interrupted: demo === 'interrupted' || undefined,
-        reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
-      });
+      };
+      if (chat.runState) {
+        if (demo) invalid();
+        (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
+      } else {
+        if (demo === 'busy') chat.runState = 'busy';
+        chat.turns.push({
+          ...message,
+          ...(previews && { previews }),
+          additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
+          interrupted: demo === 'interrupted' || undefined,
+          reply: demo === 'interrupted' ? '' : '演示 · 已记下要求，未读取目录、未执行、未发送。',
+        });
+      }
       chat.draft = '';
     } else invalid();
     chat.revision++;
     this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
-    return chat;
+    return this.get(id);
   }
 }
