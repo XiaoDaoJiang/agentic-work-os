@@ -2,6 +2,7 @@ import { forgetSource } from './conversation-delete.js';
 import { revisionTerms } from './work-contract.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
+import { isAbsolute, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApiError } from './contracts.js';
@@ -133,7 +134,16 @@ export class Conversations {
         draft: '',
         turns: [],
       };
-      if (parentId !== undefined) this.place(chat, parentId);
+      const { directory } = input as Record<string, unknown>;
+      if (directory !== undefined && directory !== '') {
+        if (typeof directory !== 'string' || directory.length > 4096 || directory.includes('\0') || !isAbsolute(directory))
+          throw new ApiError(400, 'INVALID_DIRECTORY', '请填写完整目录路径，或留空。');
+        chat.directory = resolve(directory);
+      }
+      if (parentId !== undefined) {
+        this.place(chat, parentId);
+        chat.directory ??= this.get(chat.parentId!).directory;
+      }
       this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
       return chat;
     }

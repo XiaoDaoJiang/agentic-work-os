@@ -20,6 +20,7 @@ const groups = {
   T2: [
     'conversation-branch',
     'conversation-queue-restart',
+    'conversation-parallel',
     'conversation-delete',
     'artifact-crash-worker',
     'artifact-db',

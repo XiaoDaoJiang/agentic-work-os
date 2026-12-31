@@ -167,6 +167,12 @@ export async function createApplication(options: ApplicationOptions) {
       res.end('<h1>演示服务在线</h1>');
       return;
     }
+    if (method === 'GET' && path === '/api/conversations/progress') {
+      const id = url.searchParams.get('id') ?? '';
+      const chat = conversations.get(id);
+      send(res, 200, String(chat.revision) === url.searchParams.get('revision') ? null : chat);
+      return;
+    }
     if (path === '/api/conversations') {
       if (method === 'GET') { send(res, 200, conversations.list()); return; }
       if (method === 'POST') { send(res, 200, conversations.change(await readJson(req))); return; }

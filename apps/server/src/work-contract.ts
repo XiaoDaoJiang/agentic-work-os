@@ -473,6 +473,7 @@ export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
 };
 
 export type Conversation = {
+  directory?: string;
   archived?: boolean;
   defaultPeople?: number;
   branchFrom?: { id: string; turnId: string; round: number };

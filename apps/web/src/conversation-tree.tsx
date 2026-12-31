@@ -105,6 +105,8 @@ export function ConversationList({
               }}
             >
               {label(chat)}
+              {chat.runState === 'approval' && ' · 等待授权'}
+              {chat.runState === 'busy' && ' · 演示中'}
             </button>
             <button
               disabled={busy}

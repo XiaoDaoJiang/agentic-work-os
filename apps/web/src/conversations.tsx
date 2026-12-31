@@ -87,6 +87,9 @@ export function ConversationPane({
     save('draft', value);
   });
   const last = useRef(Promise.resolve(chat));
+  useEffect(() => {
+    if (!pending && !error && chat.draft === text) last.current = Promise.resolve(chat);
+  }, [chat, pending, error, text]);
   function save(action: 'draft' | 'submit' | QuoteAction | QueueAction, value = text) {
     setPending(true);
     retain(true);
@@ -149,6 +152,13 @@ export function ConversationPane({
     <section hidden={hidden} aria-label={label(chat)}>
       <Previews chat={chat} />
       <h2>{label(chat)}</h2>
+      {chat.directory && (
+        <small>
+          演示目录 · {chat.directory}（未读取、未执行）
+          {chats.some((other) => other.id !== chat.id && other.directory === chat.directory && (!other.archived || other.runState)) &&
+            ' · 与其他会话共用目录，操作可能相互影响。'}
+        </small>
+      )}
       {branch.origin}
       {branch.preview}
       <ConversationGraph chat={chat} routing={routing} />
@@ -293,8 +303,8 @@ export function ConversationWorkspace({
           if (next)
             setChats((current) =>
               current?.map((chat) =>
-                chat.id === data && next.turns.length > chat.turns.length
-                  ? { ...chat, turns: next.turns }
+                chat.id === data && next.revision > chat.revision && next.draft === chat.draft
+                  ? next
                   : chat,
               ),
             );
@@ -303,6 +313,36 @@ export function ConversationWorkspace({
       );
     };
     return () => channel.close();
+  }, []);
+  const latest = useRef(chats);
+  useEffect(() => {
+    latest.current = chats;
+  }, [chats]);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refresh() {
+      const active = latest.current?.filter((chat) => chat.runState === 'busy' || chat.runState === 'approval') ?? [];
+      await Promise.all(active.map(async ({ id, revision }) => {
+        try {
+          const params = new URLSearchParams({ id, revision: String(revision) });
+          const next = await json<Conversation | null>(endpoint + '/progress?' + params, {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+          });
+          if (!next || controller.signal.aborted) return;
+          setChats((items) => items?.map((chat) =>
+            chat.id === id && chat.revision === revision && next.draft === chat.draft ? next : chat,
+          ));
+        } catch {
+          // 短暂断线时保留当前输入，下一次再核对。
+        }
+      }));
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 1500);
+    }
+    let timer = setTimeout(refresh, 1500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, []);
   const open = (key: string) => navigate('/?conversation=' + encodeURIComponent(key));
   const [saving, setSaving] = useState<string[]>([]);
@@ -341,11 +381,11 @@ export function ConversationWorkspace({
           <form
             onSubmit={async (event) => {
               event.preventDefault();
-              const project = new FormData(event.currentTarget).get('project');
+              const form = new FormData(event.currentTarget);
               setBusy(true);
               setError('');
               try {
-                const chat = await post<Conversation>(endpoint, { action: 'create', project });
+                const chat = await post<Conversation>(endpoint, { action: 'create', project: form.get('project'), directory: form.get('directory') });
                 setChats((items) => [chat, ...items!]);
                 open(chat.id);
               } catch (reason) {
@@ -370,6 +410,10 @@ export function ConversationWorkspace({
                 <option key={name} value={name} />
               ))}
             </datalist>
+            <label>
+              演示目录（可选，仅用于提示，不授权访问）
+              <input name="directory" maxLength={4096} placeholder="完整目录路径" />
+            </label>
             <p>可先记下问题，无需选择目录。</p>
             <button className="nav-item" disabled={busy}>
               开始对话
