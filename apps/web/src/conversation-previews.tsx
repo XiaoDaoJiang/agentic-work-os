@@ -85,6 +85,7 @@ function restore(key: string): View {
 export function Previews({ chat }: { chat: Conversation }) {
   const key = 'previews.' + chat.id;
   const [view, setView] = useState(() => restore(key));
+  const [large, expand] = useState(false);
   const [list, setList] = useState(false);
   const entry = useRef<HTMLButtonElement>(null);
   const items = chat.turns
@@ -108,7 +109,8 @@ export function Previews({ chat }: { chat: Conversation }) {
     const mark = document.getElementById('source-' + view.current);
     const group = mark?.closest('details');
     if (group) group.open = true;
-    mark?.focus();
+    expand(false);
+    requestAnimationFrame(() => mark?.focus());
   }
   return (
     <aside
@@ -172,10 +174,14 @@ export function Previews({ chat }: { chat: Conversation }) {
                   </button>
                 ),
             )}
+          <button className="tool-focus" aria-pressed={large} onClick={() => expand(!large)}>
+            {large ? '恢复分栏' : '聚焦预览'}
+          </button>
           <Content key={active.id} file={active} />
           <button onClick={locate}>回到第 {active.round} 轮</button>
           <button
             onClick={() => {
+              expand(false);
               const tabs = view.tabs.filter((id) => id !== active.id);
               change({
                 tabs,
