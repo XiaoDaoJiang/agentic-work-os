@@ -1,3 +1,4 @@
+import { WorkGraph } from './conversation-focus';
 import React from 'react';
 import { json } from './studio-request';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
@@ -97,7 +98,10 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
       {unavailable ? (
         <p role="alert">无法核对来往引用，请刷新后重试。</p>
       ) : (
-        <ConversationOverview chats={routing.chats} edges={allEdges} locate={locate} />
+        <>
+          <ConversationOverview chats={routing.chats} edges={allEdges} locate={locate} />
+          <WorkGraph key={chat.id} chat={chat} chats={routing.chats} edges={allEdges} locate={locate} />
+        </>
       )}
     </>
   );
