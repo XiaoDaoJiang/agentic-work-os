@@ -1,3 +1,4 @@
+import { dropTurn, draftRound } from './conversation-actions';
 import { forgetSource } from '../../server/src/conversation-delete';
 import { CompareResults, useRevision } from './conversation-revise';
 import { useBranch } from './conversation-branch';
@@ -164,7 +165,7 @@ export function ConversationPane({
         </label>
         <div className="chat-tools">
           <Previews chat={chat} />
-          <ConversationGraph chat={chat} routing={routing} />
+          <ConversationGraph created={created} chat={chat} routing={routing} />
         </div>
         <div className="chat-body">
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
@@ -204,6 +205,9 @@ export function ConversationPane({
       {revise.editor}
       <textarea
         {...position.draft}
+        {...dropTurn(chats, (id) => {
+          if (!busy && !error) draftRound(routing, chat.id, id);
+        })}
         aria-label="对话要求"
         rows={4}
         maxLength={12000}

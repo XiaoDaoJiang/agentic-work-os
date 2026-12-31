@@ -1,15 +1,16 @@
+import type { GraphActions } from './conversation-actions';
 import { WorkGraph } from './conversation-focus';
 import React from 'react';
 import { json } from './studio-request';
 import type { Conversation, SubmittedQuote } from '../../server/src/work-contract';
 
-import { type Routing, locateQuote, scopeName } from './conversation-quotes';
+import { locateQuote, scopeName } from './conversation-quotes';
 import { label } from './conversation-tabs';
 
 import { ConversationOverview } from './conversation-overview';
 import { visibleEdges } from '../../server/src/conversation-edges';
 
-export function ConversationGraph({ chat, routing }: { chat: Conversation; routing: Routing }) {
+export function ConversationGraph({ chat, routing, created }: GraphActions & { chat: Conversation }) {
   const [unavailable, setUnavailable] = React.useState(false);
   const allEdges = visibleEdges(routing.chats);
   const edges = allEdges.filter(({ source, target }) => source.id === chat.id || target.id === chat.id);
@@ -100,7 +101,15 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
       ) : (
         <>
           <ConversationOverview chats={routing.chats} edges={allEdges} locate={locate} />
-          <WorkGraph key={chat.id} chat={chat} chats={routing.chats} edges={allEdges} locate={locate} />
+          <WorkGraph
+            routing={routing}
+            created={created}
+            key={chat.id}
+            chat={chat}
+            chats={routing.chats}
+            edges={allEdges}
+            locate={locate}
+          />
         </>
       )}
     </>
