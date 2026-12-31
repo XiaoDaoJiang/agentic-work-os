@@ -1,3 +1,4 @@
+import { advanceDemo } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -16,6 +17,9 @@ function invalid(): never {
 function readConversation(data: unknown): Conversation {
   const chat: Conversation = JSON.parse(String(data));
   for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+  for (const item of chat.queue ?? []) {
+    for (const quote of item.quotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+  }
   for (const turn of chat.turns) {
     for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
   }
@@ -87,6 +91,11 @@ export class Conversations {
     const { submissionId } = input as Record<string, unknown>;
     if (action === 'submit' && submissionId !== undefined) {
       if (typeof submissionId !== 'string' || !submissionId || submissionId.length > 128) invalid();
+      const queued = chat.queue?.find((item) => item.submissionId === submissionId);
+      if (queued) {
+        if ((queued.edits[0] ?? queued.text) !== text || queued.submittedRevision !== revision) invalid();
+        return chat;
+      }
       const original = chat.turns.find((turn) => turn.submissionId === submissionId);
       if (original) {
         if (original.text !== text || original.submittedRevision !== revision) invalid();
@@ -95,7 +104,19 @@ export class Conversations {
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'quote') {
+    if (action === 'demoResult') {
+      advanceDemo(chat, (input as Record<string, unknown>).result);
+    } else if (action === 'editQueued' || action === 'withdrawQueued') {
+      const { itemId } = input as Record<string, unknown>;
+      const item = chat.queue?.find((entry) => entry.id === itemId);
+      if (!item || item.state !== 'pending') invalid();
+      if (action === 'withdrawQueued') item.state = 'withdrawn';
+      else {
+        if (!text.trim()) invalid();
+        item.edits.push(item.text);
+        item.text = text;
+      }
+    } else if (action === 'quote') {
       const { turnId, start, end, scope } = input as Record<string, unknown>;
       const turn = chat.turns.find((item) => item.id === turnId);
       if (
@@ -190,19 +211,28 @@ export class Conversations {
         targetTurnId: turnId,
       }));
       chat.draftQuotes = [];
-      chat.turns.push({
+      const message = {
         id: turnId,
         text,
-        previews,
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,
-        reply: '演示 · 已记下要求，未读取目录、未执行、未发送。',
-      });
+      };
+      if (chat.runState) {
+        if (demo) invalid();
+        (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
+      } else {
+        if (demo === 'busy') chat.runState = 'busy';
+        chat.turns.push({
+          ...message,
+          previews,
+          reply: '演示 · 已记下要求，未读取目录、未执行、未发送。',
+        });
+      }
       chat.draft = '';
     } else invalid();
     chat.revision++;
     this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
-    return chat;
+    return this.get(id);
   }
 }

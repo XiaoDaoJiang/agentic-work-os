@@ -1,3 +1,4 @@
+import { ConversationQueue, type QueueAction } from './conversation-queue';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
 import { json, post } from './studio-request';
@@ -50,10 +51,10 @@ export function ConversationPane({
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const last = useRef(Promise.resolve(chat));
-  function save(action: 'draft' | 'submit' | QuoteAction, value = text) {
+  function save(action: 'draft' | 'submit' | QuoteAction | QueueAction, value = text) {
     setPending(true);
     retain(true);
-    if (action === 'submit') setBusy(true);
+    if (action !== 'draft') setBusy(true);
     const submissionId = action === 'submit' ? crypto.randomUUID() : undefined;
     const request = last.current.then(({ id, revision }) =>
       post<Conversation>(endpoint, {
@@ -67,7 +68,7 @@ export function ConversationPane({
         if (!submissionId) throw error;
         const chats = await json<Conversation[]>(endpoint);
         const saved = chats.find((item) => item.id === id);
-        if (saved?.turns.some((turn) => turn.submissionId === submissionId)) return saved;
+        if (saved && [...saved.turns, ...(saved.queue ?? [])].some(item => item.submissionId === submissionId)) return saved;
         throw error;
       }),
     );
@@ -113,6 +114,7 @@ export function ConversationPane({
           </article>
         ))}
       </div>
+      <ConversationQueue chat={chat} save={save} disabled={busy || !!error} />
       <QuoteCards chat={chat} save={save} disabled={busy || !!error} />
       <textarea
         {...position.draft}
@@ -131,8 +133,9 @@ export function ConversationPane({
       <p>仅保存在本机。访问目录、写文件或执行前需另行授权。</p>
       <label>
         演示成果{' '}
-        <select disabled={busy} value={demo} onChange={(e) => setDemo(e.target.value)}>
+        <select disabled={busy || !!chat.runState} value={demo} onChange={(e) => setDemo(e.target.value)}>
           <option value="">无</option>
+          <option value="busy">模拟忙碌</option>
           <option value="html">报价单</option>
           <option value="web">运行网页</option>
           <option value="audio">静音样本</option>
@@ -151,7 +154,7 @@ export function ConversationPane({
         }
         onClick={() => save('submit', text)}
       >
-        提交演示
+        {chat.runState ? '加入队列' : '提交演示'}
       </button>
       {error ? (
         <p role="alert">{error}</p>
