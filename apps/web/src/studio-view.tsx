@@ -920,7 +920,9 @@ export function Composer({
   const selection = useMaterials(materials, mode, !!pending);
   const practices = usePractices({ tools: practice, mode, disabled: !!pending });
   const conflict = practiceConflict(practices.current, verified);
+  const [requireNoSubagents, setRequireNoSubagents] = useState(false);
   const valid =
+    !(mode === 'codex' && requireNoSubagents) &&
     !locked &&
     !selection.blocked &&
     (!textSource || (!!verified && (!textSource.project || !!joinProject))) &&
@@ -1120,6 +1122,18 @@ export function Composer({
               本机 Codex
             </button>
           </div>
+          {mode === 'codex' && (
+            <label>
+              <input
+                type="checkbox"
+                checked={requireNoSubagents}
+                disabled={!!pending}
+                onChange={(event) => setRequireNoSubagents(event.target.checked)}
+              />
+              必须禁止原生子助手
+              {requireNoSubagents && <span role="alert">当前执行方式无法保证该限制，不能启动。</span>}
+            </label>
+          )}
           <div className="compose-submit">
             {instruction.length > 0 && (
               <span className="character-count">
@@ -1358,6 +1372,29 @@ function ReviewChecklist({ detail }: { detail: WorkDetail }) {
             ),
         )}
       </div>
+    </details>
+  );
+}
+
+function NativeAssistants({ steps }: { steps: WorkDetail['progress'] }) {
+  const assistants = steps[0]?.assistants;
+  if (!assistants?.length) return null;
+  const numbers = new Map(assistants.map(({ id }, i) => [id, i + 1]));
+  return (
+    <details className="request-panel">
+      <summary>
+        Codex 子助手（{assistants.length}）· 仅可查看
+        <Icon name="down" />
+      </summary>
+      {assistants.map(({ id, parent, status, result }) => (
+        <div key={id}>
+          <p>
+            子助手 {numbers.get(id)} · {status}
+            {parent && <small> · 由子助手 {numbers.get(parent)} 委派</small>}
+          </p>
+          {result && <p>{result}</p>}
+        </div>
+      ))}
     </details>
   );
 }
@@ -1772,6 +1809,7 @@ export function WorkView({
               {parent >= 0 && parent !== version - 2 && <small>从第 {parent + 1} 次成果起稿</small>}
             </p>
           )}
+          {!refreshError && <NativeAssistants key={current.id} steps={detail.progress} />}
           <section className="result-panel" aria-labelledby="result-heading" hidden={running && !result}>
             <header className="panel-heading">
               <h2 id="result-heading">成果</h2>
