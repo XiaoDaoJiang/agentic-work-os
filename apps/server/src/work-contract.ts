@@ -469,6 +469,7 @@ export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
 };
 
 export type Conversation = {
+  branchFrom?: { id: string; turnId: string; round: number };
   queue?: QueuedMessage[];
   runState?: 'busy' | 'failed' | 'stopped' | 'approval' | 'blocked';
   parentId?: string;
