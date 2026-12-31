@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { matchesQuote } from '../../server/src/conversation-edges';
 import { roundText } from '../../server/src/conversation-round';
 import type { Conversation, Turn, DraftQuote } from '../../server/src/work-contract';
 
@@ -9,13 +10,6 @@ export const scopeName = {
   round: '一轮对话',
   conversation: '整条会话 · 按需查询',
 };
-export function matchesQuote(turn: Turn | undefined, q: DraftQuote) {
-  if (!turn || turn.interrupted || q.revoked) return false;
-  if (q.scope === 'round') return roundText(turn) === q.excerpt;
-  if (q.scope === 'conversation') return !q.excerpt;
-  return turn.reply.slice(q.start, q.end) === q.excerpt;
-}
-
 export function locateQuote(q: DraftQuote) {
   if (q.scope === 'round' || q.scope === 'conversation') {
     const details = document.getElementById('round-' + q.turnId) as HTMLDetailsElement;
