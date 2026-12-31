@@ -1,7 +1,33 @@
 import React, { useRef, useState } from 'react';
-import type { Conversation, Turn } from '../../server/src/work-contract';
+import { roundText } from '../../server/src/conversation-round';
+import type { Conversation, Turn, DraftQuote } from '../../server/src/work-contract';
 
 import { label } from './conversation-tabs';
+export const scopeName = {
+  selection: '选段',
+  reply: '整条回复',
+  round: '一轮对话',
+  conversation: '整条会话 · 按需查询',
+};
+export function matchesQuote(turn: Turn | undefined, q: DraftQuote) {
+  if (!turn || turn.interrupted || q.revoked) return false;
+  if (q.scope === 'round') return roundText(turn) === q.excerpt;
+  if (q.scope === 'conversation') return !q.excerpt;
+  return turn.reply.slice(q.start, q.end) === q.excerpt;
+}
+
+export function locateQuote(q: DraftQuote) {
+  if (q.scope === 'round' || q.scope === 'conversation') {
+    const details = document.getElementById('round-' + q.turnId) as HTMLDetailsElement;
+    details.open = true;
+    details.querySelector('summary')?.focus();
+    return;
+  }
+  const reply = document.getElementById('reply-' + q.turnId) as HTMLTextAreaElement;
+  reply.focus();
+  reply.setSelectionRange(q.start, q.end);
+}
+
 export type Transfer = { target: string } & ({ action: QuoteAction } | { locate: () => void });
 export type Routing = { chats: Conversation[]; beside?: Conversation; transfer: (value: Transfer) => void };
 export type QuoteAction =
@@ -10,10 +36,12 @@ export type QuoteAction =
       sourceId?: string;
       excerpt?: string;
       turnId: string;
-      scope: 'selection' | 'reply';
+      scope: DraftQuote['scope'];
       start: number;
       end: number;
     }
+  | { action: 'queryQuote'; quoteId: string; turnId: string }
+  | { action: 'revokeQuery'; quoteId: string }
   | { action: 'removeQuote'; quoteId: string }
   | DeleteAction;
 
@@ -66,7 +94,7 @@ export function Reply({
   const reply = useRef<HTMLTextAreaElement>(null);
   const [selected, setSelected] = useState(false);
   if (turn.interrupted) return <small>演示已中断，未生成回复</small>;
-  function quote(target?: Conversation) {
+  function quote(target?: Conversation, scope?: 'round' | 'conversation') {
     const field = reply.current!;
     const start = selected ? field.selectionStart : 0;
     const end = selected ? field.selectionEnd : turn.reply.length;
@@ -74,10 +102,11 @@ export function Reply({
       action: 'quote',
       sourceId: chat.id,
       turnId: turn.id,
-      scope: selected ? 'selection' : 'reply',
+      scope: scope ?? (selected ? 'selection' : 'reply'),
       start,
       end,
-      excerpt: turn.reply.slice(start, end),
+      excerpt:
+        scope === 'round' ? roundText(turn) : scope === 'conversation' ? '' : turn.reply.slice(start, end),
     };
     if (target) routing.transfer({ target: target.id, action });
     else save(action);
@@ -119,9 +148,35 @@ export function Reply({
         }}
         onSelect={({ currentTarget: field }) => setSelected(field.selectionStart !== field.selectionEnd)}
       />
+      {turn.additionalReplies?.map((reply, i) => (
+        <p key={i}>
+          回复 {i + 2}：{reply}
+        </p>
+      ))}
       <button className="nav-item" disabled={disabled} onClick={() => quote()}>
         {selected ? '引用选段' : '引用整条回复'}
       </button>
+      <details id={'round-' + turn.id}>
+        <summary>更多引用范围</summary>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{roundText(turn)}</p>
+        <p>整轮仅带以上文字。查询入口不复制全文，按轮取材时重新核权并单独留存。</p>
+        <button disabled={disabled} onClick={() => quote(undefined, 'round')}>
+          引用整轮
+        </button>
+        <button disabled={disabled} onClick={() => quote(undefined, 'conversation')}>
+          添加查询入口
+        </button>
+        {routing.beside && (
+          <>
+            <button disabled={disabled} onClick={() => quote(routing.beside, 'round')}>
+              整轮引用到 {label(routing.beside)}
+            </button>
+            <button disabled={disabled} onClick={() => quote(routing.beside, 'conversation')}>
+              查询入口到 {label(routing.beside)}
+            </button>
+          </>
+        )}
+      </details>
       {routing.beside && (
         <button disabled={disabled} onClick={() => quote(routing.beside)}>
           引用到 {label(routing.beside)}
@@ -184,34 +239,62 @@ export function QuoteCards({
     const index = source?.turns.findIndex((turn) => turn.id === quote.turnId) ?? -1;
     const valid =
       (quote.sourceStatus === 'current' || quote.sourceStatus === 'updated') &&
-      source?.turns[index]?.reply.slice(quote.start, quote.end) === quote.excerpt;
+      matchesQuote(source?.turns[index], quote);
     return (
       <div key={quote.id} role="group" aria-label={submitted ? '已提交引用' : '草稿引用'}>
         <details id={'quote-' + quote.id}>
           <summary>
-            {valid
-              ? `${label(source!)} · 第 ${index + 1} 轮 · ${quote.scope === 'selection' ? '选段' : '整条回复'} · ${quote.excerpt.slice(0, 32)}`
-              : quote.sourceStatus === 'legacy'
-                ? '旧版缺少来源锚点'
-                : '无法核对原文'}
+            {quote.revoked
+              ? '查询入口已撤销'
+              : valid
+                ? `${label(source!)} · 第 ${index + 1} 轮 · ${scopeName[quote.scope]} · ${quote.excerpt.slice(0, 32)}`
+                : quote.sourceStatus === 'legacy'
+                  ? '旧版缺少来源锚点'
+                  : '无法核对原文'}
           </summary>
-          {submitted && (
+          {submitted && quote.scope !== 'conversation' && (
             <small>
               当时摘录 · 由你选择 · 版本 {quote.version?.slice(0, 10)} · 范围 [{quote.start}, {quote.end})
             </small>
           )}
-          {(submitted || valid) && <p>{quote.excerpt}</p>}
+          {(submitted || valid) && <p style={{ whiteSpace: 'pre-wrap' }}>{quote.excerpt}</p>}
+          {quote.scope === 'conversation' && valid && (
+            <>
+              <p>不复制全文。每次取材重新核权，目标会话独立保留所选轮次的文字。撤销后已有摘录仍保留。</p>
+              {submitted && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const turnId = String(new FormData(e.currentTarget).get('turn'));
+                    save({ action: 'queryQuote', quoteId: quote.id, turnId });
+                  }}
+                >
+                  <select aria-label="取材轮次" name="turn" defaultValue={quote.turnId}>
+                    {source!.turns.map((turn, i) => (
+                      <option key={turn.id} disabled={turn.interrupted} value={turn.id}>
+                        第 {i + 1} 轮
+                      </option>
+                    ))}
+                  </select>
+                  <button disabled={disabled}>取材并留存</button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => save({ action: 'revokeQuery', quoteId: quote.id })}
+                  >
+                    撤销查询入口
+                  </button>
+                </form>
+              )}
+            </>
+          )}
         </details>
         <button
           disabled={!valid}
           onClick={() =>
             routing.transfer({
               target: source!.id,
-              locate: () => {
-                const reply = document.getElementById('reply-' + quote.turnId) as HTMLTextAreaElement;
-                reply.focus();
-                reply.setSelectionRange(quote.start, quote.end);
-              },
+              locate: () => locateQuote(quote),
             })
           }
         >
