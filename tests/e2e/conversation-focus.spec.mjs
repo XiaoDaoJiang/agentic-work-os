@@ -73,7 +73,7 @@ for (const [project, count, rounds, total] of [
         const y = await canvas.evaluate((el) => el.scrollTop);
         expect(y).toBeGreaterThan(0);
         await page.reload();
-        await page.getByText('工作图', { exact: true }).press('Enter');
+        await expect(view).toBeVisible();
         await expect(view.getByLabel('节点批注')).toHaveValue('仅自己看');
         await expect(canvas).toHaveJSProperty('scrollTop', y);
         await expect(view.getByText('125%')).toBeVisible();

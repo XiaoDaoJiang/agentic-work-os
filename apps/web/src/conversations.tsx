@@ -1,3 +1,4 @@
+import { dropTurn, draftRound } from './conversation-actions';
 import { forgetSource } from '../../server/src/conversation-delete';
 import { CompareResults, useRevision } from './conversation-revise';
 import { useBranch } from './conversation-branch';
@@ -17,7 +18,7 @@ import {
 } from './conversation-quotes';
 import { Previews, PreviewSources } from './conversation-previews';
 
-import { label, dragType, useReadingPosition, useConversationTabs } from './conversation-tabs';
+import { read, save as storeLayout, label, dragType, useReadingPosition, useConversationTabs } from './conversation-tabs';
 const endpoint = '/api/conversations';
 
 import { ConversationList } from './conversation-tree';
@@ -52,6 +53,8 @@ export function ConversationPane({
   const handled = useRef<Transfer | undefined>(undefined);
   const [demo, setDemo] = useState('');
   const position = useReadingPosition(chat.id);
+  const widthKey = 'split.' + chat.id;
+  const [width, resize] = useState(() => Math.max(30, Math.min(70, Number(read(widthKey)) || 50)));
   const destinations = new Map<string, React.ReactNode[]>();
   for (const target of chats)
     target.turns.forEach((turn, index) => {
@@ -150,7 +153,7 @@ export function ConversationPane({
   }, [incoming, hidden]);
   return (
     <section hidden={hidden} aria-label={label(chat)}>
-      <Previews chat={chat} />
+
       <h2>{label(chat)}</h2>
       {chat.directory && (
         <small>
@@ -161,8 +164,20 @@ export function ConversationPane({
       )}
       {branch.origin}
       {branch.preview}
-      <ConversationGraph chat={chat} routing={routing} />
       <div className="pane-controls">{controls}</div>
+      <div className="chat-layout" style={{ gridTemplateColumns: width + 'fr ' + (100 - width) + 'fr' }}>
+        <label>
+          对话宽度
+          <input type="range" min="30" max="70" step="5" value={width} onChange={(e) => {
+            resize(+e.target.value);
+            storeLayout(widthKey, e.target.value);
+          }} />
+        </label>
+        <div className="chat-tools">
+          <Previews chat={chat} />
+          <ConversationGraph created={created} chat={chat} routing={routing} />
+        </div>
+        <div className="chat-body">
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
         {chat.turns.map((turn, index) => (
           <article key={turn.id} id={'turn-' + turn.id} tabIndex={-1}>
@@ -200,6 +215,9 @@ export function ConversationPane({
       {revise.editor}
       <textarea
         {...position.draft}
+        {...dropTurn(chats, (id) => {
+          if (!busy && !error) draftRound(routing, chat.id, id);
+        })}
         aria-label="对话要求"
         rows={4}
         maxLength={12000}
@@ -276,6 +294,8 @@ export function ConversationPane({
           {pending ? '保存中…' : chat.draft || chat.draftQuotes?.length ? '草稿已保存' : ''}
         </small>
       )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { forgetSource } from './conversation-delete.js';
 import { revisionTerms } from './work-contract.js';
+import { steerQueued, demoSteer, type Steer } from './conversation-steer.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { isAbsolute, resolve } from 'node:path';
@@ -32,7 +33,7 @@ function readConversation(
 }
 
 export class Conversations {
-  constructor(readonly db: DatabaseSync) {
+  constructor(readonly db: DatabaseSync, private readonly steer: Steer | null = demoSteer) {
     db.exec('CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     db.exec('CREATE TABLE IF NOT EXISTS deleted_conversations (id TEXT PRIMARY KEY)');
   }
@@ -194,11 +195,13 @@ export class Conversations {
       }
     } else if (action === 'demoResult') {
       advanceDemo(chat, (input as Record<string, unknown>).result);
-    } else if (action === 'editQueued' || action === 'withdrawQueued') {
+    } else if (action === 'steerQueued' || action === 'editQueued' || action === 'withdrawQueued') {
       const { itemId } = input as Record<string, unknown>;
       const item = chat.queue?.find((entry) => entry.id === itemId);
       if (!item || item.state !== 'pending') invalid();
-      if (action === 'withdrawQueued') item.state = 'withdrawn';
+      if (action === 'steerQueued') {
+        steerQueued(chat, item, (input as Record<string, unknown>).expectedTurnId, this.steer);
+      } else if (action === 'withdrawQueued') item.state = 'withdrawn';
       else {
         if (!text.trim()) invalid();
         item.edits.push(item.text);

@@ -43,7 +43,7 @@ const groups = {
     'work-launch',
     'work-link',
   ],
-  T3: ['codex-adapter', 'codex-app-server', 'work-driver-contract', 'work-interactions', 'work-output'],
+  T3: ['conversation-steer', 'codex-adapter', 'codex-app-server', 'work-driver-contract', 'work-interactions', 'work-output'],
 };
 
 const serverFile = (name) => `apps/server/test/${name}.test.mjs`;

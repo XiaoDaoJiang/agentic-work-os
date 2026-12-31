@@ -1,20 +1,38 @@
+import {
+  useGraphResults,
+  GraphBranch,
+  dropTurn,
+  draftRound,
+  dragTurn,
+  findTurn,
+  type GraphActions,
+} from './conversation-actions';
 import React, { useState } from 'react';
 import { label, read, save } from './conversation-tabs';
 import { RecordPath, type Props } from './conversation-overview';
 import type { Conversation } from '../../server/src/work-contract';
 
-type Input = Props & { chat: Conversation };
+type Input = GraphActions & Props & { chat: Conversation };
 export function WorkGraph(props: Input) {
-  const [open, toggle] = useState(false);
+  const key = 'graph.' + props.chat.id + '.open';
+  const [open, toggle] = useState(() => read(key) === '1');
   return (
-    <details onToggle={(e) => toggle(e.currentTarget.open)}>
+    <details
+      className="work-graph"
+      open={open}
+      onToggle={(e) => {
+        toggle(e.currentTarget.open);
+        save(key, e.currentTarget.open ? '1' : '');
+      }}
+    >
       <summary>工作图</summary>
       {open && <Canvas {...props} />}
     </details>
   );
 }
 
-function Canvas({ chat, chats, edges, locate }: Input) {
+function Canvas({ chat, chats, edges, locate, routing, created }: Input) {
+  const [cut, preview] = useState('');
   const key = 'graph.' + chat.id + '.';
   const [scope, choose] = useState(() => read(key + 'scope'));
   const [query, search] = useState(() => read(key + 'query'));
@@ -47,9 +65,25 @@ function Canvas({ chat, chats, edges, locate }: Input) {
     }),
   );
   const active = nodes.find((n) => n.turn.id === selected);
+  const results = useGraphResults(chats, active?.turn.id ?? '');
+  const node = findTurn(chats, selected);
   const shown = nodes.filter(({ turn, title }) =>
     [title, turn.text, turn.reply, ...(turn.additionalReplies ?? [])].some((s) => s.includes(query)),
   );
+  const outputs = shown.flatMap(({ turn, title }) =>
+    (turn.previews ?? []).map((item) => (
+      <li key={turn.id + '.' + item.id}>
+        <button onClick={() => selectTurn(turn.id)}>
+          {title} → {item.name}
+        </button>
+      </li>
+    )),
+  );
+  function selectTurn(id: string) {
+    select(id);
+    save(key + 'selected', id);
+    pick('');
+  }
   const points = shown.map(({ turn, title }, i) => ({
     turn,
     title,
@@ -81,6 +115,9 @@ function Canvas({ chat, chats, edges, locate }: Input) {
   const replies = active ? [active.turn.reply, ...(active.turn.additionalReplies ?? [])] : [];
   return (
     <div role="region" aria-label="工作图">
+      <button className="tool-focus" aria-pressed={large} onClick={() => expand(!large)}>
+        {large ? '恢复分栏' : '聚焦工作图'}
+      </button>
       <select
         aria-label="查看范围"
         value={scope}
@@ -108,6 +145,12 @@ function Canvas({ chat, chats, edges, locate }: Input) {
         }}
       />
       <details>
+        <summary>预览产出 · {outputs.length}</summary>
+        <ul aria-label="预览产出" style={{ maxHeight: 220, overflow: 'auto' }}>
+          {outputs}
+        </ul>
+      </details>
+      <details>
         <summary>引用列表 · {rows.length}</summary>
         <div role="group" aria-label="引用列表" style={{ maxHeight: 220, overflow: 'auto' }}>
           {rows.map((edge) => (
@@ -130,9 +173,6 @@ function Canvas({ chat, chats, edges, locate }: Input) {
         >
           适应窗口
         </button>
-        <button aria-pressed={large} onClick={() => expand(!large)}>
-          {large ? '还原' : '临时放大'}
-        </button>
         <button
           disabled={!byId.has(selected)}
           onClick={() => {
@@ -148,6 +188,7 @@ function Canvas({ chat, chats, edges, locate }: Input) {
       <div
         role="group"
         aria-label="轮次画布"
+        {...dropTurn(chats, preview)}
         tabIndex={0}
         ref={viewport}
         style={{
@@ -198,6 +239,8 @@ function Canvas({ chat, chats, edges, locate }: Input) {
           {points.map(({ turn, title, x, y }) => (
             <button
               key={turn.id}
+              {...dragTurn(turn.id)}
+              {...results.target(turn.id)}
               title={title}
               aria-label={title}
               style={{
@@ -210,11 +253,7 @@ function Canvas({ chat, chats, edges, locate }: Input) {
                 outline: selected === turn.id ? '3px solid var(--accent)' : undefined,
               }}
               aria-pressed={selected === turn.id}
-              onClick={() => {
-                select(turn.id);
-                save(key + 'selected', turn.id);
-                pick('');
-              }}
+              onClick={() => selectTurn(turn.id)}
             >
               {points.length > 30
                 ? (title.startsWith('外部材料') ? '外部材料 · ' : '') +
@@ -224,6 +263,20 @@ function Canvas({ chat, chats, edges, locate }: Input) {
           ))}
         </div>
       </div>
+      {results.panel}
+      {chats.map((branch) => {
+        const from = branch.branchFrom;
+        if (!from || !core.has(branch.id)) return null;
+        const origin = chats.find((c) => c.id === from.id && c.turns[from.round - 1]?.id === from.turnId);
+        return (
+          <p key={branch.id}>
+            分支起点 · {origin ? label(origin) : '原对话不可用'} · 第 {from.round} 轮 → {label(branch)}
+          </p>
+        );
+      })}
+      {findTurn(chats, cut) && (
+        <GraphBranch key={cut} routing={routing} created={created} id={cut} close={() => preview('')} />
+      )}
       {current && (
         <div>
           {label(current.source)} → {label(current.target)}
@@ -233,6 +286,14 @@ function Canvas({ chat, chats, edges, locate }: Input) {
       {active && (
         <div>
           <strong>{active.title}</strong>
+          {node && (
+            <div className="pane-controls">
+              {node.turn.reply && !node.turn.interrupted && (
+                <button onClick={() => draftRound(routing, chat.id, selected)}>引用整轮到草稿</button>
+              )}
+              <button onClick={() => preview(selected)}>预览分支</button>
+            </div>
+          )}
           <p>{active.turn.text}</p>
           {replies.map((s, i) => (
             <p key={i}>{s || '暂无回复'}</p>

@@ -468,7 +468,8 @@ export type DraftQuote = {
 };
 
 export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
-  state: 'pending' | 'withdrawn' | 'submitted';
+  state: 'pending' | 'withdrawn' | 'submitted' | 'steered';
+  receipt?: { turnId: string; requestId: string; status: 'received' };
   edits: string[];
 };
 
