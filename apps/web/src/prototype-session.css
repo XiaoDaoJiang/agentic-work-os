@@ -1,0 +1,595 @@
+/* Conversation-home styling on the original session-layout DOM.
+   The source owns breakpoints, board geometry and selection behavior. */
+:root {
+  font:
+    14px/1.6 'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei UI',
+    sans-serif;
+  --line: #e5e8ee;
+  --ink: #495bd2;
+  --tint: #e9edff;
+  --dim: #656e7f;
+  --paper: #fff;
+  --rail: #f6f7f9;
+  --text: #22252c;
+  --fade: #f5f6f9;
+  background: var(--rail);
+  color: var(--text);
+}
+body {
+  background: var(--rail);
+}
+button,
+textarea,
+input {
+  color: inherit;
+}
+button:hover {
+  background: #6b789814;
+}
+button:focus-visible,
+textarea:focus-visible {
+  outline-color: var(--ink);
+}
+.green {
+  --ink: #147565;
+  --tint: #e1f5ed;
+}
+aside,
+.sideHead {
+  background: var(--rail);
+}
+aside {
+  padding-inline: 13px;
+}
+h1 {
+  font:
+    700 19px 'Segoe UI',
+    sans-serif;
+  letter-spacing: -0.55px;
+}
+.awosMark {
+  width: 29px;
+  height: 29px;
+  flex: none;
+}
+.sideHead .new {
+  border-radius: 11px;
+  height: 40px;
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px #25354d09;
+  gap: 10px;
+}
+.sideHead .new svg {
+  color: var(--ink);
+}
+kbd {
+  font:
+    11px 'Segoe UI',
+    sans-serif;
+  color: var(--dim);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.treeFilter {
+  background: transparent;
+  border: 1px solid transparent;
+  margin: 6px 0 2px;
+  gap: 10px;
+  padding: 7px 9px;
+}
+.treeFilter:focus-within {
+  background: var(--paper);
+  border-color: #a0ace6;
+  box-shadow: 0 0 0 3px #4856ed0a;
+}
+.treeFilter:focus-within kbd {
+  display: none;
+}
+.treeFilter input {
+  font-size: 14px;
+  color: var(--text);
+}
+#tree .project {
+  font-size: 14px;
+  margin-block: 7px 3px;
+}
+#tree .project .mark {
+  background: none;
+  color: var(--dim);
+}
+#tree .project .mark svg {
+  width: 18px;
+  height: 18px;
+}
+#tree ul ul {
+  border-color: #dee2eb;
+}
+#tree .group {
+  min-height: 33px;
+  color: var(--dim);
+}
+#tree .group.open {
+  background: var(--tint);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+#tree .treeName small {
+  background: transparent;
+  color: var(--dim);
+}
+#tree .group:not(:hover, :focus-within) .icon {
+  opacity: 0;
+}
+#tree .group:hover .icon {
+  opacity: 1;
+}
+#tree .treeName:hover {
+  color: var(--ink);
+}
+.pinned,
+.footSide {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  margin: 6px 0;
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+  color: var(--dim);
+}
+.footSide {
+  border-bottom: 0;
+}
+#tabs .tab,
+.pages .tab {
+  border-radius: 9px;
+  gap: 0;
+}
+.tab.active {
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px #1d305008;
+  color: var(--text);
+  font-weight: 550;
+}
+#tabs .tab > button:first-child svg {
+  margin-right: 7px;
+  vertical-align: -3px;
+  width: 15px;
+}
+#tabs .active > button:first-child svg {
+  color: var(--ink);
+}
+#tabs .tab.over {
+  box-shadow: inset 2px 0 var(--ink);
+}
+#tabs .tab .icon svg {
+  width: 14px;
+}
+#tabs .tab:not(.active) .icon {
+  opacity: 0.55;
+}
+#tabs .tab {
+  cursor: grab;
+}
+#tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  scrollbar-width: none;
+}
+#more,
+.arrangement {
+  flex: none;
+}
+.arrangement {
+  margin-left: auto;
+  gap: 4px;
+  color: var(--dim);
+}
+.arrangement [data-act='four'],
+.arrangement [data-act='pair'] {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.arrangement button:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+#desk {
+  position: relative;
+}
+#desk[data-drop]:after {
+  position: absolute;
+  inset: 5px 50% 5px 5px;
+  border: 2px dashed var(--ink);
+  background: color-mix(in srgb, var(--tint) 88%, transparent);
+  border-radius: 14px;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  color: var(--ink);
+  content: '在左侧打开';
+}
+#desk[data-drop='right']:after {
+  inset: 5px 5px 5px 50%;
+  content: '在右侧打开';
+}
+section {
+  border-color: var(--line);
+  background: var(--paper);
+  border-radius: 15px;
+}
+section:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 40%, var(--line));
+}
+header .grow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+header small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 43%;
+  font-size: 12px;
+}
+header small:after {
+  content: '  ›';
+  padding-left: 6px;
+}
+header strong {
+  font-size: 15px;
+}
+header .mark {
+  width: 19px;
+  height: 24px;
+  background: transparent;
+  color: var(--dim);
+}
+header .mark svg {
+  width: 16px;
+  height: 16px;
+}
+header .icon,
+.tools .icon {
+  color: var(--dim);
+  width: 28px;
+}
+header {
+  padding: 9px 15px 4px;
+  gap: 5px;
+}
+.tools {
+  padding: 0 13px 7px;
+  gap: 3px;
+}
+.tools button {
+  font-size: 12.5px;
+}
+.tools .splitMode[aria-pressed='true'] {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.tools svg {
+  width: 15px;
+}
+.grip:hover:before {
+  background: var(--ink);
+}
+.scroll,
+.content {
+  scrollbar-color: transparent transparent;
+}
+.scroll:hover,
+.content:hover {
+  scrollbar-color: #cad0dd transparent;
+}
+.ask,
+.answer {
+  font-size: 15px;
+  line-height: 1.8;
+}
+.ask {
+  border-radius: 18px 18px 5px 18px;
+  background: var(--fade);
+  padding: 11px 16px;
+  margin-bottom: 20px;
+}
+.by {
+  margin-bottom: 9px;
+  gap: 7px;
+}
+.by b {
+  font-size: 14px;
+}
+.by .mark {
+  background: transparent;
+  width: 23px;
+  height: 23px;
+}
+.by .awosMark {
+  width: 23px;
+  height: 23px;
+}
+.acts button {
+  font-size: 12px;
+  color: var(--dim);
+}
+article .citation {
+  border: 0;
+  background: var(--fade);
+  border-radius: 8px;
+}
+.citation summary {
+  color: var(--dim);
+}
+.citation summary svg {
+  color: var(--ink);
+}
+.art,
+.cost {
+  border-radius: 14px;
+}
+.art {
+  background: var(--paper);
+  border-color: var(--line);
+  max-width: 520px;
+  box-shadow: 0 2px 5px #192e5006;
+}
+.art:hover {
+  border-color: #a2ace8;
+}
+.art.scenic {
+  display: block;
+}
+.art.scenic span {
+  display: block;
+  padding: 11px 15px;
+  font-weight: 600;
+}
+.ph-sea {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 800/192;
+}
+form {
+  padding: 12px 13px 10px;
+  box-shadow:
+    0 8px 28px #20305b0e,
+    0 2px 6px #25334b08;
+  border-color: #d7dce6;
+  border-radius: 19px;
+  background: var(--paper);
+}
+form > .row small {
+  text-align: right;
+  margin-right: 5px;
+}
+form button.icon {
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+form [data-act='materials'] {
+  background: var(--fade);
+}
+form button.primary:disabled {
+  background: #484c55;
+  color: white;
+}
+form:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 58%, white);
+  box-shadow: 0 0 0 3px #6777de10;
+}
+textarea {
+  font-size: 14px;
+  padding: 3px 4px 0;
+}
+textarea::placeholder {
+  color: #848c9a;
+}
+.extra .pages {
+  background: var(--rail);
+}
+.pages .tab.active {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--text);
+}
+.sheet,
+.sheet .copy {
+  background: var(--paper);
+}
+.content {
+  background: var(--rail);
+}
+.board {
+  --accent: #495bd2;
+  --shade: #e9edff;
+}
+.gview {
+  background-color: var(--rail);
+  background-image: radial-gradient(#cdd4e1 0.8px, transparent 0.95px);
+}
+.board .gscope button[aria-pressed='true'] {
+  background: #343c51;
+}
+footer button,
+#samples button {
+  font-size: 12px;
+}
+footer {
+  color: var(--dim);
+}
+#samples button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px #d9def9;
+}
+#simulate {
+  border-color: var(--line);
+}
+dialog label {
+  display: grid;
+  gap: 8px;
+}
+dialog input,
+dialog select {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-width: 0;
+  width: 100%;
+  background: var(--paper);
+}
+.manage {
+  display: grid;
+  gap: 3px;
+}
+.manage button {
+  justify-content: flex-start;
+}
+body.night {
+  filter: invert(1) hue-rotate(180deg);
+}
+body.night :is(video, .ph-sea, .land, .awosMark) {
+  filter: invert(1) hue-rotate(180deg);
+}
+@media (min-width: 1091px) {
+  body {
+    grid-template-columns: clamp(229px, 18vw, 270px) minmax(0, 1fr);
+  }
+}
+@container (max-width:520px) {
+  .answer,
+  .ask {
+    font-size: 14px;
+  }
+  .tools {
+    gap: 2px;
+    padding: 0 7px 7px;
+  }
+  .tools button {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .tools .splitMode span {
+    display: none;
+  }
+  header {
+    padding: 7px 9px 4px;
+  }
+  .tools button.splitMode:not(.icon) svg {
+    display: inline-block;
+  }
+  .tools .splitMode {
+    width: 29px;
+  }
+  .tools .splitMode[aria-pressed='true'] {
+    background: var(--tint);
+    color: var(--ink);
+  }
+  .tools:has(.notify[hidden]) button.splitMode {
+    width: auto;
+  }
+  .tools:has(.notify[hidden]) button.splitMode span {
+    display: inline;
+  }
+}
+@container (max-width:385px) {
+  header small {
+    max-width: 42%;
+  }
+  header strong {
+    font-size: 14px;
+  }
+  header .mark {
+    display: none;
+  }
+  header button.icon {
+    width: 24px;
+  }
+  .tools .splitMode {
+    width: 25px;
+    padding: 0;
+  }
+  form {
+    padding: 9px;
+    margin: 8px 10px 11px;
+    border-radius: 16px;
+  }
+  textarea {
+    font-size: 13px;
+  }
+  .acts {
+    flex-wrap: wrap;
+  }
+}
+@container (max-width:490px) {
+  .inside .grip:before {
+    height: 3px;
+    width: 34px;
+  }
+  .inside .grip {
+    background: linear-gradient(transparent 45%, var(--line) 45% 55%, transparent 55%);
+  }
+  .inside:has(.extra:not([hidden])) form {
+    padding: 7px 10px;
+  }
+  .inside:has(.extra:not([hidden])) textarea {
+    height: 30px;
+    min-height: 30px;
+  }
+}
+@container (max-width:315px) {
+  .tools .splitMode span,
+  .tools:has(.notify[hidden]) button.splitMode span {
+    display: none;
+  }
+  header small {
+    max-width: 33%;
+  }
+  header .icon {
+    width: 22px;
+  }
+}
+#desk .inside:has(.pages:not([hidden])):has(.extra:not([hidden])) .art:not(.scenic) .land {
+  display: none;
+}
+#desk .inside:has(.pages:not([hidden])):has(.extra:not([hidden])) .art:not(.scenic) {
+  padding: 8px 13px;
+  justify-content: space-between;
+}
+.art.scenic svg {
+  max-height: initial;
+}
+footer #simulate:disabled {
+  color: var(--dim);
+}
+#samples button[aria-pressed='true'] {
+  color: var(--ink);
+}
+@media (max-width: 800px) {
+  nav {
+    gap: 3px;
+  }
+  .arrangement {
+    gap: 1px;
+  }
+  #tabs .tab {
+    max-width: 218px;
+  }
+  footer {
+    gap: 4px;
+  }
+  #samples button {
+    padding-inline: 7px;
+  }
+}

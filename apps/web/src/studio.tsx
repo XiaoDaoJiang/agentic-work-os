@@ -60,8 +60,6 @@ import {
   type PracticeDrafts,
 } from './studio-practices';
 import './studio.css';
-import { PrototypeHome } from './prototype-home';
-declare const __AWOS_PROTOTYPE__: boolean;
 
 type WriteData = Omit<WorkInput, 'requestId'> | Omit<WorkChange, 'requestId'>;
 
@@ -1049,7 +1047,6 @@ function App() {
       : receivedRevision
         ? ''
         : '没有收到这次修改的提交结果。请核对后重试。';
-  if (__AWOS_PROTOTYPE__) return <PrototypeHome projects={[...organization.index.values()].map(entry => entry.project)} />;
   return (
     <div className="studio-shell">
       <a
