@@ -3,6 +3,7 @@ import type { Conversation } from '../../server/src/work-contract';
 import { json, post } from './studio-request';
 import './conversations.css';
 import { QuoteCards, Reply, type Transfer, type Routing, type QuoteAction } from './conversation-quotes';
+import { Previews, PreviewSources } from './conversation-previews';
 
 import { label, dragType, useReadingPosition, useConversationTabs } from './conversation-tabs';
 const endpoint = '/api/conversations';
@@ -69,6 +70,7 @@ export function ConversationPane({
     (q) => chats.find((c) => c.id === q.sourceId)?.project !== chat.project,
   );
   const handled = useRef<Transfer | undefined>(undefined);
+  const [demo, setDemo] = useState('');
   const position = useReadingPosition(chat.id);
   const destinations = new Map<string, React.ReactNode[]>();
   for (const target of chats)
@@ -112,6 +114,7 @@ export function ConversationPane({
         id,
         revision,
         text: value,
+        demo: action === 'submit' ? demo : undefined,
         submissionId,
       }).catch(async (error) => {
         if (!submissionId) throw error;
@@ -126,8 +129,16 @@ export function ConversationPane({
       .then(
         (saved) => {
           update(saved);
+          if (action === 'submit') {
+            const channel = new BroadcastChannel('awos.preview');
+            channel.postMessage(saved.id);
+            channel.close();
+          }
           if (last.current === request) retain(false);
-          if (action === 'submit') setText(saved.draft);
+          if (action === 'submit') {
+            setText(saved.draft);
+            setDemo('');
+          }
         },
         (reason) => setError(reason.message + ' 请复制保留输入后刷新核对。'),
       )
@@ -150,6 +161,7 @@ export function ConversationPane({
   }, [incoming, hidden]);
   return (
     <section hidden={hidden} aria-label={label(chat)}>
+      <Previews chat={chat} />
       <h2>{label(chat)}</h2>
       <div className="pane-controls">{controls}</div>
       <div aria-label="对话记录" role="group" className="conversation-history" {...position.history}>
@@ -168,6 +180,7 @@ export function ConversationPane({
               save={save}
               disabled={busy || !!error}
             />
+            <PreviewSources turn={turn} />
             {destinations.get(turn.id)}
           </article>
         ))}
@@ -188,6 +201,16 @@ export function ConversationPane({
       />
       {!!chat.draftQuotes?.length && <p>提交后在本对话保留摘录，演示不会发送给助手。</p>}
       <p>仅保存在本机。访问目录、写文件或执行前需另行授权。</p>
+      <label>
+        演示成果{' '}
+        <select disabled={busy} value={demo} onChange={(e) => setDemo(e.target.value)}>
+          <option value="">无</option>
+          <option value="html">报价单</option>
+          <option value="web">运行网页</option>
+          <option value="audio">静音样本</option>
+          <option value="media">封面与成片（同一批）</option>
+        </select>
+      </label>
       <button
         className="nav-item"
         disabled={
@@ -254,6 +277,24 @@ export function ConversationWorkspace({
 
   useEffect(() => {
     json<Conversation[]>(endpoint).then(setChats, (reason) => setError(reason.message));
+    const channel = new BroadcastChannel('awos.preview');
+    channel.onmessage = ({ data }) => {
+      json<Conversation[]>(endpoint).then(
+        (items) => {
+          const next = items.find((item) => item.id === data);
+          if (next)
+            setChats((current) =>
+              current?.map((chat) =>
+                chat.id === data && next.turns.length > chat.turns.length
+                  ? { ...chat, turns: next.turns }
+                  : chat,
+              ),
+            );
+        },
+        (reason) => setError(reason.message),
+      );
+    };
+    return () => channel.close();
   }, []);
   const open = (key: string) => navigate('/?conversation=' + encodeURIComponent(key));
   const [saving, setSaving] = useState<string[]>([]);
