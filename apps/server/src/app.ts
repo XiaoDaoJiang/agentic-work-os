@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store, acquireDatabaseMutex } from './store.js';
+import { Conversations } from './conversations.js';
 import { ApiError, parseReviewRequest, type Run } from './contracts.js';
 import { MockExecutor } from './mock-executor.js';
 import { codexDriver, codexProfile } from './codex-adapter.js';
@@ -100,6 +101,7 @@ export async function createApplication(options: ApplicationOptions) {
     },
     examples, demoResult, demoSteps
   });
+  const conversations = new Conversations(store.db);
   const organization = works.organization;
   const links = new WorkLinks(works, organization);
   const capabilities = () => {
@@ -156,6 +158,10 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (path === '/api/conversations') {
+      if (method === 'GET') { send(res, 200, conversations.list()); return; }
+      if (method === 'POST') { send(res, 200, conversations.change(await readJson(req))); return; }
+    }
     if (method === 'POST' && path === '/api/work-directory') {
       send(res, 200, await directories.browse(await readJson(req)));
       return;

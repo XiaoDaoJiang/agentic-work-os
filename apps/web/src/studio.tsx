@@ -47,6 +47,7 @@ import {
 } from './studio-view';
 import { workHref } from './work-location';
 import { useProjects } from './main';
+import { ConversationWorkspace } from './conversations';
 import { projectRecords } from './studio-grouping';
 import type { CodeTask, TaskInput } from '../../server/src/contracts';
 import { pollVisible } from './poll-visible';
@@ -1106,7 +1107,7 @@ function App() {
             ) : (
               <>
                 <Icon name="compose" />
-                <span>新工作</span>
+                <span>{route.conversation ? '对话' : '新工作'}</span>
               </>
             )}
           </div>
@@ -1142,7 +1143,13 @@ function App() {
             {!dataError && feedback}
           </div>
           {!workId && !archive && projects.alerts}
-          {inProject ? (
+          {route.conversation ? (
+            <ConversationWorkspace
+              id={route.conversation}
+              navigate={navigate}
+              projects={[...organization.index.values()].map((entry) => entry.project)}
+            />
+          ) : inProject ? (
             projects.detail
           ) : workId ? (
             current ? (

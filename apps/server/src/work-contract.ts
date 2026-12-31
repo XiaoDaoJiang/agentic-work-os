@@ -425,3 +425,13 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
   backlinks: WorkReference[];
   unavailable: number;
 };
+
+export type Turn = { id: string; text: string; reply: string };
+export type Conversation = {
+  id: string;
+  project: string;
+  title: string;
+  revision: number;
+  draft: string;
+  turns: Turn[];
+};

@@ -1,0 +1,48 @@
+.conversation-workspace {
+  display: grid;
+  grid-template-columns: minmax(140px, 26%) minmax(0, 1fr);
+  gap: 24px;
+  padding-block: 24px;
+  overflow-wrap: anywhere;
+}
+.conversation-workspace h2 {
+  font-size: 20px;
+  margin: 0 0 20px;
+}
+.conversation-workspace nav {
+  border-right: 1px solid var(--line);
+  padding-right: 12px;
+}
+.conversation-workspace nav button {
+  text-align: left;
+  white-space: normal;
+}
+.conversation-workspace input,
+.conversation-workspace textarea {
+  display: block;
+  margin-top: 10px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.conversation-workspace article {
+  margin-block: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.conversation-workspace p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.conversation-workspace small {
+  color: var(--muted);
+}
+.conversation-workspace :is(section, form) > button {
+  background: var(--accent-tint);
+  color: var(--accent);
+  width: fit-content;
+  margin-bottom: 8px;
+}

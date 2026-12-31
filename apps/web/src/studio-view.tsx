@@ -577,7 +577,7 @@ export const Sidebar = memo(function Sidebar({
   useEffect(() => {
     records.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
   }, [selectedId, index, group, folds]);
-  const newWork = !selectedId && !route.archive;
+  const newWork = !selectedId && !route.archive && !route.conversation;
   return (
     <aside className="studio-rail" aria-label="工作导航">
       <div className="rail-head">
@@ -585,6 +585,15 @@ export const Sidebar = memo(function Sidebar({
           <Brand />
         </Link>
         <nav className="rail-nav" aria-label="工作分类">
+          <Link
+            href="/?conversation=new"
+            navigate={navigate}
+            className="nav-item"
+            selected={!!route.conversation}
+          >
+            <Icon name="compose" />
+            新对话
+          </Link>
           <Link href="/" navigate={navigate} className="nav-item new-work" selected={newWork}>
             <Icon name="compose" />
             新工作
