@@ -1,4 +1,4 @@
-import { advanceDemo } from './conversation-queue.js';
+import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -21,7 +21,9 @@ function readConversation(
   const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
   for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   for (const turn of [...chat.turns, ...(chat.queue ?? [])]) {
-    for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+    for (const quote of turn.quotes ?? []) {
+      if (quote.sourceStatus !== 'erased') quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+    }
   }
   return chat;
 }
@@ -111,7 +113,9 @@ export class Conversations {
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'demoResult') {
+    if (action === 'deleteExcerpt') {
+      deleteExcerpt(chat, (input as Record<string, unknown>).quoteId);
+    } else if (action === 'demoResult') {
       advanceDemo(chat, (input as Record<string, unknown>).result);
     } else if (action === 'editQueued' || action === 'withdrawQueued') {
       const { itemId } = input as Record<string, unknown>;

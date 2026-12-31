@@ -43,7 +43,7 @@ export function ConversationPane({
   for (const target of chats)
     target.turns.forEach((turn, index) => {
       for (const quote of turn.quotes ?? []) {
-        if (quote.sourceId !== chat.id) continue;
+        if (quote.sourceStatus === 'erased' || quote.sourceId !== chat.id) continue;
         const links = destinations.get(quote.turnId) ?? [];
         links.push(
           <button
@@ -138,7 +138,7 @@ export function ConversationPane({
             <small>第 {index + 1} 轮</small>
             <p>{turn.text}</p>
             {turn.quotes?.length ? (
-              <QuoteCards routing={routing} chat={chat} submitted={turn} save={save} disabled />
+              <QuoteCards routing={routing} chat={chat} submitted={turn} save={save} disabled={busy || !!error} />
             ) : null}
             <Reply
               chat={chat}

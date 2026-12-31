@@ -10,6 +10,7 @@ export function visibleEdges(chats: Conversation[]) {
   return chats.flatMap((target) =>
     target.turns.flatMap((turn, index) =>
       (turn.quotes ?? []).flatMap((quote) => {
+        if (quote.sourceStatus === 'erased') return [];
         const source = quote.sourceId && byId.get(quote.sourceId);
         if (
           !source ||
@@ -32,7 +33,7 @@ export function ConversationGraph({ chat, routing }: { chat: Conversation; routi
     ({ source, target }) => source.id === chat.id || target.id === chat.id,
   );
 
-  async function locate(quote: SubmittedQuote, source: boolean) {
+  async function locate(quote: Exclude<SubmittedQuote, { sourceStatus: 'erased' }>, source: boolean) {
     const chats = await json<Conversation[]>('/api/conversations').catch(() => []);
     const saved = visibleEdges(chats).find(
       ({ quote: item }) =>

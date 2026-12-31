@@ -445,7 +445,8 @@ export type Turn = {
   previews?: Preview[];
   quotes?: SubmittedQuote[];
 };
-export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };
+export type ErasedQuote = { id: string; targetId: string; targetTurnId: string; sourceStatus: 'erased' };
+export type SubmittedQuote = (DraftQuote & { targetId: string; targetTurnId: string }) | ErasedQuote;
 export type DraftQuote = {
   sourceId?: string;
   version?: string;

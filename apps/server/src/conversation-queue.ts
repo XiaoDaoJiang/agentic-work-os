@@ -1,7 +1,7 @@
 import { ApiError } from './contracts.js';
-import type { Conversation, DraftQuote } from './work-contract.js';
+import type { Conversation, DraftQuote, ErasedQuote } from './work-contract.js';
 
-export function canAdvance(result: unknown, quotes: DraftQuote[] = []) {
+export function canAdvance(result: unknown, quotes: (DraftQuote | ErasedQuote)[] = []) {
   return (
     result === 'completed' &&
     quotes.every((q) => q.sourceStatus === 'current' || q.sourceStatus === 'updated')
@@ -35,4 +35,19 @@ export function advanceDemo(chat: Conversation, result: unknown) {
     reply: '演示 · 已记下要求，未读取目录、未执行、未发送。',
   });
   chat.runState = 'busy';
+}
+
+export function deleteExcerpt(chat: Conversation, quoteId: unknown) {
+  let found = false;
+  for (const record of [...chat.turns, ...(chat.queue ?? [])]) {
+    if (!record.quotes) continue;
+    for (const [index, quote] of record.quotes.entries()) {
+      if (quote.id !== quoteId || quote.sourceStatus === 'erased' || !quote.excerpt) continue;
+      const { id, targetId, targetTurnId } = quote;
+      if (targetId !== chat.id || targetTurnId !== record.id) continue;
+      record.quotes[index] = { id, targetId, targetTurnId, sourceStatus: 'erased' };
+      found = true;
+    }
+  }
+  if (!found) throw new ApiError(400, 'NO_EXCERPT', '找不到这条已保存的摘录。');
 }

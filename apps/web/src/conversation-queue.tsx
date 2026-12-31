@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import type { Conversation } from '../../server/src/work-contract';
 
+import { ExcerptMenu, type DeleteAction } from './conversation-quotes';
+
 export type QueueAction =
+  | DeleteAction
   | { action: 'editQueued' | 'withdrawQueued'; itemId: string }
   | { action: 'demoResult'; result: string };
 
@@ -42,15 +45,29 @@ export function ConversationQueue({
                 : '已转入演示轮 · 未提供'}
           </small>
           <p>{item.text}</p>
-          {item.quotes?.map((q) => (
-            <small key={q.id}>
-              {q.sourceStatus === 'updated'
-                ? '来源有更新，保留原选择'
-                : q.sourceStatus === 'current'
-                  ? '已引用原选择'
-                  : '引用不可用'}
-            </small>
-          ))}
+          {item.quotes?.map((q) =>
+            q.sourceStatus === 'erased' ? (
+              <small key={q.id}>
+                {item.state === 'pending' ? '已暂停 · 摘录已删除，请撤回后重新提交' : '摘录已删除'}
+              </small>
+            ) : (
+              <React.Fragment key={q.id}>
+                <small key={q.id}>
+                  {q.sourceStatus === 'updated'
+                    ? '来源有更新，保留原选择'
+                    : q.sourceStatus === 'current'
+                      ? '已引用原选择'
+                      : '引用不可用'}
+                </small>
+                {item.state !== 'submitted' && q.excerpt && q.targetId === chat.id && (
+                  <>
+                    <p>{q.excerpt}</p>
+                    <ExcerptMenu quoteId={q.id} disabled={disabled || !!editing} save={save} />
+                  </>
+                )}
+              </React.Fragment>
+            ),
+          )}
           {!!item.edits.length && (
             <details>
               <summary>修改记录</summary>
