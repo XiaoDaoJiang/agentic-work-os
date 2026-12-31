@@ -1,3 +1,4 @@
+import { forgetSource } from './conversation-delete.js';
 import { revisionTerms } from './work-contract.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
@@ -32,6 +33,7 @@ function readConversation(
 export class Conversations {
   constructor(readonly db: DatabaseSync) {
     db.exec('CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    db.exec('CREATE TABLE IF NOT EXISTS deleted_conversations (id TEXT PRIMARY KEY)');
   }
 
   depthLimit(value?: unknown): number {
@@ -69,13 +71,35 @@ export class Conversations {
 
   get(id: string): Conversation {
     const chat = this.raw(id);
+    if (!chat && this.db.prepare('SELECT id FROM deleted_conversations WHERE id=?').get(id))
+      throw new ApiError(410, 'DELETED_CONVERSATION', '会话已删除。');
     if (!chat) throw new ApiError(404, 'MISSING_CONVERSATION', '找不到这条对话。');
     return readConversation(chat, (key) => this.raw(key));
   }
 
-  change(input: unknown): Conversation {
+  change(input: unknown): Conversation | { deleted: string } {
     if (!input || typeof input !== 'object') invalid();
     const { action, project, id, text, revision, parentId } = input as Record<string, unknown>;
+    if (action === 'delete' && typeof id === 'string') {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const chat = this.get(id);
+        if (!chat.archived) throw new ApiError(409, 'NOT_ARCHIVED', '只能删除已归档会话。');
+        if (chat.revision !== revision)
+          throw new ApiError(409, 'CONVERSATION_CHANGED', '会话已更新，请刷新后重新核对。');
+        this.db.prepare('DELETE FROM conversations WHERE id=?').run(id);
+        this.db.prepare('INSERT INTO deleted_conversations VALUES (?)').run(id);
+        const update = this.db.prepare('UPDATE conversations SET data=? WHERE id=?');
+        for (const other of this.list()) {
+          if (forgetSource(other, id)) update.run(JSON.stringify(other), other.id);
+        }
+        this.db.exec('COMMIT');
+        return { deleted: id };
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
     if (action === 'branch' && typeof id === 'string') {
       const source = this.get(id);
       if (revision !== source.revision)

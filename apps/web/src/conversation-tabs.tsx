@@ -133,6 +133,10 @@ export function useConversationTabs(
   );
   return {
     toolbar,
+    remove: (key: string) => {
+      change(groups.map((group) => group.filter((item) => item !== key)).filter((group) => group.length));
+      if (id === key) open(active.find((item) => item !== key) ?? 'new');
+    },
     reveal: (key: string) => {
       setFocus('');
       if (!active.includes(key)) open(key);
