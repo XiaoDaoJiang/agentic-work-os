@@ -1737,6 +1737,9 @@ kbd {
   }
 }
 @media (max-width: 366px) {
+  .rail-nav .symbol {
+    display: none;
+  }
   .work-actions .button {
     padding-inline: 6px;
   }
