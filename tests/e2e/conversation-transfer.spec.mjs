@@ -35,7 +35,19 @@ test('并排选段进入目标原光标，核对双方项目后取消再提交',
     const reply = a.getByLabel('第 1 轮回复');
     await reply.press('Control+Home');
     await reply.press('Shift+ArrowRight');
+    const gate = Promise.withResolvers();
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'quote')
+        await gate.promise;
+      await route.continue();
+    });
     await a.getByRole('button', { name: '引用到 乙 · 评审' }).press('Enter', { timeout: 3000 });
+    try {
+      await expect(draft).toBeFocused();
+      await expect(b.getByText('提交演示', { exact: true })).toBeDisabled({ timeout: 1000 });
+    } finally {
+      gate.resolve();
+    }
     const card = b.getByLabel('草稿引用');
     await expect(card).toContainText('甲 · 账本 · 第 1 轮 · 选段 · 演');
     await expect(draft).toBeFocused();

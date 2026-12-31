@@ -206,7 +206,7 @@ export class Conversations {
       chat.turns.push({
         id: turnId,
         text,
-        previews,
+        ...(previews && { previews }),
         quotes,
         submissionId: submissionId as string | undefined,
         submittedRevision: revision,

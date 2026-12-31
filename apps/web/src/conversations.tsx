@@ -179,7 +179,7 @@ export function ConversationPane({
       <button
         className="nav-item"
         disabled={
-          busy ||
+          pending ||
           !!error ||
           !text.trim() ||
           chat.draftQuotes?.some(
