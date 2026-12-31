@@ -434,8 +434,20 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
   unavailable: number;
 };
 
-export type Turn = { id: string; text: string; reply: string };
+export type Turn = {
+  id: string;
+  text: string;
+  reply: string;
+  submissionId?: string;
+  submittedRevision?: number;
+  quotes?: SubmittedQuote[];
+};
+export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };
 export type DraftQuote = {
+  sourceId?: string;
+  version?: string;
+  selectedBy?: 'user';
+  sourceStatus?: 'current' | 'updated' | 'legacy' | 'unavailable';
   id: string;
   turnId: string;
   start: number;

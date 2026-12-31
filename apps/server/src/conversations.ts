@@ -3,10 +3,20 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApiError } from './contracts.js';
 
+import { checkQuote, version } from './conversation-source.js';
 import type { Conversation } from './work-contract.js';
 
 function invalid(): never {
   throw new ApiError(400, 'INVALID_CONVERSATION', '请核对项目和对话要求。');
+}
+
+function readConversation(data: unknown): Conversation {
+  const chat: Conversation = JSON.parse(String(data));
+  for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+  for (const turn of chat.turns) {
+    for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, chat);
+  }
+  return chat;
 }
 
 export class Conversations {
@@ -37,13 +47,13 @@ export class Conversations {
     return this.db
       .prepare('SELECT data FROM conversations ORDER BY rowid DESC')
       .all()
-      .map((row) => JSON.parse(String(row.data)));
+      .map((row) => readConversation(row.data));
   }
 
   get(id: string): Conversation {
     const row = this.db.prepare('SELECT data FROM conversations WHERE id=?').get(id);
     if (!row) throw new ApiError(404, 'MISSING_CONVERSATION', '找不到这条对话。');
-    return JSON.parse(String(row.data));
+    return readConversation(row.data);
   }
 
   change(input: unknown): Conversation {
@@ -71,6 +81,15 @@ export class Conversations {
     }
     if (typeof id !== 'string' || typeof text !== 'string' || text.length > 12000) invalid();
     const chat = this.get(id);
+    const { submissionId } = input as Record<string, unknown>;
+    if (action === 'submit' && submissionId !== undefined) {
+      if (typeof submissionId !== 'string' || !submissionId || submissionId.length > 128) invalid();
+      const original = chat.turns.find((turn) => turn.submissionId === submissionId);
+      if (original) {
+        if (original.text !== text || original.submittedRevision !== revision) invalid();
+        return chat;
+      }
+    }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
     if (action === 'quote') {
@@ -92,6 +111,10 @@ export class Conversations {
       (chat.draftQuotes ??= []).push({
         id: randomUUID(),
         turnId: turn.id,
+        sourceId: chat.id,
+        version: version(turn.reply),
+        selectedBy: 'user',
+        sourceStatus: 'current',
         start,
         end,
         scope,
@@ -102,9 +125,29 @@ export class Conversations {
       if (!chat.draftQuotes?.some((item) => item.id === quoteId)) invalid();
       chat.draftQuotes = chat.draftQuotes.filter((item) => item.id !== quoteId);
     } else if (action === 'draft') chat.draft = text;
-    else if (action === 'submit' && text.trim() && !chat.draftQuotes?.length) {
+    else if (action === 'submit' && text.trim()) {
       if (!chat.turns.length) chat.title = Array.from(text.trim().split('\n')[0]!).slice(0, 32).join('');
-      chat.turns.push({ id: randomUUID(), text, reply: '演示 · 已记下要求，未读取目录、未执行、未发送。' });
+      if (
+        chat.draftQuotes?.some(
+          (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',
+        )
+      )
+        throw new ApiError(409, 'QUOTE_UNAVAILABLE', '无法核对原选择，请移除或重新选择。');
+      const turnId = randomUUID();
+      const quotes = chat.draftQuotes?.map((quote) => ({
+        ...quote,
+        targetId: chat.id,
+        targetTurnId: turnId,
+      }));
+      chat.draftQuotes = [];
+      chat.turns.push({
+        id: turnId,
+        text,
+        quotes,
+        submissionId: submissionId as string | undefined,
+        submittedRevision: revision,
+        reply: '演示 · 已记下要求，未读取目录、未执行、未发送。',
+      });
       chat.draft = '';
     } else invalid();
     chat.revision++;

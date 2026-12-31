@@ -162,3 +162,25 @@ test('会话归属检查整棵子树、项目和循环，调低限制后仍可�
   assert.match(check({ id: 'new', project: '乙' }, 'b', 3), /项目/);
   assert.equal(check(chats[1], undefined, 1), undefined);
 });
+
+test('仅在来源可读且原选择仍可核对时沿用旧版', async () => {
+  const { checkQuote } = await import('../src/conversation-source.ts');
+  const quote = {
+    sourceId: 'A',
+    turnId: '1',
+    selectedBy: 'user',
+    version: 'old',
+    scope: 'selection',
+    start: 0,
+    end: 2,
+    excerpt: '原句',
+  };
+  const source = { id: 'A', turns: [{ id: '1', reply: '原句，新内容' }] };
+  assert.equal(checkQuote(quote, source), 'updated');
+  assert.equal(checkQuote(quote, undefined), 'unavailable');
+  assert.equal(checkQuote(quote, { ...source, id: 'B' }), 'unavailable');
+  assert.equal(checkQuote({ ...quote, version: undefined }, source), 'legacy');
+  assert.equal(checkQuote({ ...quote, scope: 'reply' }, source), 'unavailable');
+  source.turns[0].reply = '别的原句';
+  assert.equal(checkQuote(quote, source), 'unavailable');
+});

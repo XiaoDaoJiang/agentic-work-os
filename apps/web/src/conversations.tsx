@@ -23,6 +23,26 @@ export function ConversationPane({
   update: (value: Conversation) => void;
 }) {
   const position = useReadingPosition(chat.id);
+  const destinations = new Map<string, React.ReactNode[]>();
+  chat.turns.forEach((turn, index) => {
+    for (const quote of turn.quotes ?? []) {
+      if (quote.sourceId !== chat.id) continue;
+      const links = destinations.get(quote.turnId) ?? [];
+      links.push(
+        <button
+          key={quote.id}
+          onClick={() => {
+            const details = document.getElementById('quote-' + quote.id) as HTMLDetailsElement;
+            details.open = true;
+            details.querySelector('summary')?.focus();
+          }}
+        >
+          查看第 {index + 1} 轮引用
+        </button>,
+      );
+      destinations.set(quote.turnId, links);
+    }
+  });
   const [text, setText] = useState(chat.draft);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,12 +52,20 @@ export function ConversationPane({
     setPending(true);
     retain(true);
     if (action === 'submit') setBusy(true);
+    const submissionId = action === 'submit' ? crypto.randomUUID() : undefined;
     const request = last.current.then(({ id, revision }) =>
       post<Conversation>(endpoint, {
         ...(typeof action === 'string' ? { action } : action),
         id,
         revision,
         text: value,
+        submissionId,
+      }).catch(async (error) => {
+        if (!submissionId) throw error;
+        const chats = await json<Conversation[]>(endpoint);
+        const saved = chats.find((item) => item.id === id);
+        if (saved?.turns.some((turn) => turn.submissionId === submissionId)) return saved;
+        throw error;
       }),
     );
     last.current = request;
@@ -46,7 +74,7 @@ export function ConversationPane({
         (saved) => {
           update(saved);
           if (last.current === request) retain(false);
-          if (action === 'submit') setText('');
+          if (action === 'submit') setText(saved.draft);
         },
         (reason) => setError(reason.message + ' 请复制保留输入后刷新核对。'),
       )
@@ -66,7 +94,9 @@ export function ConversationPane({
           <article key={turn.id}>
             <small>第 {index + 1} 轮</small>
             <p>{turn.text}</p>
+            {turn.quotes?.length ? <QuoteCards chat={chat} submitted={turn} save={save} disabled /> : null}
             <Reply turn={turn} round={index + 1} save={save} disabled={busy || !!error} />
+            {destinations.get(turn.id)}
           </article>
         ))}
       </div>
@@ -84,11 +114,18 @@ export function ConversationPane({
           save('draft', event.target.value);
         }}
       />
-      {!!chat.draftQuotes?.length && <p>引用仅保存在草稿中。移除引用后可提交演示。</p>}
+      {!!chat.draftQuotes?.length && <p>提交后在本对话保留摘录，演示不会发送给助手。</p>}
       <p>仅保存在本机。访问目录、写文件或执行前需另行授权。</p>
       <button
         className="nav-item"
-        disabled={busy || !!error || !text.trim() || !!chat.draftQuotes?.length}
+        disabled={
+          busy ||
+          !!error ||
+          !text.trim() ||
+          chat.draftQuotes?.some(
+            (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',
+          )
+        }
         onClick={() => save('submit', text)}
       >
         提交演示
