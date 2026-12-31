@@ -20,7 +20,7 @@ test('从工作图拖放起草与预览，键盘确认分支后标记起点', as
     await page.getByText('工作图', { exact: true }).press('Enter');
     const graph = page.getByRole('region', { name: '工作图' });
     const first = graph.getByRole('button', { name: /第 1 轮$/ });
-    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await first.dragTo(draft);
     await expect(page.getByLabel('草稿引用')).toContainText('首版', { timeout: 2000 });
     await expect(draft).toHaveValue('待考虑');
@@ -38,7 +38,6 @@ test('从工作图拖放起草与预览，键盘确认分支后标记起点', as
     await expect(graph).toContainText('首版 · 第 1 轮');
     await page.getByText('回到原对话第 1 轮').click();
     await expect(draft).toHaveValue('待考虑');
-    await page.getByText('工作图', { exact: true }).click();
     await expect(graph.getByText(/分支起点/)).toContainText('首版 · 第 1 轮分支', { timeout: 1800 });
   } finally {
     await app.stop();
@@ -69,6 +68,7 @@ test('成果相遇比较，只对所选版本准备交接或委派', async ({ pa
       if (r.method() === 'POST') writes.push(r.url());
     });
     const third = graph.getByRole('button', { name: /第 3 轮$/ });
+    await graph.getByText('适应窗口').click();
     await first.dragTo(third);
     const pair = graph.getByRole('region', { name: '图上比较' });
     await expect(pair).toContainText('第三版', { timeout: 1600 });
