@@ -436,6 +436,10 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
 
 export type Preview = { id: string; page?: string } & WorkResult['outputs'][number];
 export type Turn = {
+  people?: number;
+  baseId?: string;
+  baseQuoteId?: string;
+  updateDefault?: boolean;
   interrupted?: boolean;
   id: string;
   text: string;
@@ -469,6 +473,7 @@ export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
 };
 
 export type Conversation = {
+  defaultPeople?: number;
   branchFrom?: { id: string; turnId: string; round: number };
   queue?: QueuedMessage[];
   runState?: 'busy' | 'failed' | 'stopped' | 'approval' | 'blocked';

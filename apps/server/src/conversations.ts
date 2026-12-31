@@ -1,3 +1,4 @@
+import { revisionTerms } from './conversation-revise.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
@@ -265,6 +266,8 @@ export class Conversations {
         )
       )
         throw new ApiError(409, 'QUOTE_UNAVAILABLE', '无法核对原选择，请移除或重新选择。');
+      const terms = revisionTerms(chat, text, (input as Record<string, unknown>).revise);
+      if (!terms) throw new ApiError(409, 'INVALID_REVISION', '请重新核对起稿版本和人数。');
       const turnId = randomUUID();
       const quotes = chat.draftQuotes?.map((quote) => ({
         ...quote,
@@ -283,9 +286,13 @@ export class Conversations {
         if (demo) invalid();
         (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
       } else {
+        if (demo !== 'interrupted' && demo !== 'busy') {
+          if (terms.updateDefault || (!terms.baseId && !chat.defaultPeople)) chat.defaultPeople = terms.people;
+        }
         if (demo === 'busy') chat.runState = 'busy';
         chat.turns.push({
           ...message,
+          ...terms,
           ...(previews && { previews }),
           additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
           interrupted: demo === 'interrupted' || undefined,
