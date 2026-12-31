@@ -36,7 +36,44 @@ export type QuoteAction =
     }
   | { action: 'queryQuote'; quoteId: string; turnId: string }
   | { action: 'revokeQuery'; quoteId: string }
-  | { action: 'removeQuote'; quoteId: string };
+  | { action: 'removeQuote'; quoteId: string }
+  | DeleteAction;
+
+export type DeleteAction = { action: 'deleteExcerpt'; quoteId: string };
+
+export function ExcerptMenu({
+  quoteId,
+  disabled,
+  save,
+}: {
+  quoteId: string;
+  disabled: boolean;
+  save: (action: DeleteAction) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        更多
+      </button>
+      {open && (
+        <button
+          disabled={disabled}
+          onClick={() => {
+            if (
+              window.confirm(
+                '删除本条摘录？文字无法恢复，只保留引用记录。依赖它的待发消息会暂停。原文、其他会话和外部副本不受影响。',
+              )
+            )
+              save({ action: 'deleteExcerpt', quoteId });
+          }}
+        >
+          删除摘录
+        </button>
+      )}
+    </>
+  );
+}
 
 type Controls = { save: (action: QuoteAction) => void; disabled: boolean };
 
@@ -191,6 +228,12 @@ export function QuoteCards({
   routing,
 }: Controls & { chat: Conversation; routing: Routing; submitted?: Turn }) {
   return (submitted ? submitted.quotes : chat.draftQuotes)?.map((quote) => {
+    if (quote.sourceStatus === 'erased')
+      return (
+        <div key={quote.id} role="group" aria-label="已提交引用">
+          摘录已删除
+        </div>
+      );
     const source = routing.chats.find((item) => item.id === quote.sourceId);
     const index = source?.turns.findIndex((turn) => turn.id === quote.turnId) ?? -1;
     const valid =
@@ -258,7 +301,12 @@ export function QuoteCards({
         </button>
         {quote.sourceStatus === 'updated' && <small>原件已更新，沿用原选择</small>}
         {submitted ? (
-          <small>演示未提供给助手 · 无收到或采用凭据</small>
+          <>
+            <small>演示未提供给助手 · 无收到或采用凭据</small>
+            {quote.excerpt && 'targetId' in quote && quote.targetId === chat.id && (
+              <ExcerptMenu quoteId={quote.id} save={save} disabled={disabled} />
+            )}
+          </>
         ) : (
           <button disabled={disabled} onClick={() => save({ action: 'removeQuote', quoteId: quote.id })}>
             移除

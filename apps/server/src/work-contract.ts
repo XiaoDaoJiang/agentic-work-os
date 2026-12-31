@@ -444,8 +444,9 @@ export type Turn = {
   submissionId?: string;
   submittedRevision?: number;
   previews?: Preview[];
-  quotes?: SubmittedQuote[];
+  quotes?: (SubmittedQuote | ErasedQuote)[];
 };
+export type ErasedQuote = { id: string; targetId: string; targetTurnId: string; sourceStatus: 'erased' };
 export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };
 export type DraftQuote = {
   sourceId?: string;
@@ -468,6 +469,7 @@ export type QueuedMessage = Omit<Turn, 'reply' | 'previews'> & {
 };
 
 export type Conversation = {
+  branchFrom?: { id: string; turnId: string; round: number };
   queue?: QueuedMessage[];
   runState?: 'busy' | 'failed' | 'stopped' | 'approval' | 'blocked';
   parentId?: string;

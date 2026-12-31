@@ -1,4 +1,4 @@
-import { advanceDemo } from './conversation-queue.js';
+import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -21,7 +21,9 @@ function readConversation(
   const source = (id?: string) => (id === chat.id ? chat : id ? lookup(id) : undefined);
   for (const quote of chat.draftQuotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
   for (const turn of [...chat.turns, ...(chat.queue ?? [])]) {
-    for (const quote of turn.quotes ?? []) quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+    for (const quote of turn.quotes ?? []) {
+      if (quote.sourceStatus !== 'erased') quote.sourceStatus = checkQuote(quote, source(quote.sourceId));
+    }
   }
   return chat;
 }
@@ -73,6 +75,29 @@ export class Conversations {
   change(input: unknown): Conversation {
     if (!input || typeof input !== 'object') invalid();
     const { action, project, id, text, revision, parentId } = input as Record<string, unknown>;
+    if (action === 'branch' && typeof id === 'string') {
+      const source = this.get(id);
+      if (revision !== source.revision)
+        throw new ApiError(409, 'CONVERSATION_CHANGED', '原对话已更新，请刷新后重新核对。');
+      const { turnId } = input as Record<string, unknown>;
+      const index = source.turns.findIndex((turn) => turn.id === turnId);
+      if (index < 0 || typeof turnId !== 'string') invalid();
+      if (source.runState && index === source.turns.length - 1)
+        throw new ApiError(409, 'TURN_ACTIVE', '这一轮尚未结束。');
+      const chat: Conversation = {
+        id: randomUUID(),
+        project: source.project,
+        title: source.title + ' · 第 ' + (index + 1) + ' 轮分支',
+        branchFrom: { id, turnId, round: index + 1 },
+        revision: 0,
+        draft: '',
+        turns: source.turns.slice(0, index + 1).map(({ text, reply, additionalReplies, previews, interrupted }) => ({
+          id: randomUUID(), text, reply, additionalReplies, previews, interrupted,
+        })),
+      };
+      this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
+      return chat;
+    }
     if (action === 'create') {
       if (typeof project !== 'string' || project.includes('\0') || project.length > 120) invalid();
       const chat: Conversation = {
@@ -111,11 +136,13 @@ export class Conversations {
     }
     if (chat.revision !== revision)
       throw new ApiError(409, 'CONVERSATION_CHANGED', '对话已在别处更新，请保留输入后刷新核对。');
-    if (action === 'queryQuote' || action === 'revokeQuery') {
+    if (action === 'deleteExcerpt') {
+      deleteExcerpt(chat, (input as Record<string, unknown>).quoteId);
+    } else if (action === 'queryQuote' || action === 'revokeQuery') {
       const { quoteId, turnId } = input as Record<string, unknown>;
       const target = chat.turns.find((t) => t.quotes?.some((q) => q.id === quoteId));
       const entry = target?.quotes?.find((q) => q.id === quoteId);
-      if (!target?.quotes || !entry?.sourceId || entry.scope !== 'conversation') invalid();
+      if (!target?.quotes || entry?.sourceStatus === 'erased' || !entry?.sourceId || entry.scope !== 'conversation') invalid();
       if (action === 'revokeQuery') entry.revoked = true;
       else {
         const source = this.raw(entry.sourceId);

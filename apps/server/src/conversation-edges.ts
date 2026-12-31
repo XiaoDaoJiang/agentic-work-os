@@ -12,6 +12,7 @@ export function visibleEdges(chats: Conversation[]) {
   return chats.flatMap((target) =>
     target.turns.flatMap((turn, index) =>
       (turn.quotes ?? []).flatMap((quote) => {
+        if (quote.sourceStatus === 'erased') return [];
         const source = quote.sourceId && byId.get(quote.sourceId);
         if (
           !source ||

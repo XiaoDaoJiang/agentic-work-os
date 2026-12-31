@@ -50,6 +50,7 @@ test('并排选段进入目标原光标，核对双方项目后取消再提交',
     }
     const card = b.getByLabel('草稿引用');
     await expect(card).toContainText('甲 · 账本 · 第 1 轮 · 选段 · 演');
+    await expect(card.getByText('删除摘录')).toHaveCount(0);
     await expect(draft).toBeFocused();
     await expect(draft).toHaveJSProperty('selectionStart', 1);
     await expect(draft).toHaveValue('草稿');
@@ -91,7 +92,16 @@ test('并排选段进入目标原光标，核对双方项目后取消再提交',
       ].sort(),
     );
     await page.reload();
-    await expect(b.getByLabel('已提交引用')).toContainText('甲 · 账本');
+    const savedCard = b.getByLabel('已提交引用');
+    await expect(savedCard).toContainText('甲 · 账本');
+    await savedCard.getByText('更多', { exact: true }).press('Enter', { timeout: 2000 });
+    page.once('dialog', dialog => dialog.accept());
+    await savedCard.getByText('删除摘录').press('Enter');
+    await expect(savedCard).toContainText('摘录已删除');
+    await page.reload();
+    await expect(savedCard).toContainText('摘录已删除');
+    await expect(savedCard.getByText('删除摘录')).toHaveCount(0);
+    expect((await records())[1].quotes[0].excerpt).toBeUndefined();
   } finally {
     await app.stop();
     rmSync(dir, { recursive: true, force: true });
