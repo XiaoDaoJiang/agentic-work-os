@@ -2,7 +2,7 @@ import { gitNull } from './git-environment.js';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import type { Run, RunEvidence, Task } from './contracts.js';
-import type { WorkResult, WorkStep } from './work-contract.js';
+import type { WorkResult, WorkStep, NativeAssistant } from './work-contract.js';
 
 type Frames = RunEvidence['output'];
 type Entry = { op: 'delete'; path: string } | { op: 'upsert'; path: string; content_base64: string };
@@ -54,7 +54,7 @@ export function workPrompt(task: Task, previous = '', materials: string[] = [], 
   ].join('\n\n');
 }
 
-function* messages(frames: Frames) {
+function* messages(frames: Frames, assistants?: Map<string, NativeAssistant>) {
   const stream = frames
     .filter((row) => row.stage === 'agent' && row.stream === 'stdout')
     .map((row) => row.text)
@@ -66,6 +66,26 @@ function* messages(frames: Frames) {
       item = JSON.parse(line);
     } catch {
       continue;
+    }
+    if (
+      assistants &&
+      item &&
+      typeof item === 'object' &&
+      'type' in item &&
+      item.type === 'assistant' &&
+      'assistant' in item
+    ) {
+      const child = item.assistant as NativeAssistant;
+      if (
+        typeof child?.id === 'string' &&
+        child.id &&
+        typeof child.status === 'string' &&
+        (child.parent === null || assistants.has(child.parent)) &&
+        (child.result === undefined || typeof child.result === 'string')
+      ) {
+        const { id, parent, status, result } = child;
+        assistants.set(id, { id, parent, status, ...(result ? { result } : {}) });
+      }
     }
     if (
       item &&
@@ -123,7 +143,8 @@ export function workFiles(entries: Entry[]): WorkResult['outputs'] {
 
 export function workProgress(run: Run, frames: Frames, driverName?: string | null): WorkStep[] {
   const steps: WorkStep[] = [{ label: '已收到要求', status: 'complete' }];
-  for (const { type, text } of messages(frames)) {
+  const assistants = driverName === 'Codex' ? new Map<string, NativeAssistant>() : undefined;
+  for (const { type, text } of messages(frames, assistants)) {
     if (type === 'activity' && text) steps.push({ label: text.slice(0, 180), status: 'complete' });
     if (type === 'answer' && text)
       steps.push({
@@ -131,6 +152,7 @@ export function workProgress(run: Run, frames: Frames, driverName?: string | nul
         status: 'complete',
       });
   }
+  if (assistants?.size) steps[0]!.assistants = [...assistants.values()];
   if (run.state === 'running') {
     const processing = driverName ? `${driverName} 正在处理` : '正在处理';
     const label =

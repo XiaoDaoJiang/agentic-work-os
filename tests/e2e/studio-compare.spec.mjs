@@ -305,3 +305,30 @@ test('repeated visible text has distinct positions in body and file quotes', asy
     await service.stop();
   }
 });
+
+test('Codex 子助手仅在所属请求下可展开查看', async ({ page }) => {
+  const service = await startTestService(mkdtempSync(join(tmpdir(), 'workos-children-')));
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 730, height: 850 });
+    await page.route('**/api/works', route => route.fulfill({ json: { works: [work], examples: [], busy: false } }));
+    await page.route('**/api/works/sample-work', route => route.fulfill({ json: {
+      ...detail(latest, after, []),
+      progress: [{label:'已收到要求',status:'complete',assistants:[
+        {id:'one',parent:null,status:'已完成'},
+        {id:'two',parent:'one',status:'已完成',result:'已核对雨天安排'},
+      ]}],
+    }}));
+    await page.goto(service.origin + '/?work=' + work.id);
+    const trigger = page.getByText('Codex 子助手（2）· 仅可查看');
+    await expect(trigger).toBeVisible({ timeout: 3000 });
+    await trigger.press('Enter');
+    const panel = trigger.locator('..');
+    await expect(panel).toContainText('子助手 1 · 已完成');
+    await expect(panel).toContainText('由子助手 1 委派');
+    await expect(panel.getByText('已核对雨天安排')).toBeVisible();
+    await expect(panel.locator('button,input,textarea')).toHaveCount(0);
+  } finally {
+    await service.stop();
+  }
+});

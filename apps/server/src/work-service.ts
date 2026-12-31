@@ -74,6 +74,7 @@ type WorkRecord = { task: WorkTask; runs: WorkRun[]; latest: WorkRun; run: WorkR
 function fields(raw: unknown, allowed: string[]) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('请提交工作请求');
   const value = raw as Record<string, unknown>;
+  if (value.requireNoSubagents === true) throw invalid('当前执行方式无法保证禁止原生子助手，未启动。');
   if (Object.keys(value).some((key) => !allowed.includes(key))) throw invalid('请求包含不支持的字段');
   return value;
 }
@@ -316,7 +317,10 @@ export class WorkService {
         : {}),
       history: work.runs.map((item) => (item === run ? attempt : this.attempt(item))),
       current: attempt,
-      progress: view.progress,
+      progress:
+        view.progress[0]?.assistants && !this.execution.canRead(run)
+          ? view.progress.map(({ label, status }) => ({ label, status }))
+          : view.progress,
       result,
       actions: view.actions,
       notice,

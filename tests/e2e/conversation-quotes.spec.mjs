@@ -69,3 +69,60 @@ test('键盘选第二处重复文字，重开后仍能精确定位并移除', as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('受理引用后丢回包，查原提交并重启，无重复提交', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-submit-'));
+  let app = await startTestService(dir);
+  try {
+    await page.goto(app.origin + '/?conversation=new');
+    await page.getByRole('button', { name: '开始对话' }).click();
+    const draft = page.getByLabel('对话要求');
+    const submit = page.getByText('提交演示', { exact: true });
+    await draft.fill('报价');
+    await submit.click();
+    await page.getByRole('button', { name: '引用整条回复' }).click({ timeout: 5000 });
+    await expect(page.getByRole('group', { name: '草稿引用' })).toBeVisible();
+    await draft.fill('复查');
+    await expect(page.getByText('草稿已保存')).toBeVisible();
+    await expect(submit).toBeEnabled({ timeout: 2000 });
+    let request;
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'submit') {
+        request = route.request().postDataJSON();
+        expect((await route.fetch()).ok()).toBe(true);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await submit.click();
+    const saved = page.getByRole('group', { name: '已提交引用' });
+    await expect(saved).toContainText('未提供');
+    const search = new URL(page.url()).search;
+    await app.stop();
+    app = await startTestService(dir);
+    await page.goto(app.origin + '/' + search);
+    await expect(saved).toHaveCount(1);
+    await saved.locator('summary').click();
+    await expect(saved).toContainText('当时摘录');
+    await saved.getByText('定位原文').click();
+    await expect(page.getByLabel('第 1 轮回复')).toBeFocused();
+    await page.getByRole('button', { name: '查看第 2 轮引用' }).click({ timeout: 2000 });
+    await expect(saved.locator('summary')).toBeFocused();
+    await page.unrouteAll();
+    const response = await page.evaluate(async (data) => {
+      const session = await (await fetch('/api/session')).json();
+      return (
+        await fetch('/api/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-WorkOS-Session': session.session_token },
+          body: JSON.stringify(data),
+        })
+      ).json();
+    }, request);
+    expect(response.turns).toHaveLength(2);
+    expect(response.turns[1].submissionId).toBe(request.submissionId);
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

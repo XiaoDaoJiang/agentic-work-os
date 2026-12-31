@@ -160,7 +160,15 @@ export interface WorkAttempt {
   finishedAt: string | null;
 }
 
+export interface NativeAssistant {
+  id: string;
+  parent: string | null;
+  status: string;
+  result?: string;
+}
+
 export interface WorkStep {
+  assistants?: NativeAssistant[];
   label: string;
   status: 'active' | 'complete' | 'error';
 }
@@ -427,8 +435,21 @@ export type WorkOrganizationDetail = WorkOrganizationData & {
 };
 
 export type Preview = { id: string; page?: string } & WorkResult['outputs'][number];
-export type Turn = { id: string; text: string; reply: string; previews?: Preview[] };
+export type Turn = {
+  id: string;
+  text: string;
+  reply: string;
+  submissionId?: string;
+  submittedRevision?: number;
+  previews?: Preview[];
+  quotes?: SubmittedQuote[];
+};
+export type SubmittedQuote = DraftQuote & { targetId: string; targetTurnId: string };
 export type DraftQuote = {
+  sourceId?: string;
+  version?: string;
+  selectedBy?: 'user';
+  sourceStatus?: 'current' | 'updated' | 'legacy' | 'unavailable';
   id: string;
   turnId: string;
   start: number;

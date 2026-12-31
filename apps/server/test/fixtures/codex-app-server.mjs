@@ -37,6 +37,31 @@ const command = status => ({ id: 'command', type: 'commandExecution', command: '
 const finish = () => {
   if (model === 'file') writeFileSync('trip.txt', 'day one');
   if (model === 'empty') return send({ method:'turn/completed', params:{ threadId:'thread-fixture', turn:turn('completed') } });
+  if (model === 'children') {
+    const child = (sender, id, status, message = null, turnId = 'turn-fixture') => send({
+      method:'item/completed', params:{ threadId:sender, turnId, item:{
+        type:'collabAgentToolCall', id:'call-' + id, tool:'spawnAgent', status:'completed',
+        senderThreadId:sender, receiverThreadIds:[id], prompt:'不可展示的委派内容',
+        agentsStates:{ [id]:{ status, message } },
+      } },
+    });
+    child('thread-fixture', 'wrong', 'completed', '错误归属', 'other-turn');
+    child('thread-fixture', 'one', 'running');
+    child('thread-fixture', 'one', 'running');
+    child('thread-fixture', 'two', 'completed', '已核对');
+    child('one', 'three', 'completed');
+    child('three', 'four', 'running');
+    child('four', 'five', 'running');
+    child('unknown', 'orphan', 'completed', '不可归属');
+    send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase:'final_answer', id:'final', text:'hello' } } });
+    send({method:'turn/completed', params:{threadId:'thread-fixture', turn:turn('completed')}});
+    const late = {method:'item/completed',params:{threadId:'four',turnId:'turn-fixture',item:{
+      type:'collabAgentToolCall', id:'wait', tool:'wait', status:'completed', senderThreadId:'four',
+      receiverThreadIds:['five'], prompt:null, agentsStates:{five:{status:'completed',message:'迟到的核对结果'}},
+    }}};
+    send(late);
+    return send(late);
+  }
   if (model === 'fragments') {
     for (const [phase, text] of [['commentary','整理行程'], ['partial_answer','第一段'], ['final_answer','第二段']])
       send({ method:'item/completed', params:{ threadId:'thread-fixture', turnId:'turn-fixture', item:{ type:'agentMessage', phase, id:phase, text } } });

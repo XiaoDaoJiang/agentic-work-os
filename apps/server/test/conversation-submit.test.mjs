@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { Conversations } from '../dist/conversations.js';
+
+test('提交独立留存选段，重试只找回原提交', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const chats = new Conversations(db);
+  const { id } = chats.change({ action: 'create', project: '评审' });
+  const [source] = chats.change({ id, action: 'submit', revision: 0, text: '报价' }).turns;
+  const draft = chats.change({
+    id,
+    action: 'quote',
+    text: '复查',
+    revision: 1,
+    turnId: source.id,
+    scope: 'selection',
+    start: 0,
+    end: 2,
+  });
+  const request = { id, action: 'submit', revision: 2, text: '复查', submissionId: 'demo' };
+  const saved = chats.change(request);
+  assert.deepEqual(saved.draftQuotes, []);
+  const [quote] = saved.turns[1].quotes;
+  assert.equal(quote.excerpt, '演示');
+  assert.equal(quote.selectedBy, 'user');
+  assert.equal(quote.sourceId, id);
+  assert.ok(quote.version);
+  assert.equal(quote.version, draft.draftQuotes[0].version);
+  assert.equal(quote.targetId, id);
+  assert.equal(quote.targetTurnId, saved.turns[1].id);
+  assert.deepEqual(chats.change(request), saved);
+  assert.throws(() => chats.change({ ...request, text: '其他' }));
+});

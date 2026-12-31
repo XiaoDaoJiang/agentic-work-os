@@ -6,6 +6,7 @@ const groups = {
   T0: ['change-package', 'verification-invocation', 'work-domain'],
   T1: [
     'api',
+    'conversation-submit',
     'directory-picker',
     'real-execution',
     'review-store',
