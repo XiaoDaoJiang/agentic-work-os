@@ -254,7 +254,9 @@ export function QuoteCards({
               ? '查询入口已撤销'
               : valid
                 ? `${label(source!)} · 第 ${index + 1} 轮 · ${scopeName[quote.scope]} · ${quote.excerpt.slice(0, 32)}`
-                : quote.sourceStatus === 'legacy'
+                : quote.sourceStatus === 'deleted'
+                  ? '来源会话已删除'
+                  : quote.sourceStatus === 'legacy'
                   ? '旧版缺少来源锚点'
                   : '无法核对原文'}
           </summary>

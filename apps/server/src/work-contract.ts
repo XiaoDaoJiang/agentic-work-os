@@ -456,7 +456,7 @@ export type DraftQuote = {
   sourceId?: string;
   version?: string;
   selectedBy?: 'user';
-  sourceStatus?: 'current' | 'updated' | 'legacy' | 'unavailable';
+  sourceStatus?: 'current' | 'updated' | 'legacy' | 'unavailable' | 'deleted';
   id: string;
   turnId: string;
   start: number;

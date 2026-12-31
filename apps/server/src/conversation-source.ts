@@ -27,6 +27,7 @@ export function wholeQuote(
 }
 
 export function checkQuote(quote: DraftQuote, readableSource?: Conversation) {
+  if (quote.sourceStatus === 'deleted') return 'deleted';
   if (!quote.sourceId || !quote.turnId || !quote.version || !quote.selectedBy) return 'legacy';
   if (!readableSource || readableSource.id !== quote.sourceId) return 'unavailable';
   const turn = readableSource.turns.find((item) => item.id === quote.turnId);
