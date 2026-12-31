@@ -1,3 +1,4 @@
+import { CompareResults, useRevision } from './conversation-revise';
 import { useBranch } from './conversation-branch';
 import { ConversationQueue, type QueueAction } from './conversation-queue';
 import React, { useEffect, useRef, useState } from 'react';
@@ -82,6 +83,10 @@ export function ConversationPane({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
+  const revise = useRevision(chat, text, busy, (value) => {
+    setText(value);
+    save('draft', value);
+  });
   const last = useRef(Promise.resolve(chat));
   function save(action: 'draft' | 'submit' | QuoteAction | QueueAction, value = text) {
     setPending(true);
@@ -95,6 +100,7 @@ export function ConversationPane({
         revision,
         text: value,
         demo: action === 'submit' ? demo : undefined,
+        revise: action === 'submit' ? revise.request : undefined,
         submissionId,
       }).catch(async (error) => {
         if (!submissionId) throw error;
@@ -116,6 +122,7 @@ export function ConversationPane({
           }
           if (last.current === request) retain(false);
           if (action === 'submit') {
+            revise.reset();
             setText(saved.draft);
             setDemo('');
           }
@@ -191,7 +198,9 @@ export function ConversationPane({
         ))}
       </div>
       <ConversationQueue chat={chat} save={save} disabled={busy || !!error} />
-      <QuoteCards routing={routing} chat={chat} save={save} disabled={busy || !!error} />
+      <CompareResults chat={chat} />
+      <QuoteCards start={revise.start} routing={routing} chat={chat} save={save} disabled={busy || !!error} />
+      {revise.editor}
       <textarea
         {...position.draft}
         aria-label="对话要求"
@@ -225,6 +234,7 @@ export function ConversationPane({
         disabled={
           pending ||
           !!error ||
+          !revise.valid ||
           !text.trim() ||
           chat.draftQuotes?.some(
             (quote) => quote.sourceStatus !== 'current' && quote.sourceStatus !== 'updated',
@@ -324,7 +334,7 @@ export function ConversationWorkspace({
           setChats((items) =>
             created
               ? [saved, ...items!]
-              : items!.map((item) => (item.id === saved.id ? { ...item, parentId: saved.parentId } : item)),
+              : items!.map((item) => (item.id === saved.id ? { ...item, parentId: saved.parentId, archived: saved.archived } : item)),
           );
           if (created) open(saved.id);
         }}
@@ -423,7 +433,7 @@ export function ConversationWorkspace({
                 update={(saved) =>
                   setChats((items) =>
                     items!.map((item) =>
-                      item.id === saved.id ? { ...saved, parentId: item.parentId } : item,
+                      item.id === saved.id ? { ...saved, parentId: item.parentId, archived: item.archived } : item,
                     ),
                   )
                 }

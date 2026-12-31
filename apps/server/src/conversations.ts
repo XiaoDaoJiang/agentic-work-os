@@ -1,3 +1,4 @@
+import { revisionTerms } from './work-contract.js';
 import { advanceDemo, deleteExcerpt } from './conversation-queue.js';
 import { placementError } from './conversation-tree.js';
 import { randomUUID } from 'node:crypto';
@@ -112,9 +113,10 @@ export class Conversations {
       this.db.prepare('INSERT INTO conversations VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
       return chat;
     }
-    if (action === 'move' && typeof id === 'string') {
+    if ((action === 'move' || action === 'archive' || action === 'restore') && typeof id === 'string') {
       const chat = this.get(id);
-      this.place(chat, parentId);
+      if (action === 'move') this.place(chat, parentId);
+      else chat.archived = action === 'archive';
       this.db.prepare('UPDATE conversations SET data=? WHERE id=?').run(JSON.stringify(chat), id);
       return chat;
     }
@@ -265,6 +267,8 @@ export class Conversations {
         )
       )
         throw new ApiError(409, 'QUOTE_UNAVAILABLE', '无法核对原选择，请移除或重新选择。');
+      const terms = revisionTerms(chat, text, (input as Record<string, unknown>).revise);
+      if (!terms) throw new ApiError(409, 'INVALID_REVISION', '请重新核对起稿版本和人数。');
       const turnId = randomUUID();
       const quotes = chat.draftQuotes?.map((quote) => ({
         ...quote,
@@ -283,9 +287,13 @@ export class Conversations {
         if (demo) invalid();
         (chat.queue ??= []).push({ ...message, state: 'pending', edits: [] });
       } else {
+        if (demo !== 'interrupted' && demo !== 'busy') {
+          if (terms.updateDefault || (!terms.baseId && !chat.defaultPeople)) chat.defaultPeople = terms.people;
+        }
         if (demo === 'busy') chat.runState = 'busy';
         chat.turns.push({
           ...message,
+          ...terms,
           ...(previews && { previews }),
           additionalReplies: demo === 'multiple' ? ['演示 · 已复核'] : undefined,
           interrupted: demo === 'interrupted' || undefined,

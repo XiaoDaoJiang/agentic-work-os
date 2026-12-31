@@ -1,0 +1,50 @@
+import { test, expect } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { startTestService } from '../../tools/test-service.mjs';
+test('归档仅收起原会话，重启后恢复同一会话和子会话关系', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-archive-'));
+  let app = await startTestService(dir);
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(app.origin + '/?conversation=new');
+    const nav = page.getByRole('navigation', { name: '项目对话' });
+    const button = (name) => nav.getByRole('button', { name, exact: true });
+    const parent = button('预算 · 复核');
+    await page.getByLabel('所属项目').fill('预算');
+    await page.getByRole('button', { name: '开始对话' }).click();
+    await page.getByLabel('对话要求').fill('复核');
+    await page.getByRole('button', { name: '提交演示' }).click();
+    await expect(parent).toBeVisible();
+    const query = new URL(page.url()).search;
+    await button('新建子会话').click();
+    const child = button('预算 · 新对话');
+    await expect(child).toBeVisible();
+    await page.route('**/api/conversations', (route) => route.abort(), { times: 1 });
+    await button('归档 预算 · 复核').click();
+    await expect(nav.getByRole('alert')).toContainText('连接中断');
+    await expect(parent).toBeVisible();
+    await button('归档 预算 · 复核').press('Enter');
+    await expect(parent).toHaveCount(0);
+    await expect(child).toBeVisible();
+    await app.stop();
+    app = await startTestService(dir);
+    await page.goto(app.origin + '/?conversation=new');
+    await expect(child).toBeVisible();
+    await expect(parent).toHaveCount(0);
+    await button('已归档').click();
+    await expect(parent).toBeVisible();
+    await button('恢复 预算 · 复核').click();
+    await expect(parent).toHaveCount(0);
+    await button('日常会话').click();
+    await button('折叠 复核').click();
+    await expect(child).toHaveCount(0);
+    await parent.click();
+    await expect(page).toHaveURL(app.origin + '/' + query);
+    await expect(page.getByLabel('对话记录').getByText('复核', { exact: true })).toBeVisible();
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

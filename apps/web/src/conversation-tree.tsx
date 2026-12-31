@@ -17,6 +17,7 @@ export function ConversationList({
   beside?: (key: string) => void;
   onChange: (chat: Conversation, created: boolean) => void;
 }) {
+  const [archived, showArchived] = useState(false);
   const [query, search] = useState('');
   const [collapsed, collapse] = useState<string[]>([]);
   const [limit, setLimit] = useState<number>();
@@ -29,7 +30,9 @@ export function ConversationList({
   const current = byId.get(id);
   const children = new Map<string | undefined, Conversation[]>();
   for (const chat of chats) {
-    const parent = byId.has(chat.parentId ?? '') ? chat.parentId : undefined;
+    if (!!chat.archived !== archived) continue;
+    const owner = byId.get(chat.parentId ?? '');
+    const parent = owner && !!owner.archived === archived ? owner.id : undefined;
     const group = children.get(parent) ?? [];
     group.push(chat);
     children.set(parent, group);
@@ -40,14 +43,23 @@ export function ConversationList({
   }
   const term = query.trim().toLowerCase();
   const visible =
-    term && new Set(chats.filter((chat) => label(chat).toLowerCase().includes(term)).flatMap(path));
+    term &&
+    new Set(
+      chats
+        .filter((chat) => !!chat.archived === archived && label(chat).toLowerCase().includes(term))
+        .flatMap(path),
+    );
   async function run(change: () => Promise<void>) {
     setBusy(true);
     try {
       await change();
       setError('');
     } catch (e) {
-      setError((e as Error).message);
+      setError(
+        e instanceof TypeError || (e instanceof DOMException && e.name === 'TimeoutError')
+          ? '连接中断，操作结果尚未确认。请重新连接后刷新核对。'
+          : (e as Error).message,
+      );
     } finally {
       setBusy(false);
     }
@@ -92,6 +104,21 @@ export function ConversationList({
             >
               {label(chat)}
             </button>
+            <button
+              disabled={busy}
+              aria-label={(archived ? '恢复 ' : '归档 ') + label(chat)}
+              onClick={() =>
+                void run(async () => {
+                  const saved = await post<Conversation>('/api/conversations', {
+                    action: archived ? 'restore' : 'archive',
+                    id: chat.id,
+                  });
+                  onChange(saved, false);
+                })
+              }
+            >
+              {archived ? '恢复' : '归档'}
+            </button>
             {count > 0 && (
               <button
                 disabled={!!term}
@@ -121,6 +148,15 @@ export function ConversationList({
   return (
     <nav aria-label="项目对话">
       <div>
+        <button
+          onClick={() => {
+            showArchived(!archived);
+            search('');
+          }}
+        >
+          {archived ? '日常会话' : '已归档'}
+        </button>
+        {archived && <p>已归档的会话仍保留内容和关系，可恢复到日常列表。</p>}
         <input
           type="search"
           aria-label="搜索会话"
