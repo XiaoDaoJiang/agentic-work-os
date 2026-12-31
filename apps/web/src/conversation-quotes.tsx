@@ -1,16 +1,55 @@
 import React, { useRef, useState } from 'react';
 import type { Conversation, Turn } from '../../server/src/work-contract';
 
+import { label } from './conversation-tabs';
+export type Transfer = { target: string } & ({ action: QuoteAction } | { locate: () => void });
+export type Routing = { chats: Conversation[]; beside?: Conversation; transfer: (value: Transfer) => void };
 export type QuoteAction =
-  | { action: 'quote'; turnId: string; scope: 'selection' | 'reply'; start: number; end: number }
+  | {
+      action: 'quote';
+      sourceId?: string;
+      excerpt?: string;
+      turnId: string;
+      scope: 'selection' | 'reply';
+      start: number;
+      end: number;
+    }
   | { action: 'removeQuote'; quoteId: string };
 
 type Controls = { save: (action: QuoteAction) => void; disabled: boolean };
 
-export function Reply({ turn, round, save, disabled }: Controls & { turn: Turn; round: number }) {
+export function Reply({
+  chat,
+  routing,
+  turn,
+  round,
+  save,
+  disabled,
+}: Controls & { chat: Conversation; routing: Routing; turn: Turn; round: number }) {
+  const picker = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState('');
+  const matches = routing.chats.filter(
+    (c) => c.id !== chat.id && label(c).toLowerCase().includes(query.trim().toLowerCase()),
+  );
   const reply = useRef<HTMLTextAreaElement>(null);
   const [selected, setSelected] = useState(false);
   if (turn.interrupted) return <small>演示已中断，未生成回复</small>;
+  function quote(target?: Conversation) {
+    const field = reply.current!;
+    const start = selected ? field.selectionStart : 0;
+    const end = selected ? field.selectionEnd : turn.reply.length;
+    const action: QuoteAction = {
+      action: 'quote',
+      sourceId: chat.id,
+      turnId: turn.id,
+      scope: selected ? 'selection' : 'reply',
+      start,
+      end,
+      excerpt: turn.reply.slice(start, end),
+    };
+    if (target) routing.transfer({ target: target.id, action });
+    else save(action);
+  }
   return (
     <div>
       <textarea
@@ -48,22 +87,49 @@ export function Reply({ turn, round, save, disabled }: Controls & { turn: Turn; 
         }}
         onSelect={({ currentTarget: field }) => setSelected(field.selectionStart !== field.selectionEnd)}
       />
-      <button
-        className="nav-item"
-        disabled={disabled}
-        onClick={() => {
-          const field = reply.current!;
-          save({
-            action: 'quote',
-            turnId: turn.id,
-            scope: selected ? 'selection' : 'reply',
-            start: selected ? field.selectionStart : 0,
-            end: selected ? field.selectionEnd : turn.reply.length,
-          });
-        }}
-      >
+      <button className="nav-item" disabled={disabled} onClick={() => quote()}>
         {selected ? '引用选段' : '引用整条回复'}
       </button>
+      {routing.beside && (
+        <button disabled={disabled} onClick={() => quote(routing.beside)}>
+          引用到 {label(routing.beside)}
+        </button>
+      )}
+      {routing.chats.length > 1 && (
+        <>
+          <button
+            disabled={disabled}
+            onClick={() => {
+              setQuery('');
+              picker.current?.showModal();
+            }}
+          >
+            搜索其他会话
+          </button>
+          <dialog ref={picker} aria-label="引用到其他会话">
+            <input
+              aria-label="搜索项目或会话"
+              placeholder="搜索项目或会话"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {matches.map((target) => (
+              <button
+                key={target.id}
+                className="nav-item"
+                onClick={() => {
+                  picker.current?.close();
+                  quote(target);
+                }}
+              >
+                {label(target)}
+              </button>
+            ))}
+            {!matches.length && <p>没有匹配的会话</p>}
+            <button onClick={() => picker.current?.close()}>取消</button>
+          </dialog>
+        </>
+      )}
     </div>
   );
 }
@@ -73,18 +139,20 @@ export function QuoteCards({
   save,
   disabled,
   submitted,
-}: Controls & { chat: Conversation; submitted?: Turn }) {
+  routing,
+}: Controls & { chat: Conversation; routing: Routing; submitted?: Turn }) {
   return (submitted ? submitted.quotes : chat.draftQuotes)?.map((quote) => {
-    const index = chat.turns.findIndex((turn) => turn.id === quote.turnId);
+    const source = routing.chats.find((item) => item.id === quote.sourceId);
+    const index = source?.turns.findIndex((turn) => turn.id === quote.turnId) ?? -1;
     const valid =
       (quote.sourceStatus === 'current' || quote.sourceStatus === 'updated') &&
-      chat.turns[index]?.reply.slice(quote.start, quote.end) === quote.excerpt;
+      source?.turns[index]?.reply.slice(quote.start, quote.end) === quote.excerpt;
     return (
       <div key={quote.id} role="group" aria-label={submitted ? '已提交引用' : '草稿引用'}>
         <details id={'quote-' + quote.id}>
           <summary>
             {valid
-              ? `${chat.project || '未归入项目'} · ${chat.title} · 第 ${index + 1} 轮 · ${quote.scope === 'selection' ? '选段' : '整条回复'} · ${quote.excerpt.slice(0, 32)}`
+              ? `${label(source!)} · 第 ${index + 1} 轮 · ${quote.scope === 'selection' ? '选段' : '整条回复'} · ${quote.excerpt.slice(0, 32)}`
               : quote.sourceStatus === 'legacy'
                 ? '旧版缺少来源锚点'
                 : '无法核对原文'}
@@ -98,11 +166,16 @@ export function QuoteCards({
         </details>
         <button
           disabled={!valid}
-          onClick={() => {
-            const reply = document.getElementById('reply-' + quote.turnId) as HTMLTextAreaElement;
-            reply.focus();
-            reply.setSelectionRange(quote.start, quote.end);
-          }}
+          onClick={() =>
+            routing.transfer({
+              target: source!.id,
+              locate: () => {
+                const reply = document.getElementById('reply-' + quote.turnId) as HTMLTextAreaElement;
+                reply.focus();
+                reply.setSelectionRange(quote.start, quote.end);
+              },
+            })
+          }
         >
           定位原文
         </button>

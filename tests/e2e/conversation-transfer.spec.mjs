@@ -1,0 +1,127 @@
+import { test, expect } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { startTestService } from '../../tools/test-service.mjs';
+
+async function prepare(page, app) {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [project, title] of [
+    ['乙', '评审'],
+    ['甲', '账本'],
+  ]) {
+    await page.goto(app.origin + '/?conversation=new');
+    await page.getByLabel('所属项目').fill(project);
+    await page.getByText('开始对话', { exact: true }).click();
+    await page.getByLabel('对话要求').fill(title);
+    await page.getByText('提交演示', { exact: true }).click();
+    await expect(page.getByLabel('对话要求')).toHaveValue('');
+  }
+}
+
+test('并排选段进入目标原光标，核对双方项目后取消再提交', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-transfer-'));
+  const app = await startTestService(dir);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await prepare(page, app);
+    await page.getByRole('button', { name: '在旁边打开 乙 · 评审' }).click();
+    const a = page.getByRole('region', { name: '甲 · 账本' });
+    const b = page.getByRole('region', { name: '乙 · 评审' });
+    const draft = b.getByLabel('对话要求');
+    await draft.fill('草稿');
+    await draft.press('ArrowLeft');
+    await a.getByLabel('对话要求').fill('保留');
+    const reply = a.getByLabel('第 1 轮回复');
+    await reply.press('Control+Home');
+    await reply.press('Shift+ArrowRight');
+    const gate = Promise.withResolvers();
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'quote')
+        await gate.promise;
+      await route.continue();
+    });
+    await a.getByRole('button', { name: '引用到 乙 · 评审' }).press('Enter', { timeout: 3000 });
+    try {
+      await expect(draft).toBeFocused();
+      await expect(b.getByText('提交演示', { exact: true })).toBeDisabled({ timeout: 1000 });
+    } finally {
+      gate.resolve();
+    }
+    const card = b.getByLabel('草稿引用');
+    await expect(card).toContainText('甲 · 账本 · 第 1 轮 · 选段 · 演');
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveJSProperty('selectionStart', 1);
+    await expect(draft).toHaveValue('草稿');
+    await expect(a.getByLabel('对话要求')).toHaveValue('保留');
+    const submit = b.getByText('提交演示', { exact: true });
+    await submit.click();
+    const dialog = b.getByRole('dialog');
+    await expect(dialog).toContainText('甲 · 账本');
+    await expect(dialog).toContainText('乙 · 评审');
+    await expect(dialog.getByText('演', { exact: true })).toBeVisible();
+    await dialog.press('Escape');
+    await expect(b.getByLabel('已提交引用')).toHaveCount(0);
+    const records = async () =>
+      (await (await page.request.get(app.origin + '/api/conversations')).json()).find(
+        (c) => c.project === '乙',
+      ).turns;
+    expect(await records()).toHaveLength(1);
+    await submit.click();
+    await dialog.getByText('确认提交').click();
+    await expect(b.getByLabel('已提交引用')).toBeVisible();
+    const [, saved] = await records();
+    expect(saved.text).toBe('草稿');
+    expect(saved.quotes).toHaveLength(1);
+    expect(saved.quotes[0].excerpt).toBe('演');
+    expect(Object.keys(saved.quotes[0]).sort()).toEqual(
+      [
+        'id',
+        'turnId',
+        'sourceId',
+        'version',
+        'selectedBy',
+        'sourceStatus',
+        'start',
+        'end',
+        'scope',
+        'excerpt',
+        'targetId',
+        'targetTurnId',
+      ].sort(),
+    );
+    await page.reload();
+    await expect(b.getByLabel('已提交引用')).toContainText('甲 · 账本');
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('搜索其他项目加入整条回复，提交后往返定位', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awos-transfer-'));
+  const app = await startTestService(dir);
+  try {
+    await page.setViewportSize({ width: 754, height: 900 });
+    await prepare(page, app);
+
+    await page.getByText('搜索其他会话').press('Enter', { timeout: 2000 });
+    const search = page.getByLabel('搜索项目或会话');
+    await search.fill('乙');
+    await search.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('草稿引用')).toContainText('整条回复');
+    await page.getByLabel('对话要求').fill('判断');
+    await page.getByText('提交演示', { exact: true }).click();
+    await page.getByText('确认提交').click();
+    await page.getByLabel('已提交引用').getByText('定位原文').click();
+    await expect(page.getByRole('region', { name: '甲 · 账本' })).toBeVisible();
+
+    await expect(page.getByLabel('第 1 轮回复')).toBeFocused();
+    await page.getByText('查看乙 · 评审第 2 轮引用').click();
+    await expect(page.getByLabel('已提交引用').locator('summary')).toBeFocused();
+  } finally {
+    await app.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

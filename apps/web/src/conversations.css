@@ -67,6 +67,10 @@
   }
   .conversation-workspace nav > div {
     min-width: 145px;
+    overflow-y: auto;
+  }
+  .conversation-workspace nav > div:first-child {
+    order: 1;
   }
 }
 
@@ -101,4 +105,22 @@
   margin: 0;
   width: 100px;
   padding: 0;
+}
+
+.conversation-workspace dialog {
+  width: min(440px, 90vw);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.conversation-workspace dialog::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+.conversation-workspace :is(article, dialog) button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-block: 4px;
 }

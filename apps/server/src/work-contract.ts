@@ -460,6 +460,7 @@ export type DraftQuote = {
 };
 
 export type Conversation = {
+  parentId?: string;
   draftQuotes?: DraftQuote[];
   id: string;
   project: string;

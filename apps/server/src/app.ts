@@ -158,6 +158,10 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (path === '/api/conversation-depth') {
+      if (method === 'GET') { send(res, 200, conversations.depthLimit()); return; }
+      if (method === 'POST') { send(res, 200, conversations.depthLimit(await readJson(req))); return; }
+    }
     if (method === 'GET' && path === '/api/conversations/demo-page') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end('<h1>演示服务在线</h1>');
