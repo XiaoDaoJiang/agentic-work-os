@@ -145,3 +145,20 @@ test('W4 W6 a plain answer can be reviewed using work facts alone', () => {
   assert.deepEqual(workActions({ ...facts, delivery: 'unmatched' }), ['revise', 'reject']);
   assert.equal(inspectAttempt({ ...facts, delivery: 'missing' }).result, null);
 });
+
+test('会话归属检查整棵子树、项目和循环，调低限制后仍可移回主层', async () => {
+  const { placementError } = await import('../src/conversation-tree.ts');
+  const chats = [
+    { id: 'a', project: '甲' },
+    { id: 'b', project: '甲', parentId: 'a' },
+    { id: 'c', project: '甲', parentId: 'b' },
+    { id: 'd', project: '甲' },
+  ];
+  const check = (chat, parent, limit) => placementError(chats, chat, parent, limit);
+  assert.equal(check(chats[1], 'd', 2), undefined);
+  assert.match(check(chats[0], 'd', 2), /上限/);
+  assert.equal(check(chats[0], 'd', 3), undefined);
+  assert.match(check(chats[0], 'c', 3), /循环/);
+  assert.match(check({ id: 'new', project: '乙' }, 'b', 3), /项目/);
+  assert.equal(check(chats[1], undefined, 1), undefined);
+});

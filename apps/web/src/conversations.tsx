@@ -7,42 +7,7 @@ import { QuoteCards, Reply, type QuoteAction } from './conversation-quotes';
 import { label, dragType, useReadingPosition, useConversationTabs } from './conversation-tabs';
 const endpoint = '/api/conversations';
 
-export function ConversationList({
-  chats,
-  id,
-  open,
-  beside,
-}: {
-  chats: Conversation[];
-  id: string;
-  beside?: (id: string) => void;
-  open: (id: string) => void;
-}) {
-  return (
-    <nav aria-label="项目对话">
-      {chats.map((chat) => (
-        <div key={chat.id} draggable onDragStart={(e) => e.dataTransfer.setData(dragType, chat.id)}>
-          <button
-            className="nav-item"
-            aria-current={chat.id === id ? 'page' : undefined}
-            onClick={() => open(chat.id)}
-          >
-            {label(chat)}
-          </button>
-          {beside && id !== chat.id && (
-            <button
-              className="nav-item"
-              aria-label={'在旁边打开 ' + label(chat)}
-              onClick={() => beside(chat.id)}
-            >
-              在旁边打开
-            </button>
-          )}
-        </div>
-      ))}
-    </nav>
-  );
-}
+import { ConversationList } from './conversation-tree';
 
 export function ConversationPane({
   chat,
@@ -164,7 +129,20 @@ export function ConversationWorkspace({
 
   return (
     <div className="conversation-workspace">
-      <ConversationList chats={chats} id={id} open={open} beside={tabs.beside} />
+      <ConversationList
+        onChange={(saved, created) => {
+          setChats((items) =>
+            created
+              ? [saved, ...items!]
+              : items!.map((item) => (item.id === saved.id ? { ...item, parentId: saved.parentId } : item)),
+          );
+          if (created) open(saved.id);
+        }}
+        chats={chats}
+        id={id}
+        open={open}
+        beside={tabs.beside}
+      />
       <div>
         {tabs.toolbar}
         {id === 'new' ? (
@@ -239,7 +217,11 @@ export function ConversationWorkspace({
                 key={chat.id}
                 chat={chat}
                 update={(saved) =>
-                  setChats((items) => items!.map((item) => (item.id === saved.id ? saved : item)))
+                  setChats((items) =>
+                    items!.map((item) =>
+                      item.id === saved.id ? { ...saved, parentId: item.parentId } : item,
+                    ),
+                  )
                 }
               />
             ) : (

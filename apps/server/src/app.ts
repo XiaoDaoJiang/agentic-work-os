@@ -158,6 +158,10 @@ export async function createApplication(options: ApplicationOptions) {
       }
     }
     const url = new URL(req.url ?? '/', origin); const path = url.pathname;
+    if (path === '/api/conversation-depth') {
+      if (method === 'GET') { send(res, 200, conversations.depthLimit()); return; }
+      if (method === 'POST') { send(res, 200, conversations.depthLimit(await readJson(req))); return; }
+    }
     if (path === '/api/conversations') {
       if (method === 'GET') { send(res, 200, conversations.list()); return; }
       if (method === 'POST') { send(res, 200, conversations.change(await readJson(req))); return; }
