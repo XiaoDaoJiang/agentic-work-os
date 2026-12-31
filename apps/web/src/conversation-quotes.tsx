@@ -10,6 +10,7 @@ type Controls = { save: (action: QuoteAction) => void; disabled: boolean };
 export function Reply({ turn, round, save, disabled }: Controls & { turn: Turn; round: number }) {
   const reply = useRef<HTMLTextAreaElement>(null);
   const [selected, setSelected] = useState(false);
+  if (turn.interrupted) return <small>演示已中断，未生成回复</small>;
   return (
     <div>
       <textarea
