@@ -6,7 +6,21 @@
 
 [2.0 验收优化 · Local 与 Worktree](../plans/2026-12-28-local-worktree.md) 支持在新工作里选择文件夹与执行位置。标注入口只演示流程，真实启动和交付按本机构建的验证记录开放。
 
+## 3.2 · PC Web 工作台
+
+[并排推进会话，沿工作图查回每条引用](mvp32-spec.md) · 原始规格，正式工作台整合和人工验收待完成。
+
+[交互规则](work-interaction.md) · [原型源文件](session-layout/index.html) · [整合交接快照](mvp32-workbench-handoff.md)
+
+原型基于本仓库的会话布局样例，结合 apps/web/src 下的 prototype-session 样式与交互。交接文档中的路径和分支反映合并前的状态，重建原型已无需外部 AWOS Home 目录。正式首页尚未切换。
+
+- 安装依赖后在独立工作树运行 `npm run prototype`，打开 [四区并看](http://127.0.0.1:4326/?layout=four)。底部可切换读书会、软件维护、游戏开发和七天旅行。
+- 离线复核需本机 Chrome。运行 `node tools/build-prototype.mjs` 后运行 `node docs/mvp/session-layout/verify.mjs`。双击 `apps/web/dist/AWOS-prototype.html` 可离线体验，刷新会重置。
+- 原型与正常构建共用输出目录。切回正式页面前运行 `npm run build`。
+
 ## 3.1 · PC Web 工作台
+
+设计、评审界面或编写验收用例时，先看[用户何时需要知道什么](work-interaction.md)。
 
 [工作模型与协作边界](work-model.md) · [事件、追踪与实现替换](work-tracing.md) · [3.1 计划](../plans/2026-12-29-mvp31.md) · [3.1 离线复核](../plans/2026-12-30-mvp31-review.md) · [3.0 已验证范围](../plans/2026-12-29-mvp3-review.md)
 

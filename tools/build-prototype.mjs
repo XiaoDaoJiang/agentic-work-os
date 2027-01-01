@@ -1,9 +1,9 @@
-// Prototype only. Use the exact interaction model and fixtures under AWOS Home.
+// Prototype only. Use the exact interaction model and fixtures from the bundled design.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const source = resolve(root, '../../experiments/session-layout');
+const source = resolve(root, 'docs/mvp/session-layout');
 const target = resolve(root, 'apps/web/dist');
 const read = (path) => readFile(path, 'utf8');
 const base = await read(resolve(source, 'index.html'));
@@ -12,7 +12,7 @@ const ui = await read(resolve(root, 'apps/web/src/prototype-session.js'));
 const coast = await read(resolve(root, 'apps/web/src/prototype-coast.svg'));
 const style = base.match(/<style>([\s\S]+?)<\/style>/);
 const script = base.match(/<script>([\s\S]+?)<\/script>/);
-if (!style || !script) throw Error('请核对 AWOS Home 的 session-layout 原型路径和入口。');
+if (!style || !script) throw Error('请核对 docs/mvp/session-layout 原型路径和入口。');
 const html = base
   .replace(style[0], '<link rel="stylesheet" href="./studio.css">')
   .replace(script[0], '<script src="./studio.js"></script>')

@@ -1,0 +1,5289 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AWOS · 双会话试用</title>
+  <!-- 左右并排 · 会话与工作图离线原型 -->
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      font:
+        14px/1.65 'Segoe UI',
+        'Microsoft YaHei',
+        sans-serif;
+      color: #22283b;
+      background: #f2f4f8;
+      --line: #e1e5ed;
+      --dim: #606b80;
+      --ink: #5745c6;
+      --tint: #f0edff;
+    }
+    body,
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    body {
+      height: 100dvh;
+      display: grid;
+      grid-template-columns: 222px minmax(0, 1fr);
+      overflow: hidden;
+    }
+    button,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      border: 0;
+      background: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      white-space: nowrap;
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 31px;
+    }
+    button:hover {
+      background: #101c3c0b;
+    }
+    button[aria-pressed='true'],
+    .active {
+      background: var(--tint);
+      color: var(--ink);
+    }
+    :focus-visible {
+      outline: 2px solid #6655d6;
+      outline-offset: -2px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+    }
+    small,
+    .muted {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    .row,
+    header,
+    nav,
+    footer,
+    .tab,
+    .group,
+    .by,
+    .acts,
+    .tools,
+    .views {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .cut,
+    .tab > button:first-child,
+    .group > button:first-child {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .icon {
+      width: 31px;
+      padding: 0;
+      flex: none;
+    }
+    aside {
+      background: #edeff5;
+      padding: 0 12px;
+      overflow: auto;
+      border-right: 1px solid var(--line);
+    }
+    .logo {
+      width: 30px;
+      height: 30px;
+    }
+    h1 {
+      font-size: 18px;
+      letter-spacing: 0.8px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 60px;
+      padding: 0 7px;
+    }
+    aside > .new {
+      width: 100%;
+      background: white;
+      border: 1px solid #dce0ea;
+      justify-content: flex-start;
+      font-weight: 600;
+      min-height: 38px;
+      margin: 6px 0 12px;
+    }
+    h3 {
+      font-size: 12px;
+      color: var(--dim);
+      font-weight: 500;
+      margin: 21px 8px 10px;
+    }
+    .project {
+      font-size: 13px;
+      font-weight: 600;
+      margin: 12px 8px 6px;
+      gap: 9px;
+    }
+    .mark {
+      display: inline-grid;
+      place-items: center;
+      color: var(--ink);
+      background: var(--tint);
+      width: 29px;
+      height: 29px;
+      border-radius: 9px;
+      flex: none;
+    }
+    .green {
+      --ink: #087662;
+      --tint: #e2f6ee;
+    }
+    .project .mark {
+      background: white;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+    }
+    .group,
+    .tab {
+      gap: 0;
+      border-radius: 9px;
+    }
+    .group {
+      margin: 3px 0 3px 13px;
+      color: var(--dim);
+    }
+    .group.open {
+      background: #fff;
+      color: #212a41;
+      box-shadow: 0 1px 3px #3440600a;
+    }
+    .group > button:first-child,
+    .tab > button:first-child {
+      justify-content: flex-start;
+      flex: 1;
+      display: block;
+      text-align: left;
+    }
+    .group .icon {
+      color: #59647a;
+    }
+    main {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: 56px minmax(0, 1fr) 58px;
+    }
+    nav {
+      padding: 0 14px;
+      gap: 10px;
+    }
+    #tabs,
+    .pages,
+    .views {
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    #tabs {
+      flex: 1;
+    }
+    .tab {
+      max-width: 310px;
+      flex: none;
+      color: var(--dim);
+      border: 1px solid transparent;
+    }
+    .tab.active {
+      background: white;
+      color: #25293f;
+      border-color: #dfe3ec;
+    }
+    .tab .icon {
+      color: var(--dim);
+    }
+    #demo {
+      font-size: 12px;
+      color: var(--dim);
+      white-space: nowrap;
+    }
+    #desk,
+    .inside {
+      display: flex;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    #desk {
+      margin: 0 12px;
+    }
+    section {
+      flex: 1 1 0;
+      background: white;
+      border: 1px solid #dde1ec;
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      container-type: inline-size;
+      box-shadow: 0 2px 4px #24304a05;
+    }
+    section:focus-within {
+      border-color: color-mix(in srgb, var(--ink) 54%, white);
+    }
+    header {
+      padding: 13px 15px 9px;
+      gap: 9px;
+    }
+    header strong {
+      font-size: 16px;
+      letter-spacing: 0.1px;
+    }
+    header .mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+    }
+    header .mark svg {
+      width: 20px;
+      height: 20px;
+    }
+    header .grow {
+      display: grid;
+      line-height: 1.45;
+    }
+    .tools {
+      padding: 0 13px 10px;
+      border-bottom: 1px solid var(--line);
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .tools button,
+    .acts button {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .tools button[aria-pressed='true'] {
+      color: var(--ink);
+    }
+    .notify {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+    }
+    .count {
+      font-weight: 600;
+      background: var(--ink);
+      color: white;
+      border-radius: 12px;
+      padding: 1px 7px;
+      font-size: 11px;
+    }
+    @keyframes bump {
+      50% {
+        transform: translateY(-3px);
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .bump .count {
+        animation: bump 0.38s ease-out;
+      }
+    }
+    #hint {
+      position: fixed;
+      z-index: 4;
+      max-width: 290px;
+      border-radius: 8px;
+      background: #24293d;
+      color: white;
+      padding: 6px 12px;
+      font-size: 12px;
+      pointer-events: none;
+    }
+    #list,
+    dialog {
+      background: white;
+      color: inherit;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 14px 55px #18234526;
+      padding: 8px;
+    }
+    #list {
+      position: fixed;
+      z-index: 5;
+      width: min(300px, 92vw);
+      max-height: 52vh;
+      overflow: auto;
+    }
+    #list button {
+      display: flex;
+      justify-content: flex-start;
+      text-align: left;
+      width: 100%;
+      gap: 12px;
+      padding: 10px;
+    }
+    #list small {
+      display: block;
+      margin-top: 4px;
+    }
+    .inside {
+      flex: 1;
+    }
+    .chat,
+    .extra {
+      min-width: 0;
+      min-height: 0;
+      flex: 1 1 0;
+      display: flex;
+      flex-direction: column;
+      container-type: inline-size;
+    }
+    .grip {
+      flex: none;
+      cursor: col-resize;
+      width: 11px;
+      display: grid;
+      place-items: center;
+      touch-action: none;
+    }
+    .grip:before {
+      content: '';
+      background: #c7cede;
+      width: 3px;
+      height: 32px;
+      border-radius: 4px;
+    }
+    .inside .grip {
+      background: linear-gradient(90deg, transparent 45%, var(--line) 45% 55%, transparent 55%);
+    }
+    .grip:hover:before,
+    .grip:focus-visible:before {
+      background: #7561d8;
+    }
+    .scroll,
+    .content {
+      flex: 1;
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: #c7cede transparent;
+    }
+    article,
+    .origin,
+    .blank {
+      max-width: 760px;
+      margin: auto;
+      padding: 22px clamp(14px, 4.6cqw, 36px) 2px;
+      overflow-wrap: anywhere;
+    }
+    article:last-child {
+      padding-bottom: 20px;
+    }
+    details {
+      margin: 15px 16px 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    summary {
+      cursor: pointer;
+      list-style-position: inside;
+      font-size: 13px;
+      color: var(--dim);
+      padding: 10px 12px;
+    }
+    details[open] summary {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .answer::selection,
+    .answer mark::selection {
+      background: #dcd6ff;
+      color: #272147;
+    }
+    .answer:focus-visible {
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+    .acts .quotePair {
+      display: inline-flex;
+      align-items: center;
+      margin-right: 5px;
+    }
+    .acts .quotePair:hover,
+    .acts .quotePair:focus-within {
+      background: #f0f2f8;
+      border-radius: 8px;
+    }
+    .acts .quotePair button:first-child {
+      padding-right: 4px;
+    }
+    .acts .quotePair .icon {
+      width: 24px;
+      padding: 0;
+    }
+    #quoteBar {
+      position: fixed;
+      z-index: 45;
+      box-shadow:
+        0 8px 30px #1a20482e,
+        0 1px 3px #1c274019;
+      max-width: calc(100vw - 12px);
+      border-radius: 13px;
+    }
+    .selectionTools {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      color: white;
+      background: #25283d;
+    }
+    .selectionTools button {
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 10px;
+    }
+    .selectionTools button:first-child {
+      color: #efeaff;
+    }
+    .selectionTools button + button {
+      box-shadow: -1px 0 #ffffff25;
+      border-radius: 5px;
+    }
+    .selectionTools button[data-more] {
+      padding-inline: 6px;
+    }
+    .selectionTools .cut {
+      max-width: 160px;
+    }
+    .selectionTools button:hover,
+    .selectionTools button:focus-visible {
+      background: #494c64;
+      outline-color: #c6bcff;
+    }
+    .quoteOptions {
+      width: 318px;
+      max-height: calc(100dvh - 12px);
+      overflow: auto;
+      border: 1px solid var(--line);
+      background: white;
+      padding: 8px;
+    }
+    .quoteOptions .scopes {
+      gap: 2px;
+    }
+    .quoteOptions .scopes button {
+      font-size: 12px;
+    }
+    .excerpt {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 86px;
+      overflow: auto;
+      margin: 7px 5px 11px;
+      border-left: 2px solid #8c7ce5;
+      padding-left: 10px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #454f66;
+    }
+    .quoteSearch {
+      border-top: 1px solid var(--line);
+      padding: 9px;
+      display: flex;
+      align-items: center;
+      color: var(--dim);
+      gap: 6px;
+    }
+    .quoteSearch input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      font: inherit;
+      outline: none;
+    }
+    .quoteSearch:focus-within {
+      box-shadow: 0 1px var(--ink);
+    }
+    .recipients {
+      min-height: 44px;
+      max-height: 185px;
+      overflow: auto;
+      scrollbar-width: thin;
+      overscroll-behavior: contain;
+    }
+    .recipients button {
+      display: flex;
+      text-align: left;
+      width: 100%;
+      padding: 8px 9px;
+    }
+    .recipients button:hover,
+    .recipients button:focus-visible {
+      background: var(--tint);
+    }
+    .recipients small {
+      max-width: 45%;
+    }
+    .recipients em {
+      font: inherit;
+      font-size: 11px;
+      color: #6148c6;
+      background: #eeeaff;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+    .recipients p {
+      margin: 10px;
+    }
+    .refs {
+      max-height: 128px;
+      overflow: auto;
+      scrollbar-width: thin;
+      overscroll-behavior: contain;
+    }
+    .draftQuote {
+      border-radius: 8px;
+      border-left: 3px solid var(--ink);
+      margin-bottom: 8px;
+      padding: 3px 5px;
+      background: var(--tint);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .draftQuote .quoteSummary {
+      flex: 1;
+      min-width: 0;
+      text-align: left;
+      padding: 4px 6px;
+      gap: 8px;
+    }
+    .draftQuote .cut {
+      display: block;
+    }
+    .draftQuote small,
+    .draftQuote svg {
+      color: var(--ink);
+    }
+    .draftQuote button {
+      font-size: 12px;
+    }
+    .draftQuote .quoteSummary[aria-expanded='true'] .grow > span {
+      display: none;
+    }
+    .draftQuote .quoteSummary[aria-expanded='true'] svg:last-child {
+      transform: rotate(180deg);
+    }
+    .draftQuote .refText {
+      padding: 5px 8px;
+    }
+    .draftQuote p {
+      white-space: pre-wrap;
+      margin: 5px 0;
+    }
+    .draftQuote [aria-pressed='true'] {
+      background: var(--ink);
+      color: white;
+    }
+    .draftQuote [aria-pressed='true'] svg {
+      color: white;
+    }
+    @container (max-width:360px) {
+      .draftQuote .quoteSummary {
+        padding: 2px;
+      }
+      .draftQuote .quoteSummary > svg:first-child {
+        display: none;
+      }
+    }
+
+    #list button:hover {
+      background: #f2f4fb;
+    }
+    .navtip {
+      margin: 16px 10px;
+    }
+    .ask {
+      width: fit-content;
+      max-width: 94%;
+      margin: 0 0 19px auto;
+      background: #f2f4f8;
+      border-radius: 15px 15px 3px 15px;
+      padding: 10px 15px;
+      white-space: pre-wrap;
+    }
+    .by {
+      font-size: 13px;
+      gap: 9px;
+      margin-bottom: 9px;
+    }
+    .by .mark {
+      width: 25px;
+      height: 25px;
+      border-radius: 8px;
+      background: var(--ink);
+      color: white;
+    }
+    .by small {
+      margin-left: 2px;
+    }
+    .answer {
+      white-space: pre-wrap;
+      line-height: 1.85;
+    }
+    .acts {
+      margin: 8px 0 0 -6px;
+      gap: 0;
+      flex-wrap: wrap;
+    }
+    .acts button {
+      padding: 4px 7px;
+    }
+    .acts svg {
+      width: 14px;
+      height: 14px;
+    }
+    .art {
+      margin: 13px 0 4px;
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 0;
+      text-align: left;
+      white-space: normal;
+      overflow: hidden;
+      justify-content: flex-start;
+      gap: 15px;
+    }
+    .art b {
+      font-size: 14px;
+    }
+    .art small {
+      display: block;
+      margin-top: 5px;
+    }
+    .art > svg:last-child {
+      margin: 0 13px 0 auto;
+    }
+    .land {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .art .land {
+      width: 31%;
+      min-height: 95px;
+      max-height: 122px;
+      background: #dbe6f5;
+    }
+    .cost {
+      border: 1px solid #dde9e6;
+      border-radius: 13px;
+      padding: 16px 18px;
+      margin-top: 13px;
+      background: linear-gradient(125deg, #f4fbf8, white);
+    }
+    .cost strong {
+      font:
+        600 25px 'Segoe UI',
+        sans-serif;
+      letter-spacing: -0.6px;
+    }
+    .bar {
+      display: flex;
+      height: 7px;
+      gap: 3px;
+      margin: 14px 0 9px;
+    }
+    .bar i {
+      background: #168b77;
+      border-radius: 5px;
+    }
+    .bar i + i {
+      background: #b1dfcf;
+      flex: 1;
+    }
+    .cost .row {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    form {
+      margin: 10px clamp(10px, 3cqw, 24px) 16px;
+      border: 1px solid #d7dce7;
+      border-radius: 15px;
+      box-shadow: 0 3px 11px #23306409;
+      padding: 10px 12px;
+      overflow: auto;
+      flex: none;
+      max-height: 54%;
+    }
+    form:focus-within {
+      border-color: var(--ink);
+      box-shadow: 0 0 0 3px var(--tint);
+    }
+    textarea {
+      resize: none;
+      background: none;
+      width: 100%;
+      border: 0;
+      outline: none !important;
+      display: block;
+      min-height: 46px;
+      line-height: 1.5;
+      padding: 2px;
+    }
+    textarea::placeholder {
+      color: #717a8d;
+    }
+    .primary {
+      background: var(--ink);
+      color: white;
+    }
+    .primary:hover {
+      background: color-mix(in srgb, var(--ink) 88%, black);
+    }
+    .primary:disabled {
+      background: #e8ebf2;
+      color: #81899c;
+      cursor: default;
+    }
+    blockquote,
+    .notice {
+      padding: 9px 12px;
+      background: var(--tint);
+      border-radius: 9px;
+      font-size: 13px;
+      margin: 4px 0 9px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .blank {
+      margin: 10% auto;
+      text-align: center;
+    }
+    .blank p {
+      margin-top: 8px;
+      color: var(--dim);
+    }
+    .pages {
+      flex: none;
+      padding: 7px;
+      display: flex;
+      gap: 5px;
+      border-bottom: 1px solid var(--line);
+    }
+    .pages .tab {
+      max-width: 190px;
+    }
+    .pages .tab.active {
+      background: var(--tint);
+      color: var(--ink);
+      border-color: transparent;
+    }
+    .content {
+      background: #f7f8fb;
+      padding: 14px;
+    }
+    .sheet {
+      background: white;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 2px 10px #1924490a;
+    }
+    .sheet .copy {
+      padding: 20px;
+    }
+    .sheet h2 {
+      margin: 5px 0 15px;
+    }
+    .sheet p {
+      margin: 10px 0;
+    }
+    video {
+      width: 100%;
+      background: #20293d;
+    }
+    .located {
+      box-shadow: inset 3px 0 var(--ink);
+      background: linear-gradient(90deg, var(--tint), transparent);
+      border-radius: 9px;
+    }
+    .board {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      isolation: isolate;
+      overflow: hidden;
+      background: #f7f9fc;
+      color: #26324a;
+      container-type: inline-size;
+      --accent: #5144c7;
+      --shade: #e9e6ff;
+    }
+    .board.big {
+      position: fixed;
+      inset: 12px;
+      z-index: 30;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 0 0 100vmax #13203a66;
+    }
+    .board button {
+      font-size: 12px;
+      min-height: 29px;
+      gap: 5px;
+    }
+    .board .icon {
+      width: 29px;
+    }
+    .board button:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .board button svg {
+      width: 15px;
+      height: 15px;
+    }
+    .board button.on {
+      background: var(--shade);
+      color: var(--accent);
+    }
+    .ghead,
+    .gdock,
+    .ginfo,
+    .gkey,
+    .gmini,
+    .gmessage {
+      position: absolute;
+      z-index: 3;
+    }
+    .ghead {
+      top: 0;
+      left: 0;
+      right: 0;
+      min-height: 46px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      background: #fffffffa;
+      border-bottom: 1px solid var(--line);
+    }
+    .ghead .primary {
+      background: var(--accent);
+    }
+    .ghead b {
+      font-size: 13px;
+    }
+    .ghead .extraName {
+      max-width: 36%;
+      margin-right: 10px;
+      display: none;
+    }
+    .big .extraName {
+      display: block;
+    }
+    .gview {
+      position: absolute;
+      inset: 46px 0 0;
+      overflow: clip;
+      touch-action: none;
+      cursor: grab;
+      user-select: none;
+      background-image: radial-gradient(#c9d3e3 0.85px, transparent 1px);
+      background-size: 19px 19px;
+      outline-offset: -2px;
+    }
+    .gview.drag {
+      cursor: grabbing;
+    }
+    .world {
+      transform-origin: 0 0;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 0;
+    }
+    .wires {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      overflow: visible;
+      pointer-events: none;
+    }
+    .wires path {
+      fill: none;
+      stroke-width: 2.1;
+      stroke-linecap: round;
+    }
+    .wires .hit {
+      pointer-events: stroke;
+      stroke: transparent;
+      stroke-width: 22;
+      cursor: pointer;
+    }
+    .wires .activeWire {
+      stroke-width: 3.5;
+    }
+
+    .board .edge {
+      position: absolute;
+      z-index: 1;
+      transform: translate(-50%, -50%);
+      min-height: 25px;
+      padding: 2px 8px;
+      color: #536580;
+      background: #f8faff;
+      border: 1px solid #dbe1ec;
+      border-radius: 15px;
+      font-size: 12px;
+      max-width: 133px;
+      line-height: 1.25;
+    }
+
+    .edge:hover,
+    .edge.chosen,
+    .edge:focus-visible {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: white;
+      opacity: 1;
+      box-shadow: 0 1px 5px #3533b01a;
+    }
+    .gitem {
+      position: absolute;
+      z-index: 2;
+      --tone: #5443bc;
+      --wash: #efedff;
+    }
+    .gitem[data-tone='mint'] {
+      --tone: #00775f;
+      --wash: #e1f6ed;
+    }
+    .gitem[data-tone='blue'] {
+      --tone: #2465b0;
+      --wash: #e6f1ff;
+    }
+    .gitem[data-tone='amber'] {
+      --tone: #995006;
+      --wash: #fff0d8;
+    }
+    .gitem[data-tone='rose'] {
+      --tone: #a3375c;
+      --wash: #ffebf2;
+    }
+    .gitem[data-tone='slate'] {
+      --tone: #4a607b;
+      --wash: #edf1f8;
+    }
+    .board .node {
+      width: 100%;
+      height: 100%;
+      display: block;
+      text-align: left;
+      white-space: normal;
+      background: white;
+      border: 1.4px solid #d7dfed;
+      box-shadow:
+        0 3px 7px #2035590b,
+        0 1px 2px #20355909;
+      border-radius: 14px;
+      padding: 10px 13px;
+      cursor: grab;
+    }
+    .node .kind {
+      color: var(--tone);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .node .kind i {
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      width: 23px;
+      height: 23px;
+      background: var(--wash);
+    }
+    .node strong,
+    .node small {
+      display: block;
+    }
+    .node strong {
+      font-size: 17px;
+      letter-spacing: -0.25px;
+      line-height: 1.4;
+      margin: 5px 0 2px;
+    }
+    .node small {
+      font-size: 13px;
+    }
+    .gitem.result .node {
+      background: linear-gradient(120deg, var(--wash), white);
+      border-color: color-mix(in srgb, var(--tone) 48%, white);
+    }
+    .result .node strong {
+      font-size: 20px;
+      color: var(--tone);
+    }
+    .gitem .node:hover,
+    .gitem.chosen .node,
+    .gitem:focus-within .node {
+      border-color: var(--tone);
+      box-shadow:
+        0 0 0 3px var(--wash),
+        0 3px 10px #27366613;
+    }
+
+    .gitem.dim,
+    .edge.dim {
+      opacity: 0.45;
+    }
+    .dim:hover,
+    .dim:focus-within {
+      opacity: 1;
+    }
+
+    .gdock,
+    .ginfo,
+    .gmini,
+    .gmessage {
+      border: 1px solid #dae1ec;
+      background: #fffffff7;
+      box-shadow: 0 4px 14px #1b294913;
+      border-radius: 12px;
+    }
+    .gdock {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      bottom: 12px;
+      left: 12px;
+    }
+    .gdock span {
+      font:
+        600 12px 'Segoe UI',
+        sans-serif;
+      min-width: 40px;
+      text-align: center;
+    }
+    .gdock .sep,
+    .ghead .sep {
+      width: 1px;
+      height: 16px;
+      background: var(--line);
+      margin: 0 4px;
+    }
+    .gmini {
+      right: 12px;
+      bottom: 12px;
+      width: 98px;
+      height: 68px;
+      background: #fff;
+      cursor: crosshair;
+      padding: 5px;
+    }
+    .gmini svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .gkey {
+      left: 14px;
+      top: 61px;
+      font-size: 12px;
+      color: var(--dim);
+      pointer-events: none;
+    }
+    .gmessage {
+      left: 50%;
+      transform: translateX(-50%);
+      top: 55px;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      padding: 4px 6px 4px 12px;
+    }
+    .ginfo {
+      left: 10px;
+      right: 10px;
+      bottom: 9px;
+      max-height: 48%;
+      overflow: auto;
+      padding: 10px 13px;
+      cursor: default;
+      overflow-wrap: anywhere;
+    }
+    .ginfo b {
+      font-size: 14px;
+    }
+    .ginfo p {
+      margin: 5px 0;
+      color: #53617b;
+      font-size: 13px;
+      white-space: pre-wrap;
+    }
+    .ginfo .row {
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+    .ginfo button {
+      padding: 4px 7px;
+      background: #edf1f8;
+    }
+    .ginfo button.primary {
+      background: var(--accent);
+    }
+    .ginfo button.icon {
+      background: none;
+    }
+    .ginfo .danger {
+      color: #ac2644;
+    }
+    .ginfo .title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .ginfo:not([hidden]) ~ .gdock,
+    .ginfo:not([hidden]) ~ .gmini,
+    .ginfo:not([hidden]) ~ .gkey {
+      display: none;
+    }
+    .gempty {
+      position: absolute;
+      top: 40%;
+      left: 10%;
+      right: 10%;
+      text-align: center;
+      cursor: default;
+    }
+    #graphTitle,
+    #graphNote {
+      display: block;
+      border: 1px solid #cbd4e4;
+      border-radius: 8px;
+      background: white;
+      width: 100%;
+      padding: 8px;
+      font: inherit;
+      outline-offset: 1px;
+    }
+    #graphNote {
+      height: 85px;
+      resize: vertical;
+    }
+    #graphTitle:focus,
+    #graphNote:focus {
+      border-color: #5144c7;
+      box-shadow: 0 0 0 2px #ebe6ff;
+    }
+    #graphError {
+      color: #a52b40;
+    }
+    @container (max-width:475px) {
+      .gkey,
+      .gmini,
+      .ghead b,
+      .ghead .sep {
+        display: none;
+      }
+      .ghead {
+        gap: 1px;
+        padding: 5px;
+      }
+      .ghead .icon {
+        width: 27px;
+      }
+      .gdock {
+        left: 6px;
+        bottom: 6px;
+      }
+      .ginfo {
+        left: 5px;
+        right: 5px;
+        padding: 7px;
+      }
+    }
+    @container (max-width:325px) {
+      .ghead button {
+        font-size: 0;
+        gap: 0;
+        padding: 4px;
+      }
+      .ghead button svg {
+        width: 16px;
+        height: 16px;
+      }
+      .gdock {
+        gap: 0;
+      }
+      .ghead .extraName {
+        display: none;
+      }
+    }
+
+    .board.compact .node .kind {
+      font-size: 16px;
+    }
+    .board.compact .node strong {
+      font-size: 20px;
+    }
+    .board.compact .node small {
+      display: none;
+    }
+    .board.compact .edge {
+      font-size: 16px;
+    }
+    .ginfo .row button {
+      max-width: 100%;
+      overflow: hidden;
+    }
+    footer {
+      padding: 0 12px;
+    }
+    footer button[aria-pressed='true'] {
+      box-shadow: inset 0 0 0 1px #d5cff9;
+    }
+    #samples {
+      gap: 2px;
+    }
+    #samples button {
+      font-size: 13px;
+    }
+    @media (max-width: 890px) {
+      footer small {
+        display: none;
+      }
+      footer {
+        padding: 0 5px;
+      }
+      #samples button {
+        font-size: 12px;
+        padding: 5px 6px;
+      }
+    }
+
+    .trace .dim {
+      opacity: 0.12;
+    }
+    .trace .dim:hover,
+    .trace .dim:focus-within {
+      opacity: 0.8;
+    }
+    .ginfo .row .on {
+      background: var(--accent);
+      color: white;
+    }
+    .board .ginfo p {
+      max-height: 110px;
+      overflow: auto;
+    }
+    .ghead [data-g='orient'] {
+      color: #5144c7;
+    }
+    .board.compact .node strong {
+      font-size: 20px;
+    }
+
+    dialog {
+      width: min(470px, 90vw);
+      padding: 23px;
+    }
+    dialog::backdrop {
+      background: #13193152;
+    }
+    dialog p,
+    dialog label {
+      display: block;
+      margin: 12px 0;
+    }
+    dialog select {
+      width: 100%;
+      padding: 7px;
+      border: 1px solid #ccd3df;
+      border-radius: 7px;
+    }
+    dialog .row {
+      justify-content: flex-end;
+      margin-top: 20px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    footer {
+      justify-content: center;
+      gap: 12px;
+    }
+    #simulate {
+      border: 1px solid #d6dbe6;
+      background: white;
+    }
+    #simulate:hover {
+      background: var(--tint);
+    }
+    @container (max-width:490px) {
+      .inside {
+        flex-direction: column;
+      }
+      .inside > .grip {
+        cursor: row-resize;
+        width: 100%;
+        height: 11px;
+        background: #f4f6fa;
+      }
+      .inside > .grip:before {
+        height: 3px;
+        width: 32px;
+      }
+      header {
+        padding: 10px 8px 6px;
+        gap: 5px;
+      }
+      .tools {
+        padding: 0 7px 7px;
+      }
+      .tools button {
+        gap: 4px;
+        padding: 4px 6px;
+      }
+      .tools .icon {
+        width: 26px;
+      }
+      .art {
+        gap: 8px;
+      }
+      .art b {
+        font-size: 13px;
+      }
+    }
+    @container (max-width:385px) {
+      .tools button:not(.icon) svg {
+        display: none;
+      }
+      .cost {
+        padding: 12px;
+      }
+      .cost strong {
+        font-size: 21px;
+      }
+      form small {
+        font-size: 11px;
+      }
+      .tools .icon svg {
+        display: block;
+      }
+      .art .land {
+        width: 26%;
+      }
+    }
+    @media (max-width: 1090px) {
+      body {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside {
+        position: fixed;
+        z-index: 8;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 228px;
+        box-shadow: 5px 0 25px #23294524;
+      }
+      #desk {
+        margin: 0 7px;
+      }
+      nav {
+        padding: 0 7px;
+      }
+      .tab {
+        max-width: 230px;
+      }
+      footer {
+        gap: 7px;
+      }
+    }
+    @media (max-height: 720px) {
+      article {
+        padding-top: 12px;
+      }
+      form {
+        margin: 5px 9px;
+        padding: 6px;
+      }
+      textarea {
+        min-height: 26px;
+        height: 30px;
+      }
+      header {
+        padding: 5px 8px;
+      }
+      .tools {
+        padding-bottom: 4px;
+      }
+      main {
+        grid-template-rows: 46px minmax(0, 1fr) 48px;
+      }
+    }
+    .citation {
+      margin: 6px 0 8px;
+      max-width: 100%;
+      background: #f8faff;
+    }
+    .citation summary {
+      font-size: 12px;
+      padding: 6px 9px;
+    }
+    .citation svg {
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+    .citation button {
+      color: var(--ink);
+    }
+    .ginfo blockquote {
+      margin: 6px 0;
+      max-height: 112px;
+      overflow: auto;
+    }
+    .ginfo button {
+      white-space: normal;
+      text-align: left;
+    }
+    .ginfo .row {
+      align-items: center;
+    }
+    .node .kind {
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .node .kind i {
+      flex: none;
+    }
+    .ghead [aria-pressed='true'] {
+      background: #ebe9ff;
+      color: #513dbd;
+    }
+    .gkey {
+      background: #f7f9fce6;
+      border-radius: 8px;
+      padding: 3px 5px;
+      top: 50px;
+    }
+    mark {
+      background: #ffdf87;
+      color: #512f04;
+    }
+    .sideHead {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      padding: 0 0 10px;
+      background: #edeff5;
+    }
+    .sideHead .new {
+      width: 100%;
+      justify-content: flex-start;
+      font-weight: 600;
+      background: white;
+      border: 1px solid #dce0ea;
+      min-height: 36px;
+    }
+    .treeFilter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      margin-top: 8px;
+      border: 1px solid #d7deea;
+      border-radius: 8px;
+      background: #f7f8fc;
+      color: #606b80;
+    }
+    .treeFilter input {
+      border: 0;
+      outline: 0;
+      width: 100%;
+      min-width: 0;
+      background: none;
+      font: inherit;
+      font-size: 13px;
+    }
+    .treeFilter:focus-within {
+      border-color: #6e5ac7;
+    }
+    #tree ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    #tree ul ul {
+      margin-left: 11px;
+      padding-left: 6px;
+      border-left: 1px solid #c8d0de;
+    }
+    #tree .group {
+      margin: 2px 0;
+      min-height: 31px;
+      gap: 0;
+    }
+    #tree .group.open {
+      color: #4635ad;
+    }
+    #tree .treeToggle,
+    #tree .leaf {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      min-height: 26px;
+      padding: 0;
+      flex: none;
+    }
+    #tree .leaf:before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #aab6c9;
+    }
+    #tree [data-depth='2'] .leaf:before {
+      border: 1.5px solid #9282d9;
+      background: transparent;
+    }
+    #tree .treeName {
+      flex: 1;
+      justify-content: flex-start;
+      padding: 4px 5px 4px 0;
+      min-width: 0;
+      font-size: 13px;
+    }
+    #tree .treeName small {
+      margin-left: auto;
+      font-size: 11px;
+      padding: 0 5px;
+      color: #6354ad;
+      background: #e4e2fa;
+      border-radius: 6px;
+    }
+    #tree .treeToggle svg,
+    #tree .icon svg {
+      width: 14px;
+      height: 14px;
+    }
+    #tree .icon {
+      width: 23px;
+    }
+    #tree .project {
+      width: 100%;
+      margin: 6px 0 4px;
+      gap: 7px;
+      justify-content: flex-start;
+      text-align: left;
+      padding: 6px;
+    }
+    #tree [data-depth='0'] > .group .treeName {
+      font-weight: 600;
+    }
+    #tree [data-depth='2'] > .group {
+      font-size: 12px;
+    }
+    #tree [data-depth='2'] > .group .treeName {
+      font-size: 12px;
+    }
+    #tree .treeName:hover {
+      color: #5144c7;
+    }
+    aside {
+      scrollbar-width: thin;
+      scrollbar-color: #c5cdde transparent;
+    }
+    @media (min-width: 1091px) {
+      body {
+        grid-template-columns: 240px minmax(0, 1fr);
+      }
+    }
+    .gscope {
+      position: absolute;
+      top: 46px;
+      left: 0;
+      right: 0;
+      z-index: 2;
+      background: #fff;
+      padding: 0 10px 8px;
+      gap: 4px;
+      display: flex;
+      align-items: center;
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    .board .gscope button {
+      background: #f3f5fa;
+      min-height: 27px;
+      padding: 4px 9px;
+      color: #44526e;
+    }
+    .board .gscope button[aria-pressed='true'] {
+      background: #343858;
+      color: white;
+    }
+    .gscope select {
+      border: 1px solid #cdd4e4;
+      color: #343858;
+      min-width: 0;
+      max-width: 100%;
+      padding: 4px;
+      font-size: 12px;
+      border-radius: 7px;
+      background: white;
+      display: none;
+    }
+    .gscope + .gview {
+      top: 84px;
+    }
+    .board .gkey {
+      top: 86px;
+      max-width: 93%;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .gscope:empty + .gview {
+      top: 46px;
+    }
+    .gscope:empty {
+      display: none;
+    }
+    .gscope:empty ~ .gkey {
+      top: 52px;
+    }
+    .board .total {
+      font-size: 12px;
+      color: #5f6684;
+      white-space: nowrap;
+    }
+    .board .gmessage {
+      top: 100px;
+    }
+    .board .ghead {
+      border-bottom: 0;
+    }
+    .board .node .kind {
+      font-size: 12px;
+      gap: 4px;
+    }
+    .board.compact .node .kind {
+      font-size: 14px;
+    }
+    .board.micro .node small,
+    .board.micro .node .kind,
+    .board.micro .edge:not(.chosen) {
+      display: none;
+    }
+    .board.micro .node {
+      border-radius: 22px;
+      background: var(--wash);
+      border: 3px solid var(--tone);
+      padding: 8px;
+    }
+    .board.micro .node strong {
+      color: var(--tone);
+      font-size: 30px;
+      text-align: center;
+    }
+    .board.micro .wires path:not(.hit) {
+      stroke-width: 4px;
+    }
+    .board.micro .wires .hit {
+      stroke-width: 30px;
+    }
+    .board.micro .wires .activeWire {
+      stroke-width: 6px !important;
+    }
+    .board.micro .node:hover,
+    .board.micro .chosen .node {
+      background: white;
+      box-shadow: 0 0 0 6px var(--tone);
+    }
+    .board.micro .gitem:not(.dim):hover,
+    .board.micro .gitem:focus-within {
+      z-index: 4;
+    }
+    .board.micro .gitem:hover .node,
+    .board.micro .gitem:focus-within .node {
+      transform: scale(1.38);
+    }
+    .board.micro .edge.chosen {
+      font-size: 24px;
+    }
+    .board .ginfo .row button {
+      line-height: 1.5;
+    }
+    .board .ginfo .row button[data-g^='detail:'] {
+      justify-content: flex-start;
+    }
+    .board .ginfo .row:has(button[data-g^='detail:']) {
+      max-height: 155px;
+      overflow: auto;
+    }
+    .board .ginfo .row:has(button[data-g^='detail:']) button {
+      width: 100%;
+    }
+    .board .ginfo .row button[data-g^='detail:']:hover {
+      background: #e4dfff;
+    }
+    @container (max-width:545px) {
+      .board .gscope button {
+        display: none;
+      }
+      .board .gscope select {
+        display: block;
+        width: 100%;
+      }
+      .ghead .total {
+        display: none;
+      }
+    }
+    @container (max-height:360px) {
+      .gscope {
+        display: none;
+      }
+      .gscope + .gview {
+        top: 46px;
+      }
+    }
+
+    .board .gkey {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      max-width: 98%;
+      line-height: 24px;
+      left: 9px;
+      top: 84px;
+      overflow: visible;
+    }
+    .gkey button {
+      pointer-events: auto;
+      color: white;
+      background: #5042b6;
+      font-size: 12px;
+      min-height: 25px;
+      padding: 3px 8px;
+    }
+    .gkey button:hover {
+      background: #4235a1;
+    }
+    .gkey .gstat {
+      color: #5b6480;
+      font-size: 12px;
+    }
+    .board .gkey strong {
+      font-size: 12px;
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .board.micro .gitem .node strong {
+      font-size: 27px;
+    }
+    .board.metro .gitem .node strong {
+      font-size: 29px;
+    }
+    .board.metro .gitem .node .kind,
+    .board.metro .gitem .node small,
+    .board.metro .edge:not(.chosen) {
+      display: none;
+    }
+    .board.metro .node {
+      padding: 5px;
+      text-align: center;
+      border: 2px solid var(--tone);
+      background: white;
+    }
+    .board.metro .node strong {
+      color: var(--tone);
+    }
+    .board.metro .result .node {
+      background: #eeeaff;
+    }
+    .board.metro .wires path:not(.hit) {
+      stroke-width: 3px;
+    }
+    .board.metro .wires path.activeWire {
+      stroke-width: 5px;
+    }
+    .board.micro .wires path.hit {
+      pointer-events: stroke;
+    }
+    #tree li[data-depth='2'] > .group:before {
+      content: '';
+      width: 8px;
+      height: 1px;
+      background: #bdc7d8;
+      margin-left: -6px;
+    }
+    #tree .group.mapped {
+      box-shadow: inset 3px 0 #6c5ce2;
+      background: #e0dcff;
+    }
+    #tree .group.mapped .treeName {
+      color: #443996;
+    }
+    .board .gmini {
+      bottom: 8px;
+      height: 52px;
+      width: 84px;
+    }
+    @container (max-width:545px) {
+      .board .gkey {
+        display: flex;
+      }
+      .gkey strong,
+      .gkey .gstat {
+        display: none;
+      }
+      .board .gkey {
+        padding: 0;
+        top: 88px;
+      }
+      .gkey:empty {
+        display: none;
+      }
+    }
+    @container (max-width:365px) {
+      .board .gkey {
+        left: 5px;
+      }
+      .gkey button {
+        padding: 2px 6px;
+      }
+    }
+    @container (max-height:360px) {
+      .board .gkey {
+        display: none;
+      }
+    }
+
+    .ginfo .neighbors {
+      max-height: 106px;
+      overflow: auto;
+      margin: 6px 0;
+      padding: 3px 0;
+    }
+    .ginfo .neighbors button {
+      color: #5040af;
+      background: #f1efff;
+    }
+    .board.metro .edge.chosen,
+    .board.micro .edge.chosen {
+      display: block;
+      font-size: 24px;
+    }
+    .board .gitem .node:hover {
+      background: #f7f5ff;
+    }
+    .wires .hit:hover {
+      stroke: #6e54ff33;
+      stroke-width: 12px;
+    }
+    .board .gkey:has(button) {
+      max-width: 99%;
+      overflow: hidden;
+    }
+    @container (max-width:545px) {
+      .board .gkey .gstat,
+      .board .gkey strong {
+        display: none;
+      }
+      .board .gkey {
+        max-width: 50%;
+        background: none;
+      }
+    }
+  </style>
+  <aside id="side"></aside>
+  <main>
+    <nav>
+      <div id="toggle"></div>
+      <div id="tabs" class="row"></div>
+      <div id="more"></div>
+      <span id="demo">离线试用 · 刷新重置</span>
+    </nav>
+    <div id="desk"></div>
+    <footer>
+      <small>试用场景</small>
+      <div id="samples" class="row"></div>
+      <div class="grow"></div>
+      <button id="simulate">模拟新增预览</button>
+    </footer>
+  </main>
+  <div id="hint" hidden></div>
+  <div id="list" hidden></div>
+  <div id="quoteBar" role="group" aria-label="引用到草稿" hidden></div>
+  <dialog></dialog>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const esc = (x) =>
+      String(x)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+    const symbols = {
+      quote: 'M10 5H6Q3 5 3 9V13H9V7H4M3 13Q3 18 8 19 M21 5H17Q14 5 14 9V13H20V7H15M14 13Q14 18 19 19',
+      pin: 'M8 3h8l-1 8 4 4H5l4-4z M12 15v7',
+      folder: 'M3 5h7l2 2h9v13H3z',
+      plus: 'M5 12h14M12 5v14',
+      menu: 'M3 4h18v16H3zM9 5v14',
+      left: 'M15 5l-7 7 7 7',
+      right: 'M9 5l7 7-7 7',
+      down: 'M6 9l6 6 6-6',
+      send: 'M12 20V4m-7 7 7-7 7 7',
+      close: 'M5 5l14 14M5 19 19 5',
+      minus: 'M5 12h14',
+      chat: 'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H10l-6 4V4Z M8 9h9M8 13h6',
+      split: 'M3 4h18v16H3Z M12 5v14',
+      panel: 'M3 4h18v16H3z M4 9h16',
+      graph: 'M3 9h6v6H3z M15 3h6v6h-6z M15 15h6v6h-6z M9 12h3V6h3 M12 12v6h3',
+      open: 'M3 9V3h6 M15 3h6v6 M3 15v6h6 M15 21h6v-6',
+      fit: 'M3 8V3h5M16 3h5v5M3 16v5h5M16 21h5v-5M8 8h8v8H8z',
+      code: 'M7 7l-5 5 5 5M17 7l5 5-5 5 M14 4l-4 16',
+      file: 'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h6',
+      search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+      check: 'M4 12l5 5L20 6',
+      roll: 'M4 10a8 8 0 1 1 1 7 M4 4v6h6',
+      route: 'M4 18h3q4 0 4-4V8q0-3 4-3h5M16 1l4 4-4 4 M3 15v6',
+      user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0',
+      play: 'M6 4l13 8L6 20z',
+      edit: 'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5ZM14 6l4 4',
+      verify: 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6',
+      attach: 'M8 12l7-7a4 4 0 1 1 5 5L10 20A6 6 0 0 1 2 12L12 2M17 8l-8 8a2 2 0 0 1-3-3l8-8',
+      target: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+      bot: 'M5 7h14q2 0 2 2v8q0 2-2 2H5q-2 0-2-2V9q0-2 2-2M12 7V3M10 3h4M9 12v2M15 12v2',
+      branch:
+        'M6 4v13M6 14q12 0 12-6M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+      spark: 'M12 2q1 9 10 10-9 1-10 10Q11 13 2 12q9-1 10-10',
+    };
+    const icon = (k) =>
+      k
+        ? `<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="${symbols[k]}"/></svg>`
+        : '';
+    const btn = (a, l = '', i = '', c = '', extra = '') =>
+      `<button data-act="${a}" class="${c}" ${extra}>${icon(i)}${l}</button>`;
+    const ib = (a, i, t, c = 'icon') => btn(a, '', i, c, `title="${t}" aria-label="${t}"`);
+    const brand = `<svg class="logo" viewBox="0 0 34 32" fill="none" aria-hidden="true"><path d="M1 27 13 5h7L8 27z" fill="#b6afff"/><path d="M12 27 21.5 10 31 27h-7.5l-2.3-4.6L19 27z" fill="#8272f4"/></svg>`;
+
+    const desk = $('#desk'),
+      side = $('#side'),
+      list = $('#list'),
+      hint = $('#hint'),
+      modal = $('dialog');
+    const narrow = matchMedia('(max-width:1090px)');
+    let groups = [],
+      current,
+      focused,
+      previewOwner,
+      lastChat,
+      restore,
+      timer;
+    const sessions = [];
+    const place = '场地协作',
+      eventName = '活动筹备';
+    const library = `<svg class="land" viewBox="0 0 320 184" role="img" aria-label="湖边的图书馆" preserveAspectRatio="xMidYMid slice">
+<rect width="320" height="184" fill="#e0e9fb"/><circle cx="242" cy="52" r="29" fill="#fff4cf"/>
+<path d="M0 115Q34 32 130 114T320 76V184H0" fill="#adbedc"/><path d="M0 113Q48 84 140 129T320 117V184H0" fill="#748bb9"/>
+<path d="M87 85L193 47 252 87V150H87" fill="#fff9ed"/><path d="M193 47L252 87V150H193" fill="#cec9bd"/>
+<path d="M72 85L193 41 263 85H251L193 52 87 91H72" fill="#384878"/>
+<path d="M94 96H185V139H94zM202 96H242V139H202z" fill="#536693"/>
+<path d="M110 96V139M129 96V139M148 96V139M167 96V139M215 96V139M230 96V139" stroke="#e9e3d8" stroke-width="5"/>
+<path d="M76 141H253V147H76M68 149H261V155H68" fill="#f9f2e4"/>
+<g fill="#397876"><ellipse cx="59" cy="113" rx="17" ry="37"/><circle cx="266" cy="127" r="20"/><ellipse cx="287" cy="108" rx="11" ry="42"/></g>
+<path d="M59 99V157M287 89V159M266 119V158" stroke="#2b515d" stroke-width="3"/>
+<path d="M0 153Q70 144 163 157T320 142V184H0" fill="#82b5bc"/><path d="M11 169H77M95 177H122M222 168H291" stroke="#cee5e3" stroke-width="3"/></svg>`;
+    const route = `<svg class="land" viewBox="0 0 360 225" role="img" aria-label="从地铁口沿湖向东，到路口左转进入图书馆">
+<rect width="360" height="225" fill="#e3f2ec"/><path d="M0 188Q170 130 360 166V225H0" fill="#96ccdf"/>
+<path d="M0 120H360M236 0V164M58 0V158M0 46H360" stroke="white" stroke-width="22"/>
+<path d="M58 150V120H236V46H295" fill="none" stroke="#5545c4" stroke-width="7" stroke-linejoin="round"/>
+<circle cx="58" cy="150" r="8" fill="#5545c4"/><circle cx="295" cy="46" r="9" fill="#d24b2b"/>
+<g font-size="15" fill="#23334d"><text x="15" y="180">地铁口</text><text x="265" y="28">图书馆</text><text x="128" y="103">湖滨路</text></g></svg>`;
+    const files = [
+      {
+        name: '图书馆场地页',
+        type: '网页',
+        round: 1,
+        body:
+          library +
+          '<div class="copy"><small>周六 · 14:00 至 17:00</small><h2>湖畔图书馆</h2><p>一层共享阅览室</p><p>整场 800 元，交通另计。</p><small>首次报价，调价前</small></div>',
+      },
+      {
+        name: '到馆路线',
+        type: '图片',
+        round: 2,
+        body: route + '<div class="copy">沿湖滨路向东，在第二个路口左转。</div>',
+      },
+      {
+        name: '入馆指引',
+        type: '视频',
+        round: 2,
+        body: '<video controls preload="none" aria-label="入馆路线演示" src="data:video/webm;base64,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"></video><div class="copy">无声演示 · 出地铁，沿湖右行，再左转到图书馆。</div>',
+      },
+    ];
+    const q = [
+      {
+        ask: '帮我核对图书馆周六的场地报价。',
+        text: '图书馆周六下午开放场地，整场 800 元。费用不含交通。',
+        file: 0,
+      },
+      {
+        ask: '场地方刚调了价，和原来相比变了多少？',
+        text: '最新报价是 950 元，比原来多 150 元。开放时间没变，仍是周六下午两点到五点。',
+      },
+    ];
+    const b = [
+      {
+        ask: '按 20 人估算一下读书会预算，另留 200 元交通费。',
+        text: '场地 800 元，加上交通费，合计 1,000 元。每人 50 元，餐饮另计。',
+        cost: 800,
+      },
+      { ask: '场地涨价了，更新一下人均费用。', error: '这次计算中断了，没有生成新预算。' },
+      {
+        ask: '场地改成 950 元，其他条件不变。',
+        text: '总预算增加了 150 元。按 20 人平摊，每人 57.50 元，比原来多 7.50 元。',
+        cost: 950,
+      },
+    ];
+    const pressed = (v) => 'aria-pressed="' + !!v + '"';
+    const label = (s) => esc(s.project + ' / ' + s.name);
+    const pane = (s, sel) => s.el.querySelector(sel);
+    const badge = (s) =>
+      '<span class="mark">' + icon(s.project === place ? 'folder' : 'panel') + '</span>';
+    function create(project, name, turns = [], origin = '') {
+      const id = sessions.length,
+        el = document.createElement('section');
+      const s = {
+        id,
+        el,
+        project,
+        name,
+        turns: [...turns],
+        refs: [],
+        files: turns.flatMap((t) => (t.file == null ? [] : [t.file])),
+        unread: new Set(),
+        pins: new Set(),
+        pages: [],
+        view: '',
+        selected: null,
+      };
+      sessions.push(s);
+      el.dataset.id = id;
+      el.setAttribute('aria-label', project + ' ' + name);
+      if (project !== place) el.classList.add('green');
+      el.innerHTML = `<header>${badge(s)}<div class="grow"><small>${esc(project)}</small><strong class="cut" title="${esc(name)}">${esc(name)}</strong></div>
+ ${ib('detach', 'route', '拆为独立标签')}${ib('focus', 'open', '聚焦会话')}</header>
+ <div class="tools">${btn('chat', '对话', 'chat')}${btn('graph', '工作图', 'graph')}${ib('split', 'split', '内部切换分栏')}
+ <div class="notify" hidden>${ib('pin', 'pin', '固定当前预览')}<button data-act="preview" aria-expanded="false" aria-live="polite"></button></div></div>
+ <div class="inside"><div class="chat"><div class="scroll" tabindex="0" aria-label="对话记录">${origin ? '<div class="origin muted">' + esc(origin) + '</div>' : ''}</div>
+ <form><div class="refs" aria-live="polite"></div><textarea rows="2" aria-label="写给${esc(name)}" placeholder="在这里继续${esc(name)}…"></textarea>
+ <div class="row"><small class="grow">仅记在本页，不调用助手</small><button disabled class="icon primary" aria-label="记入对话" title="记入对话 · Ctrl + Enter">${icon('send')}</button></div></form></div>
+ <div class="grip" hidden></div><div class="extra" hidden><div class="pages"></div><div class="content" tabindex="0"></div></div></div>`;
+      desk.append(el);
+      s.log = pane(s, '.scroll');
+      s.input = pane(s, 'textarea');
+      s.button = pane(s, '[data-act=preview]');
+      s.input.oninput = () => {
+        pane(s, 'form button.primary').disabled = !s.input.value.trim();
+        if (s === budget && !venue.files.includes(1) && !timer) schedule();
+      };
+      s.input.onfocus = () => (lastChat = s);
+      bindHint(s);
+      pane(s, 'form').onsubmit = (e) => {
+        e.preventDefault();
+        submit(s);
+      };
+      turns.forEach((t, i) => appendTurn(s, t, i));
+      if (turns.length === 3 && turns[1].error) {
+        const earlier = document.createElement('details');
+        earlier.innerHTML = '<summary>前两轮 · 首份预算 1,000 元，随后中断</summary>';
+        earlier.append(...s.log.querySelectorAll('article:nth-of-type(-n+2)'));
+        s.log.prepend(earlier);
+      }
+      if (!turns.length)
+        s.log.innerHTML =
+          '<div class="blank"><h2>想先聊什么？</h2><p>这里可以试写问题，也可以从其他会话引用回复。离线试用不会读取目录或执行任务。</p></div>';
+      divider(pane(s, '.grip'), pane(s, '.chat'), s, '内部');
+      controls(s);
+      return s;
+    }
+    function appendTurn(s, t, i) {
+      const cost = t.cost
+        ? `<div class="cost"><div class="row"><strong>¥ ${(t.cost + 200).toLocaleString('en-US')}</strong><small>共 20 人 · 每人 ${(t.cost + 200) / 20} 元</small></div><div class="bar"><i style="width:${(100 * t.cost) / (t.cost + 200)}%"></i><i></i></div><div class="row"><small>场地费　${t.cost} 元</small><small>交通费　200 元</small></div></div>`
+        : '';
+      const art =
+        t.file == null
+          ? ''
+          : `<button class="art" data-act="open:${t.file}">${library}<span><b>图书馆场地页</b><small>网页 · 首次报价</small></span>${icon('right')}</button>`;
+      const quote = (t.refs || [])
+        .map(
+          (r, j) =>
+            '<details class="citation"><summary>' +
+            icon('attach') +
+            esc(r.source) +
+            ' · ' +
+            r.scope +
+            '</summary><blockquote>' +
+            esc(r.text) +
+            (r.start ? '<br>以这版为起点' : '') +
+            '</blockquote>' +
+            btn('source:' + i + ':' + j, '定位到第 ' + (r.round + 1) + ' 轮', 'target') +
+            '</details>',
+        )
+        .join('');
+      s.log.insertAdjacentHTML(
+        'beforeend',
+        `<article data-turn="${i}">${quote}<div class="ask">${esc(t.ask)}</div>
+ ${
+   t.local
+     ? '<p class="muted">已记在本页，未发送给助手。</p>'
+     : `<div class="by"><span class="mark">${icon('spark')}</span><b>工作助手</b><small>第 ${i + 1} 轮</small></div>
+ <p class="answer" ${t.text ? 'tabindex="0"' : ''}>${esc(t.text || t.error)}</p>${art}${cost}
+ ${t.error ? '' : `<div class="acts"><span class="quotePair">${btn('cite:' + i, '引用', 'quote', '', 'title="引用到本会话"')}${ib('options:' + i, 'down', '更多引用方式')}</span>${btn('branch:' + i, '从这轮分支', 'branch')}</div>`}`
+ }</article>`,
+      );
+    }
+    function divider(handle, first, state, key) {
+      const vertical = () => getComputedStyle(handle.parentElement).flexDirection === 'column';
+      handle.tabIndex = 0;
+      handle.role = 'separator';
+      handle.setAttribute('aria-label', key + '分隔条');
+      function set(n) {
+        state.ratio = Math.round(Math.min(70, Math.max(30, n)));
+        first.style.flex = '0 0 calc(' + state.ratio + '% - 5.5px)';
+        handle.setAttribute('aria-valuenow', state.ratio);
+        handle.setAttribute('aria-orientation', vertical() ? 'horizontal' : 'vertical');
+      }
+      set(state.ratio || 50);
+      handle.onpointerdown = (e) => handle.setPointerCapture(e.pointerId);
+      handle.onpointermove = (e) => {
+        if (!handle.hasPointerCapture(e.pointerId)) return;
+        const r = handle.parentElement.getBoundingClientRect();
+        set(100 * (vertical() ? (e.clientY - r.y) / r.height : (e.clientX - r.x) / r.width));
+      };
+      handle.onkeydown = (e) => {
+        if (!e.key.startsWith('Arrow')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        set(state.ratio + (['ArrowRight', 'ArrowDown'].includes(e.key) ? 3 : -3));
+      };
+    }
+    function controls(s) {
+      const hasPage = s.pages.length > 0,
+        on = s.view === 'preview';
+      pane(s, '.chat').hidden = !!s.view && !!s.solo;
+      pane(s, '.extra').hidden = !s.view;
+      pane(s, '.grip').hidden = !s.view || s.solo;
+      if (!s.view || s.solo) pane(s, '.chat').style.flex = '';
+      else pane(s, '.chat').style.flex = '0 0 calc(' + s.ratio + '% - 5.5px)';
+      for (const a of ['graph', 'chat', 'split']) {
+        const button = pane(s, '[data-act=' + a + ']');
+        button.setAttribute(
+          'aria-pressed',
+          a === 'split' ? !!s.view && !s.solo : a === 'chat' ? !s.view : s.view === a,
+        );
+        if (a === 'split')
+          button.title = button.ariaLabel =
+            s.view && !s.solo ? '只看' + (on ? '预览' : '工作图') : '内部分栏';
+      }
+      const split = pane(s, '[data-act=split]');
+      split.innerHTML = icon('split') + (s.view === 'graph' ? (s.solo ? '并看对话' : '只看图') : '');
+      split.className = s.view === 'graph' ? '' : 'icon';
+      if (s.view === 'graph') split.title = split.ariaLabel = s.solo ? '并看对话' : '只看图';
+      const pin = pane(s, '[data-act=pin]');
+      pin.hidden = !on || !hasPage;
+      pin.ariaPressed = s.pins.has(s.selected);
+      pin.title = pin.ariaLabel = s.pins.has(s.selected) ? '取消固定' : '固定当前预览';
+      pane(s, '.notify').hidden = !s.files.length;
+      s.button.ariaPressed = on;
+      s.button.innerHTML =
+        icon('panel') +
+        '预览' +
+        (s.unread.size ? '<span class="count">' + s.unread.size + ' 新增</span>' : '') +
+        icon('down');
+      s.button.ariaLabel =
+        '预览' +
+        (s.unread.size ? '，' + s.unread.size + ' 新增' : '') +
+        (s.files.length ? '，最新为' + files[s.files.at(-1)].name : '');
+    }
+    function show(s, view, solo = false) {
+      s.view = view;
+      s.solo = solo;
+      controls(s);
+      const pages = pane(s, '.pages'),
+        content = pane(s, '.content');
+      if (!view) {
+        pane(s, 'video')?.pause();
+        return;
+      }
+      pages.hidden = view !== 'preview';
+      content.hidden = view === 'graph';
+      if (view === 'graph') {
+        pane(s, 'video')?.pause();
+        s.graph ??= workGraph(s);
+        s.graph.root.hidden = false;
+        s.graph.refresh();
+      } else {
+        if (s.graph) s.graph.root.hidden = true;
+        pages.innerHTML = s.pages
+          .map(
+            (n) =>
+              `<div class="tab ${s.selected === n ? 'active' : ''}">${btn('open:' + n, (s.pins.has(n) ? '已固定 · ' : '') + files[n].name)}${ib('close:' + n, 'close', '关闭' + files[n].name)}</div>`,
+          )
+          .join('');
+        pages.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const f = files[s.selected];
+        content.innerHTML =
+          '<div class="sheet">' +
+          f.body +
+          '</div>' +
+          btn('jump:' + (f.round - 1), '定位到第 ' + f.round + ' 轮', 'left');
+      }
+      content.scrollTop = 0;
+    }
+    function openFile(s, n) {
+      if (!s.pages.includes(n)) s.pages.push(n);
+      s.selected = n;
+      s.unread.delete(n);
+      show(s, 'preview', s.solo);
+    }
+    function menu(s) {
+      if (previewOwner === s) {
+        closeMenu(true);
+        return;
+      }
+      closeMenu();
+      previewOwner = s;
+      hint.hidden = true;
+      const r = s.button.getBoundingClientRect();
+      list.innerHTML = s.files
+        .slice()
+        .reverse()
+        .map((n) => {
+          const f = files[n];
+          return btn(
+            'pick:' + n,
+            '<span class="grow">' +
+              f.name +
+              '<small>' +
+              f.type +
+              ' · 第 ' +
+              f.round +
+              ' 轮</small></span>' +
+              (s.unread.has(n) ? '<span class="count">新增</span>' : ''),
+            ['panel', 'file', 'play'][n],
+          );
+        })
+        .join('');
+      list.hidden = false;
+      list.style.left = Math.max(6, r.right - list.offsetWidth) + 'px';
+      list.style.top = Math.min(r.bottom + 5, innerHeight - list.offsetHeight - 6) + 'px';
+      s.button.ariaExpanded = 'true';
+      list.firstElementChild.focus();
+    }
+    function closeMenu(back = false) {
+      if (!previewOwner) return;
+      const s = previewOwner;
+      previewOwner = null;
+      list.hidden = true;
+      s.button.ariaExpanded = 'false';
+      if (back) s.button.focus({ preventScroll: true });
+      hint.hidden = true;
+    }
+    function schedule() {
+      const trigger = $('#simulate');
+      trigger.disabled = true;
+      trigger.textContent = '场地报价 · 即将更新';
+      timer = setTimeout(() => {
+        timer = null;
+        const added = [1, 2].filter((n) => !venue.files.includes(n));
+        added.forEach((n) => {
+          venue.files.push(n);
+          venue.unread.add(n);
+        });
+        if (added.length) {
+          controls(venue);
+          updateGraphs();
+          if (venue.button.matches(':focus,:hover')) venue.button.onfocus();
+          venue.button.classList.add('bump');
+          if (previewOwner === venue) {
+            const keep = document.activeElement.dataset.act;
+            closeMenu();
+            menu(venue);
+            list.querySelector('[data-act="' + keep + '"]')?.focus();
+          }
+        }
+        trigger.disabled = false;
+        trigger.textContent = '再次推送同一批预览';
+      }, 1800);
+    }
+    function makeGroup(...items) {
+      const group = { items, ratio: 50 };
+      groups.push(group);
+      activate(group);
+      return group;
+    }
+    function activate(group) {
+      current = group;
+      if (!group) closedProjects.clear();
+      else {
+        for (const t of group.items) reveal(t);
+        for (const project of new Set(sessions.map((t) => t.project)))
+          if (!group.items.some((t) => t.project === project)) closedProjects.add(project);
+      }
+      focused = null;
+      restore = null;
+      layout();
+      if (!group) return;
+      jumpTree(group.items[0]);
+      const s = lastChat && group.items.includes(lastChat) ? lastChat : group.items[0];
+      if (s.input.value && !pane(s, '.chat').hidden) s.input.focus({ preventScroll: true });
+    }
+    function openSession(s, beside = false) {
+      const group = groups.find((g) => g.items.includes(s));
+      if (beside && current?.items.length === 1 && current !== group) {
+        if (group) removeFrom(group, s);
+        current.items.push(s);
+        activate(current);
+      } else if (group) {
+        activate(group);
+        if (!pane(s, '.chat').hidden) s.input.focus({ preventScroll: true });
+      } else makeGroup(s);
+      jumpTree(s);
+      if (narrow.matches) side.hidden = true;
+    }
+    function removeFrom(g, s) {
+      g.items.splice(g.items.indexOf(s), 1);
+
+      g.ratio = 50;
+      if (!g.items.length) groups.splice(groups.indexOf(g), 1);
+    }
+    const folded = new Set(),
+      closedProjects = new Set();
+    let treeQuery = '';
+    function treeRows() {
+      const tree = $('#tree');
+      const filter = treeQuery.trim().toLowerCase();
+      const matches = (s) =>
+        !filter ||
+        pathOf(s).toLowerCase().includes(filter) ||
+        s.turns.some((t) => [t.title, t.ask, t.text].join(' ').toLowerCase().includes(filter));
+      const visible = new Set();
+      for (const s of sessions.filter(matches))
+        for (let item = s; item; item = item.parent) visible.add(item);
+      function row(s, depth) {
+        const kids = sessions.filter((c) => c.parent === s),
+          open = filter || !folded.has(s.id);
+        const label = esc(s.name);
+        const toggle = kids.length
+          ? btn(
+              'fold:' + s.id,
+              '',
+              open ? 'down' : 'right',
+              'treeToggle',
+              'aria-expanded="' + !!open + '" aria-label="' + (open ? '收起' : '展开') + label + '"',
+            )
+          : '<span class="leaf"></span>';
+        const beside =
+          current?.items.length === 1 && !current.items.includes(s)
+            ? ib('beside:' + s.id, 'split', '在旁边打开' + label)
+            : '';
+        return `<li data-depth="${depth}" data-owner="${s.id}"><div class="group ${current?.items.includes(s) ? 'open' : ''}" draggable="true" data-session="${s.id}">
+  ${toggle}<button class="treeName" data-act="visit:${s.id}" title="${esc(pathOf(s))} · ${s.turns.length} 轮"><span class="cut">${label}</span>${kids.length ? '<small title="直接子会话">' + kids.length + '</small>' : ''}</button>${beside}</div>
+  ${
+    kids.length && open
+      ? '<ul>' +
+        kids
+          .filter((c) => visible.has(c))
+          .map((c) => row(c, depth + 1))
+          .join('') +
+        '</ul>'
+      : ''
+  }</li>`;
+      }
+      tree.innerHTML =
+        [...new Set(sessions.map((s) => s.project))]
+          .map((p, i) => {
+            const main = sessions.filter((s) => !s.parent && s.project === p && visible.has(s));
+            if (!main.length) return '';
+            const open = filter || !closedProjects.has(p);
+            return `<div class="projectBlock"><button class="project row ${p === place ? '' : 'green'}" data-act="project:${i}" aria-expanded="${!!open}">${badge({ project: p })}<span class="cut grow">${esc(p)}</span>${icon(open ? 'down' : 'right')}</button>
+   ${open ? '<ul>' + main.map((s) => row(s, 0)).join('') + '</ul>' : ''}</div>`;
+          })
+          .join('') || '<p class="muted navtip">没有匹配的会话</p>';
+    }
+    function sidebar() {
+      side.innerHTML =
+        '<div class="sideHead"><h1>' +
+        brand +
+        'AWOS<span class="grow"></span>' +
+        (narrow.matches ? ib('hide', 'close', '收起项目') : '') +
+        '</h1>' +
+        btn('new', '新对话', 'plus', 'new') +
+        '<label class="treeFilter">' +
+        icon('search') +
+        '<input type="search" placeholder="搜索会话与内容" aria-label="搜索会话与内容" value="' +
+        esc(treeQuery) +
+        '"></label></div><div id="tree"></div>';
+
+      $('.treeFilter input').oninput = (e) => {
+        treeQuery = e.target.value;
+        treeRows();
+      };
+      treeRows();
+    }
+    function reveal(s) {
+      if (!s) return;
+      treeQuery = '';
+      closedProjects.delete(s.project);
+      for (let p = s.parent; p; p = p.parent) folded.delete(p.id);
+    }
+    function jumpTree(s) {
+      const row = side.querySelector('[data-session="' + s.id + '"]');
+      if (row) {
+        const top = row.getBoundingClientRect().top;
+        if (top < 150 || top > side.clientHeight - 48) side.scrollTop += top - 175;
+      }
+    }
+
+    function layout() {
+      closeQuote();
+      closeMenu();
+      hint.hidden = true;
+      const pair = current?.items.length === 2,
+        single = focused;
+      desk.querySelector(':scope > .grip')?.remove();
+      desk.querySelector('.empty')?.remove();
+      for (const s of sessions) {
+        const pos = current?.items.indexOf(s) ?? -1;
+        s.el.hidden = pos < 0 || (!!single && s !== single);
+        if (s.el.hidden) pane(s, 'video')?.pause();
+        s.el.style.order = pos * 2;
+        s.el.style.flex = '';
+        pane(s, '[data-act=detach]').hidden = !pair || !!focused;
+        const focus = pane(s, '[data-act=focus]');
+        focus.innerHTML = icon(focused ? 'fit' : 'open');
+        focus.title = focus.ariaLabel = focused ? '退出聚焦' : '聚焦会话';
+        focus.hidden = !pair;
+      }
+      if (pair && !single) {
+        const grip = document.createElement('div');
+        grip.className = 'grip';
+        grip.style.order = 1;
+        desk.append(grip);
+        divider(grip, current.items[0].el, current, '会话');
+      }
+      if (!current)
+        desk.insertAdjacentHTML(
+          'beforeend',
+          '<div class="blank empty"><h2>标签已关闭，草稿仍在</h2><p>从项目列表重新打开会话。</p>' +
+            btn('side', '查看项目', 'menu') +
+            '</div>',
+        );
+      $('#tabs').innerHTML = groups
+        .map(
+          (g, i) =>
+            '<div class="tab ' +
+            (g === current ? 'active' : '') +
+            '">' +
+            btn('tab:' + i, g.items.map((s) => esc(s.name)).join(' ＋ ')) +
+            ib('remove:' + i, 'close', '关闭标签，保留会话') +
+            '</div>',
+        )
+        .join('');
+      $('#tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      sidebar();
+      $('#samples').innerHTML = ['读书会', ...demos.map((d) => d.title)]
+        .map((name, i) =>
+          btn('sample:' + i, name, '', '', pressed(current?.items.some((t) => t.scene?.index === i))),
+        )
+        .join('');
+    }
+    function focusPane(s) {
+      if (focused) {
+        focused = null;
+        layout();
+        if (restore) {
+          for (const [el, top, left] of restore.positions) {
+            el.scrollTop = top;
+            el.scrollLeft = left;
+          }
+          restore.input?.focus({ preventScroll: true });
+          restore = null;
+        }
+      } else {
+        const input =
+          lastChat && current.items.includes(lastChat) && !pane(lastChat, '.chat').hidden
+            ? lastChat.input
+            : null;
+        restore = {
+          input,
+          positions: [...desk.querySelectorAll('.scroll,.content,.pages,form')].map((el) => [
+            el,
+            el.scrollTop,
+            el.scrollLeft,
+          ]),
+        };
+        focused = s;
+        layout();
+      }
+    }
+    function dialog(title, body, action, ok) {
+      modal.innerHTML =
+        '<h2 id="question">' +
+        title +
+        '</h2>' +
+        body +
+        '<div class="row">' +
+        btn('cancel', '取消') +
+        btn('confirm', action, '', 'primary') +
+        '</div>';
+      modal.setAttribute('aria-labelledby', 'question');
+      modal.querySelector('[data-act=confirm]').onclick = () => {
+        modal.close();
+        ok();
+      };
+      modal.showModal();
+    }
+    function newChat() {
+      dialog(
+        '新对话',
+        '<label>所属项目<select id="project"><option>' +
+          [...new Set(sessions.map((t) => t.project))].map(esc).join('</option><option>') +
+          '</option></select></label><p>空白开始，其他会话的内容不会带进来。</p>',
+        '打开对话',
+        () => {
+          const s = create($('#project').value, '新对话 ' + (sessions.length - 1));
+          openSession(s);
+          s.input.focus();
+        },
+      );
+    }
+    const quoteBar = $('#quoteBar');
+    let quoting;
+    function closeQuote(restoreFocus = false) {
+      const previous = quoting;
+      quoting = null;
+      quoteBar.hidden = true;
+      quoteBar.replaceChildren();
+      if (previous?.trigger?.matches('button')) previous.trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) previous?.trigger?.focus({ preventScroll: true });
+    }
+    function passage() {
+      const sel = getSelection();
+      if (!sel.rangeCount || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const answer = range.startContainer.parentElement?.closest('article .answer');
+      if (!answer || !answer.contains(range.endContainer)) return;
+      const s = sessions[answer.closest('section').dataset.id],
+        i = Number(answer.closest('article').dataset.turn);
+      const text = range.toString().trim();
+      if (!text || !s.turns[i].text) return;
+      const prefix = range.cloneRange();
+      prefix.selectNodeContents(answer);
+      prefix.setEnd(range.startContainer, range.startOffset);
+      const start = prefix.toString().length + range.toString().indexOf(text);
+      if (s.turns[i].text.slice(start, start + text.length) !== text) return;
+      return { s, i, text, start, range, trigger: answer };
+    }
+    function placeQuote() {
+      if (!quoting) return;
+      const r = quoting.range?.getBoundingClientRect() || quoting.trigger.getBoundingClientRect();
+      const w = quoteBar.offsetWidth,
+        h = quoteBar.offsetHeight;
+      const clip = quoting.s.log.getBoundingClientRect();
+      const x = Math.min(
+        clip.right - w - 10,
+        Math.max(clip.left + 12, quoting.range ? r.left + (r.width - w) / 2 : r.left),
+      );
+      const top = r.top - h - 8;
+      const y = top >= 6 ? top : r.bottom + 8;
+      quoteBar.style.left = Math.max(6, Math.min(innerWidth - w - 6, x)) + 'px';
+      quoteBar.style.top = Math.max(6, Math.min(innerHeight - h - 6, y)) + 'px';
+    }
+    function showSelection() {
+      if (modal.open || quoting?.menu) return;
+      const p = passage();
+      if (!p) {
+        closeQuote();
+        return;
+      }
+      const neighbor = current.items.find((t) => t !== p.s && !t.el.hidden);
+      quoting = p;
+      quoteBar.className = 'selectionTools';
+      quoteBar.innerHTML =
+        '<button data-to="' +
+        p.s.id +
+        '">' +
+        icon('quote') +
+        '引用</button>' +
+        (neighbor
+          ? '<button data-to="' +
+            neighbor.id +
+            '" title="引用到 ' +
+            label(neighbor) +
+            '">' +
+            icon('route') +
+            '<span class="cut">' +
+            esc(neighbor.name) +
+            '</span></button>'
+          : '') +
+        '<button data-more aria-label="引用到其他会话" title="引用到其他会话">' +
+        icon('down') +
+        '</button>';
+      quoteBar.hidden = false;
+      placeQuote();
+    }
+    function cite(s, i, dest = s, pick = passage(), scope) {
+      const t = s.turns[i],
+        selected = pick?.s === s && pick.i === i;
+      scope = scope || (selected ? '选中文字' : '整条回复');
+      const text =
+        scope === '选中文字' ? pick.text : scope === '一轮对话' ? t.ask + '\n' + t.text : t.text;
+      const ref = reference(s, i, scope, text);
+      if (scope === '选中文字') ref.offset = pick.start;
+      if (t.cost && scope === '整条回复') ref.base = true;
+      closeQuote();
+      getSelection().removeAllRanges();
+      const index = dest.refs.findIndex(
+        (r) =>
+          r.sessionId === s.id &&
+          r.round === i &&
+          r.scope === scope &&
+          r.text === text &&
+          r.offset === ref.offset,
+      );
+      if (index < 0) {
+        dest.refs.push(ref);
+        refs(dest);
+      }
+      if (!current?.items.includes(dest)) openSession(dest);
+      if (focused && focused !== dest) focusPane(focused);
+      if (dest.solo) show(dest, dest.view, false);
+      dest.input.focus({ preventScroll: true });
+      const card = pane(dest, '.refs').children[index < 0 ? dest.refs.length - 1 : index];
+      card.scrollIntoView({ block: 'nearest' });
+    }
+    function quoteOptions(s, i, trigger, pick) {
+      const t = s.turns[i];
+      const fragment = pick?.s === s && pick.i === i ? pick : null;
+      const choices = { 整条回复: t.text, 一轮对话: t.ask + '\n' + t.text };
+      if (fragment) choices['选中文字'] = fragment.text;
+      const scope = fragment ? '选中文字' : '整条回复';
+      quoting = { s, i, trigger, menu: true, scope, fragment };
+      if (trigger.matches('button')) trigger.setAttribute('aria-expanded', 'true');
+      quoteBar.className = 'quoteOptions';
+      quoteBar.innerHTML = `<div class="row scopes">${Object.keys(choices)
+        .map(
+          (k) =>
+            '<button data-scope="' + k + '" aria-pressed="' + (k === scope) + '">' + k + '</button>',
+        )
+        .join('')}</div>
+ <div class="excerpt"></div>
+ <label class="quoteSearch">${icon('search')}<input aria-label="搜索目标会话" placeholder="引用到…" autocomplete="off"></label>
+ <div class="recipients"></div>`;
+      const input = $('.quoteSearch input'),
+        results = $('.recipients');
+      const targets = [
+        ...new Set([
+          ...current.items,
+          s,
+          ...sessions.filter((o) => o.project === s.project),
+          ...sessions,
+        ]),
+      ];
+      function filter() {
+        const key = input.value.trim().toLowerCase();
+        results.innerHTML =
+          targets
+            .filter((o) => pathOf(o).toLowerCase().includes(key))
+            .map(
+              (o) =>
+                '<button data-to="' +
+                o.id +
+                '" title="' +
+                esc(pathOf(o)) +
+                '"><span class="grow cut">' +
+                esc(o.name) +
+                '</span><small class="cut">' +
+                esc(o.project) +
+                '</small>' +
+                (o === s ? '<em>来源</em>' : current.items.includes(o) ? '<em>并排</em>' : '') +
+                '</button>',
+            )
+            .join('') || '<p class="muted">未找到会话</p>';
+        results.scrollTop = 0;
+      }
+      input.oninput = filter;
+      filter();
+      quoteBar.querySelector('.excerpt').textContent = choices[scope];
+      for (const button of quoteBar.querySelectorAll('[data-scope]'))
+        button.onclick = () => {
+          quoting.scope = button.dataset.scope;
+          for (const b of quoteBar.querySelectorAll('[data-scope]')) b.ariaPressed = b === button;
+          quoteBar.querySelector('.excerpt').textContent = choices[quoting.scope];
+          placeQuote();
+        };
+      quoteBar.hidden = false;
+      placeQuote();
+      input.focus({ preventScroll: true });
+    }
+    quoteBar.onpointerdown = (e) => {
+      if (e.target.closest('button')) e.preventDefault();
+    };
+    quoteBar.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b || !quoting) return;
+      const { s, i, trigger, fragment, scope } = quoting;
+      if (b.hasAttribute('data-more')) quoteOptions(s, i, trigger, quoting);
+      else if (b.dataset.to != null) cite(s, i, sessions[b.dataset.to], fragment || quoting, scope);
+    };
+    quoteBar.onkeydown = (e) => {
+      const buttons = [...quoteBar.querySelectorAll('[data-to]')];
+      if (['ArrowDown', 'ArrowUp'].includes(e.key) && buttons.length) {
+        e.preventDefault();
+        const i = buttons.indexOf(e.target);
+        buttons[
+          e.key === 'ArrowDown' ? (i + 1) % buttons.length : i <= 0 ? buttons.length - 1 : i - 1
+        ].focus();
+      } else if (e.target.matches('input') && e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        buttons[0]?.click();
+      }
+    };
+    document.addEventListener('pointerdown', (e) => {
+      if (quoteBar.contains(e.target)) return;
+      if (e.target.closest('[data-act^="cite:"],[data-act^="options:"]') && passage()) {
+        e.preventDefault();
+        return;
+      }
+      closeQuote();
+    });
+    document.addEventListener('pointerup', (e) => {
+      if (e.button === 0 && e.target.closest('.scroll') && !e.target.closest('button,summary'))
+        requestAnimationFrame(showSelection);
+    });
+    document.addEventListener('selectionchange', () => {
+      if (quoting && !quoting.menu) {
+        const p = passage();
+        if (
+          !p ||
+          p.s !== quoting.s ||
+          p.i !== quoting.i ||
+          p.start !== quoting.start ||
+          p.text !== quoting.text
+        )
+          closeQuote();
+      }
+    });
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.isComposing || modal.open) return;
+        if (quoting && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeQuote(true);
+          getSelection().removeAllRanges();
+          return;
+        }
+        if (quoting && !quoting.menu && e.key === 'Tab' && !quoteBar.contains(e.target)) {
+          e.preventDefault();
+          quoteBar.querySelector('button').focus({ preventScroll: true });
+          return;
+        }
+        if (!e.target.matches('article .answer') || !e.shiftKey || !e.key.startsWith('Arrow')) return;
+        const sel = getSelection();
+        if (!e.target.contains(sel.anchorNode)) sel.collapse(e.target, 0);
+        const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+        sel.modify(
+          'extend',
+          forward ? 'forward' : 'backward',
+          e.ctrlKey ? 'word' : ['ArrowDown', 'ArrowUp'].includes(e.key) ? 'line' : 'character',
+        );
+        e.preventDefault();
+        showSelection();
+      },
+      true,
+    );
+    document.addEventListener(
+      'scroll',
+      (e) => {
+        if (!quoting || e.target !== quoting.s.log) return;
+        const r = quoting.range?.getBoundingClientRect() || quoting.trigger.getBoundingClientRect();
+        const bounds = quoting.s.log.getBoundingClientRect();
+        if (r.bottom <= bounds.top || r.top >= bounds.bottom) closeQuote();
+        else placeQuote();
+      },
+      true,
+    );
+    document.addEventListener('focusin', (e) => {
+      if (quoting && !quoteBar.contains(e.target) && e.target !== quoting.trigger) closeQuote();
+    });
+    window.addEventListener('resize', () => closeQuote());
+    function refs(s) {
+      pane(s, '.refs').innerHTML = s.refs
+        .map((r, i) => {
+          const owner = sessions[r.sessionId];
+          const origin = owner.project === s.project ? owner.name : owner.project + ' / ' + owner.name;
+          return `<div class="draftQuote">
+   <div class="row">
+    <button type="button" data-act="inspectRef:${i}" class="quoteSummary" aria-expanded="false" title="查看引用原文">
+    ${icon('quote')}<span class="grow"><small class="cut">${esc(origin)} · 第 ${r.round + 1} 轮 · ${r.scope}</small><span class="cut">${esc(r.text)}</span></span>${icon('down')}</button>
+    <button type="button" class="icon" data-act="drop:${i}" title="移除引用" aria-label="移除引用">${icon('close')}</button>
+   </div>
+   <div class="refText" hidden><small>${esc(r.source)} → ${label(s)}</small><p>${esc(r.text)}</p><button type="button" data-act="refOrigin:${i}">${icon('target')}定位到第 ${r.round + 1} 轮</button></div>
+   ${r.base ? '<button type="button" data-act="base:' + i + '" ' + pressed(r.start) + '>' + icon('branch') + '以这版为起点</button>' : ''}
+   ${r.start ? '<p>原稿按 20 人计算，交通费 200 元。本次要求不改后续默认人数。</p>' : ''}
+  </div>`;
+        })
+        .join('');
+    }
+    function branch(s, i) {
+      dialog(
+        '从第 ' + (i + 1) + ' 轮分支',
+        '<p>' +
+          label(s) +
+          '</p><blockquote>' +
+          esc(s.turns[i].text) +
+          '</blockquote><p>另开独立会话，只带到这轮为止的示例对话和材料。原会话的后续讨论和草稿留在原处。</p><p class="muted">不回退文件，不复制目录，也不继承执行授权。</p>',
+        '创建分支',
+        () => {
+          const dest = create(
+            s.project,
+            s.name.split(' · 分支')[0] + ' · 分支 ' + (sessions.length - 1),
+            s.turns.slice(0, i + 1),
+            '来自 ' + s.name + ' · 截至第 ' + (i + 1) + ' 轮',
+          );
+          dest.files = s.files.filter((n) => files[n].round <= i + 1);
+          dest.originId = s.id;
+          dest.originRound = i;
+          dest.inherited = i + 1;
+          updateGraphs();
+          controls(dest);
+          openSession(dest);
+          dest.input.focus();
+        },
+      );
+    }
+    function submit(s) {
+      const ask = s.input.value.trim();
+      if (!ask) return;
+      function save() {
+        const t = { ask, refs: s.refs, local: true };
+        s.log.querySelector('.blank')?.remove();
+        appendTurn(s, t, s.turns.length);
+        s.turns.push(t);
+        s.refs = [];
+        refs(s);
+        s.input.value = '';
+        pane(s, 'form button.primary').disabled = true;
+        s.log.scrollTop = s.log.scrollHeight;
+        s.input.focus();
+        updateGraphs();
+      }
+      if (!s.refs.length) return save();
+      dialog(
+        '核对将记入的内容',
+        '<p>目标　' +
+          label(s) +
+          '</p>' +
+          s.refs
+            .map(
+              (r) =>
+                '<blockquote>' +
+                esc(r.source) +
+                ' · ' +
+                r.scope +
+                (r.start ? ' · 以这版为起点，原稿按 20 人' : '') +
+                '<br>' +
+                esc(r.text) +
+                '</blockquote>',
+            )
+            .join('') +
+          '<p>' +
+          esc(ask) +
+          '</p><p>本次只在目标会话保留以上文字。未发送，不执行，也不修改原稿。</p>',
+        '记入本页',
+        save,
+      );
+    }
+    function locate(s, n, ref) {
+      if (s.solo) show(s, s.view, false);
+      const el = pane(s, '[data-turn="' + n + '"]');
+      if (el.closest('details')) el.closest('details').open = true;
+      pane(s, 'article.located')?.classList.remove('located');
+      for (const mark of s.log.querySelectorAll('mark')) mark.replaceWith(mark.textContent);
+      if (ref?.scope === '选中文字') {
+        const answer = el.querySelector('.answer'),
+          text = answer.textContent,
+          index = ref.offset ?? text.indexOf(ref.text);
+        if (index >= 0 && text.slice(index, index + ref.text.length) === ref.text)
+          answer.innerHTML =
+            esc(text.slice(0, index)) +
+            '<mark>' +
+            esc(ref.text) +
+            '</mark>' +
+            esc(text.slice(index + ref.text.length));
+      }
+      el.classList.add('located');
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'start' });
+    }
+    function dispatch(e) {
+      const target = e.target.closest('[data-act]');
+      if (!target) return;
+      const [a, index] = target.dataset.act.split(':'),
+        n = Number(index);
+      const s = target.closest('section')
+        ? sessions[target.closest('section').dataset.id]
+        : previewOwner;
+      const other = sessions[n];
+      if (a !== 'preview' && a !== 'pick') closeMenu();
+      switch (a) {
+        case 'side':
+        case 'hide':
+          side.hidden = !side.hidden;
+          document.body.style.gridTemplateColumns = side.hidden ? 'minmax(0,1fr)' : '';
+          break;
+        case 'new':
+          newChat();
+          break;
+        case 'fold':
+        case 'project': {
+          const set = a === 'fold' ? folded : closedProjects;
+          const key = a === 'fold' ? n : [...new Set(sessions.map((o) => o.project))][n];
+          if (set.has(key)) set.delete(key);
+          else set.add(key);
+          treeQuery = '';
+          $('.treeFilter input').value = '';
+          treeRows();
+          side.querySelector('[data-act="' + target.dataset.act + '"]')?.focus({ preventScroll: true });
+          break;
+        }
+        case 'visit':
+        case 'beside':
+          openSession(other, a === 'beside');
+          break;
+        case 'sample':
+          sample(n);
+          break;
+        case 'tab':
+          activate(groups[n]);
+          break;
+        case 'remove': {
+          const [removed] = groups.splice(n, 1);
+          if (current === removed) activate(groups.at(-1));
+          else layout();
+          break;
+        }
+        case 'detach':
+          removeFrom(current, s);
+          groups.push({ items: [s], ratio: 50 });
+          layout();
+          break;
+        case 'focus':
+          focusPane(s);
+          break;
+        case 'chat':
+          show(s, '');
+          break;
+        case 'graph':
+          show(s, 'graph', true);
+          break;
+        case 'split':
+          show(s, s.view || (s.selected != null ? 'preview' : 'graph'), !!s.view && !s.solo);
+          break;
+        case 'preview':
+          menu(s);
+          break;
+        case 'pick':
+        case 'open':
+          closeMenu(true);
+          openFile(s, n);
+          if (a === 'pick') pane(s, '.content').focus({ preventScroll: true });
+          break;
+        case 'pin': {
+          const k = s.selected;
+          if (s.pins.has(k)) s.pins.delete(k);
+          else s.pins.add(k);
+          s.pages.sort((x, y) => Number(s.pins.has(y)) - Number(s.pins.has(x)));
+          show(s, 'preview', s.solo);
+          break;
+        }
+        case 'close':
+          s.pins.delete(n);
+          s.pages.splice(s.pages.indexOf(n), 1);
+          if (s.selected === n) s.selected = s.pages.at(-1) ?? null;
+          show(s, s.pages.length ? 'preview' : '', s.solo);
+          break;
+        case 'source': {
+          const ref = s.turns[n].refs[Number(target.dataset.act.split(':')[2])],
+            owner = sessions[ref.sessionId];
+          if (focused && focused !== owner) focusPane(focused);
+          if (!current.items.includes(owner)) openSession(owner);
+          locate(owner, ref.round, ref);
+          break;
+        }
+        case 'jump':
+          locate(s, n);
+          break;
+        case 'inspectRef': {
+          const opened = target.ariaExpanded === 'true';
+          target.ariaExpanded = !opened;
+          target.closest('.draftQuote').querySelector('.refText').hidden = opened;
+          break;
+        }
+        case 'refOrigin': {
+          const r = s.refs[n],
+            owner = sessions[r.sessionId];
+          if (focused && focused !== owner) focusPane(focused);
+          if (!current.items.includes(owner)) openSession(owner);
+          locate(owner, r.round, r);
+          break;
+        }
+        case 'options':
+          quoteOptions(s, n, target, passage());
+          break;
+        case 'cite':
+          cite(s, n);
+          break;
+        case 'branch':
+          branch(s, n);
+          break;
+        case 'drop':
+          s.refs.splice(n, 1);
+          refs(s);
+          s.input.focus();
+          break;
+        case 'base':
+          s.refs.forEach((r, j) => (r.start = j === n && !r.start));
+          refs(s);
+          break;
+        case 'cancel':
+          modal.close();
+          break;
+      }
+    }
+    $('#toggle').innerHTML = ib('side', 'menu', '项目与会话');
+    $('#more').innerHTML = ib('new', 'plus', '新对话');
+    $('#simulate').onclick = schedule;
+    document.addEventListener('click', dispatch);
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('#list,[data-act=preview]')) closeMenu();
+      if (narrow.matches && !e.target.closest('aside,#toggle')) side.hidden = true;
+    });
+    document.addEventListener('keydown', (e) => {
+      if (modal.open || e.isComposing) return;
+      if (e.key === 'Escape') {
+        if (previewOwner) closeMenu(true);
+        else if (narrow.matches && !side.hidden) {
+          side.hidden = true;
+          $('#toggle button').focus();
+        } else if (focused) focusPane(focused);
+        hint.hidden = true;
+        return;
+      }
+      if (e.target.matches('textarea,input,select,[contenteditable]')) {
+        if (e.ctrlKey && e.key === 'Enter') {
+          e.preventDefault();
+          e.target.form?.requestSubmit();
+        }
+        return;
+      }
+      if (previewOwner) {
+        if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+          e.preventDefault();
+          const all = [...list.children];
+          all[
+            (all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) %
+              all.length
+          ].focus();
+        }
+        return;
+      }
+    });
+    function responsive() {
+      side.hidden = narrow.matches;
+      document.body.style.gridTemplateColumns = '';
+    }
+    narrow.onchange = responsive;
+    responsive();
+    side.ondragstart = (e) => e.dataTransfer.setData('application/x-awos', e.target.dataset.session);
+    desk.ondragover = (e) => {
+      if (current?.items.length === 1 && e.dataTransfer.types.includes('application/x-awos'))
+        e.preventDefault();
+    };
+    desk.ondrop = (e) => {
+      const s = sessions[e.dataTransfer.getData('application/x-awos')];
+      if (s && current?.items.length === 1) {
+        e.preventDefault();
+        openSession(s, true);
+      }
+    };
+    // 示例里每一行都是一轮对话。最后一列只列出本轮实际选用的前文。
+    // 每组依次记录任务、核对问题、回复及主会话采用的安排。带子项的回复还要经过一次独立核对。
+    const cases = [
+      [
+        [
+          '席位与场地',
+          '追加报名后能否再放两把椅子？',
+          '不加椅子。先等两位候补转正，再按实际到场数结算。',
+          [
+            [
+              '报名名单',
+              '20 人里有重复吗',
+              '同一人用昵称和姓名报了两次，去重后只有 19 位。',
+              '补录一名候补，人数回到 20。',
+              [
+                '别名核验',
+                '同名是否就是同一个人',
+                '只有报名编号相同的两条可以合并。同名的另外两条编号不同，保留。',
+              ],
+            ],
+            [
+              '座位图',
+              '按座位还是报名数限流',
+              '场地按 22 人计，主持人和场务也要占两席。',
+              '参加者最多 20 人，别把工作人员的椅子算进去。',
+            ],
+            [
+              '候补顺序',
+              '空位给谁',
+              '候补 01 能全程参加，02 要到三点才能来。按登记顺序询问。',
+              '先给 01 留到周四晚八点，过时顺延。',
+            ],
+            [
+              '入场动线',
+              '签到桌放哪里',
+              '签到桌移到门内右侧，迟到者可以从后排进入。',
+              '签到点改到门内，不占公共通道。',
+              [
+                '场地复核',
+                '后排还有轮椅位置吗',
+                '靠窗两把活动椅可移开，预留一张可升降桌，不额外增加总人数。',
+              ],
+            ],
+            [
+              '场地图确认',
+              '多放折叠椅可行吗',
+              '阅览室的确认单写明人数上限包含主持和场务。',
+              '拒绝临时加座。只通过候补名单补缺。',
+            ],
+          ],
+        ],
+        [
+          '费用分摊',
+          '两人临时请假，谁来承担差额？',
+          '先按 18 人预估，费用只在候补截止后结算。余数单列。',
+          [
+            [
+              '退订规则',
+              '退两人能退场地费吗',
+              '图书馆按整场收 950 元，人数减少不会降低租金。',
+              '把场地费列为固定成本。',
+              ['报价版本', '旧报价还有效吗', '旧单写的是 800 元。新确认单已改为 950 元，时段没变。'],
+            ],
+            [
+              '交通补贴',
+              '200 元交通费会变吗',
+              '接送车按趟算，少两名乘客不减价。',
+              '继续留 200 元车费，固定成本共 1,150 元。',
+            ],
+            [
+              '分摊测算',
+              '18 人怎样精确分到分',
+              '1,150 元按 18 人平分，16 人付 63.89 元，另两人付 63.88 元。',
+              '两笔尾差各减一分，合计仍是 1,150 元。',
+            ],
+            [
+              '候补退款',
+              '候补补齐后如何调整',
+              '20 人最终到齐时，每人应付 57.50 元。',
+              '名单未定前不发收款通知。',
+              ['收款校对', '两位候补只来一位呢', '19 人分摊时，12 人付 60.53 元，7 人付 60.52 元。'],
+            ],
+            [
+              '对账清单',
+              '餐费是否一起收',
+              '现有 1,150 元只含租金和接送车。下午茶由参加者自选。',
+              '把餐饮排除在统一分摊之外。',
+            ],
+          ],
+        ],
+        [
+          '共读流程',
+          '作者晚到半小时，前半场如何衔接？',
+          '把小组讨论提前，保留读者提问时间。开场时说明顺序调整。',
+          [
+            [
+              '选书范围',
+              '没读完能参加吗',
+              '第一章到第三章就够了。结局讨论安排在自由交流时段。',
+              '提前说明共读范围，避免现场剧透。',
+              [
+                '版本页码',
+                '两个译本怎么对齐',
+                '新版 42 页的段落在旧版第 39 页，用章名和段落开头定位。',
+              ],
+            ],
+            [
+              '主持串词',
+              '前十分钟怎么开场',
+              '先请大家用一句话说最有争议的人物选择，再投票。',
+              '两分钟讲规则，八分钟收集问题。',
+            ],
+            [
+              '分组名单',
+              '几组更合适',
+              '20 人分四组，每组五人。两人缺席时用 5、5、4、4。',
+              '每组选一人整理要追问作者的问题。',
+            ],
+            [
+              '远程连线',
+              '作者什么时候能上线',
+              '原定 14:30 的连线顺延到 15:00，预计半小时。',
+              '14:30 先交流小组结论，15:00 接入作者。',
+              [
+                '音频备份',
+                '连线失败如何继续',
+                '主持人手上有作者提前写好的三条答复，先读已获准公开的两条。',
+              ],
+            ],
+            [
+              '散场安排',
+              '场地最晚几点归还',
+              '17:00 前交还钥匙，撤场和复位需要 20 分钟。',
+              '16:40 停止讨论，留出撤场时间。',
+            ],
+          ],
+        ],
+        [
+          '会后交接',
+          '哪份材料可以直接交给下一期？',
+          '交出匿名纪要和预算模板，照片待逐张确认。',
+          [
+            [
+              '纪要整理',
+              '谁的观点可署名',
+              '两位参与者希望匿名，讨论记录按小组汇总。',
+              '公开版只保留议题和各组结论。',
+              ['原话确认', '能否用引号标记转述', '记录员只写了大意，不能把整理后的句子当原话。'],
+            ],
+            [
+              '照片选择',
+              '合影能直接使用吗',
+              '后排有人未确认，另有一张只有书和桌面的照片。',
+              '先用静物图，合影保留待确认。',
+            ],
+            [
+              '反馈汇总',
+              '只收到 12 份反馈怎么办',
+              '12 份中有 8 份想延长小组时间，未填写者意见未知。',
+              '按 8/12 写明样本，不推广到全员。',
+            ],
+            [
+              '材料清点',
+              '封面图是否可复用',
+              '场地照片可用于本场回顾，下一期宣传用途需要重新确认。',
+              '交接清单里标出可复用范围。',
+              ['图片来源', '原文件还在吗', '缩略图取自上一场，原文件已换过一次，暂不沿用。'],
+            ],
+            [
+              '下期预算',
+              '保留哪些数字',
+              '留下场地、交通、人数和尾差算法，旧报价只做历史参考。',
+              '复制空白模板，下一期重新询价。',
+            ],
+          ],
+        ],
+      ],
+      [
+        [
+          '重试链路',
+          '为什么同一笔订单重试会多记一笔？',
+          '客户端复用原标识，服务端按订单核对；回放覆盖响应丢失和并发确认。',
+          [
+            [
+              '客户端排查',
+              '超时后谁换了请求标识',
+              '提交成功后响应丢失，重试按钮重新生成了标识。',
+              '把首次提交标识留在订单草稿里。',
+              [
+                '断网复现',
+                '断网发生在哪一步',
+                '账本已写入，浏览器未收到确认。离线恢复只应查询原提交。',
+              ],
+            ],
+            [
+              '网关转发',
+              '代理会重发多少次',
+              '上游超过两秒未返回时还会重试一次，原标识保持不变。',
+              '将代理重试和用户再次点击分开记录。',
+            ],
+            [
+              '结算服务',
+              '两份请求为何都写入',
+              '去重只检查请求标识。第二次点击换了标识，绕过了已有订单记录。',
+              '写入前还要核对订单和业务动作。',
+            ],
+            [
+              '并发回放',
+              '相同时刻到达会怎样',
+              '两条请求都读到未结算，旧流程会分别记账。',
+              '给同一结算动作保留唯一结果。',
+              [
+                '超时边界',
+                '第一条事务回滚呢',
+                '第一次写入回滚后第二次要能接手，不能返回不存在的成功记录。',
+              ],
+            ],
+            [
+              '协议兼容',
+              '旧客户端没有标识怎么办',
+              '旧版只带订单号和操作类型，缺少客户端重试标识。',
+              '无法确定是否受理时先查原状态。',
+            ],
+          ],
+        ],
+        [
+          '历史账本',
+          '历史差异里哪些记录要留给人工？',
+          '有完整关联的可分类，缺少原始凭据的两笔留给人工。不要自动冲销。',
+          [
+            [
+              '账本核对',
+              '差额一定是重复结算吗',
+              '抽样 12 组差异里有 3 组是拆单，另外 9 组要继续核对。',
+              '先剔除有拆单凭据的 3 组。',
+              ['拆单比对', '拆单凭据怎么区分', '两条记录指向不同履约批次，金额之和与订单总额相同。'],
+            ],
+            [
+              '退款记录',
+              '负金额能直接抵扣吗',
+              '9 组里有 2 组含原路退款，退款和结算需要分别追踪。',
+              '从重复候选中排除已对上的 2 组退款。',
+            ],
+            [
+              '旧单映射',
+              '剩下七组都有原始标识吗',
+              '只有 5 组可以找到首次请求，另外 2 组来自旧系统导入。',
+              '只为 5 组有依据的样本生成回放清单。',
+            ],
+            [
+              '迁移校验',
+              '导入缺失能推回原标识吗',
+              '同日同金额有两份订单，无法凭相似字段判断来源。',
+              '将两笔旧单标为待人工，不用近似匹配补写。',
+              ['归档索引', '可否查旧批次号', '历史索引只覆盖后三个月，缺失的两笔都更早。'],
+            ],
+            [
+              '差异报告',
+              '最终怎样报告这 12 组',
+              '拆单 3、退款 2、可回放 5、待人工 2，合计 12 组。',
+              '把分类数量和每组依据分列，暂不做账务调整。',
+            ],
+          ],
+        ],
+        [
+          '灰度回归',
+          '新版平均耗时没变，为什么还要暂停？',
+          '尾部延迟和锁等待同时上升。先复查热点订单，再重跑压力样本。',
+          [
+            [
+              '基线复核',
+              '两组流量能直接对比吗',
+              '新版样本的批量结算占比高了一倍，直接比平均数会失真。',
+              '按单笔和批量拆开复测。',
+              ['样本配比', '还缺哪类请求', '缺重试和原请求同时到达的样本，加入 30 组并发对照。'],
+            ],
+            [
+              '尾延迟',
+              '最慢的一批多慢',
+              '同一批样本里，第 95 百分位从 420 毫秒升到 760 毫秒。',
+              '超过 600 毫秒的演示门槛，保持暂停。',
+            ],
+            [
+              '锁等待',
+              '等待集中在哪里',
+              '大多数慢请求都在等待同一批次的结算行，普通订单未受影响。',
+              '先缩短批次内持锁区间。',
+            ],
+            [
+              '队列积压',
+              '消费者也变慢了吗',
+              '积压发生在结算返回之前，消费者处理时间基本不变。',
+              '不扩消费者实例，先解决上游等待。',
+              ['积压回放', '停止新流量后多久清空', '同批消息在 40 秒后处理完，未发现重复消费。'],
+            ],
+            [
+              '回归矩阵',
+              '复测通过需要哪些结果',
+              '单笔、批量、并发重试三组都要核对响应和账本笔数。',
+              '性能和正确性分别记录，缺一项不放行。',
+            ],
+          ],
+        ],
+        [
+          '回滚演练',
+          '应用回退后哪些数据不能跟着回退？',
+          '只回退应用版本，保留已受理记录与兼容字段。未核对的结果先暂停重试。',
+          [
+            [
+              '版本依赖',
+              '旧版能读取新字段吗',
+              '旧读取器忽略新增状态字段，但不能识别新的枚举值。',
+              '回退前先停止产生新枚举。',
+              [
+                '消费者契约',
+                '未知枚举如何处理',
+                '一个旧消费者遇到未知值后持续重试，需要先切到兼容读法。',
+              ],
+            ],
+            [
+              '缓存切换',
+              '回滚后还能命中新缓存吗',
+              '旧缓存键缺少动作维度，可能把退款结果显示成结算结果。',
+              '切换时使用独立缓存空间。',
+            ],
+            [
+              '未决请求',
+              '正在写入的请求怎么办',
+              '窗口切换前仍有 4 条未返回，3 条已查到结果，1 条仍待确认。',
+              '结果未知的那条不自动补发。',
+            ],
+            [
+              '重放演练',
+              '旧版恢复后该重放什么',
+              '只重放确认未受理的样本，已成功的三条返回原结果。',
+              '演练记录必须包含跳过原因。',
+              ['回执复查', '最后一条找到回执了吗', '模拟回执仍在延迟队列中，状态不能判成失败。'],
+            ],
+            [
+              '交付复核',
+              '谁来确认下一次窗口',
+              '维护负责人核对兼容性，账本负责人核对未决项，两份记录都缺签收。',
+              '保留暂停结论，列出两项待确认。',
+            ],
+          ],
+        ],
+      ],
+      [
+        [
+          '港口寻路',
+          '为什么试玩者没找到栈桥？',
+          '保留两条路线。先修遮挡和潮位提示，再让没见过关卡的人复测。',
+          [
+            [
+              '盲测记录',
+              '没找到入口的人走到了哪里',
+              '五位新玩家中，三位沿亮处走回出生点，两位选择了海滩。',
+              '把首次转向位置加入复测记录。',
+              ['视线回放', '第一次停下时看得见航标吗', '镜头停在桅杆后方，航标只露出一条细边。'],
+            ],
+            [
+              '关卡设计',
+              '把入口挪近会怎样',
+              '入口前移六米能绕开桅杆，但会让玩家直接跳过缺口教学。',
+              '保留入口位置，调整引导信息。',
+            ],
+            [
+              '环境美术',
+              '灯光需要改到哪里',
+              '加亮旧灯只会让桅杆更亮。把低位灯移到岔路左侧后可以看到桥面。',
+              '先改灯位，不再提高整片区域亮度。',
+            ],
+            [
+              '潮位系统',
+              '涨潮时入口还在吗',
+              '高潮位下木板会被水盖住一半，跳跃距离难判断。',
+              '加一条固定在岸上的水位刻线。',
+              ['水线校准', '低画质下能否看见刻线', '最低画质会裁掉水面泡沫，岸边实体刻线仍可见。'],
+            ],
+            [
+              '复测招募',
+              '能否再找原来五个人',
+              '原试玩者已知道捷径，无法代表第一次经过岔路的选择。',
+              '新玩家验证发现率，老玩家测两路用时。',
+            ],
+          ],
+        ],
+        [
+          '低配机掉帧',
+          '为什么静态测试通过，跑起来会卡？',
+          '把反射和远景资源分批加载。需要在冷启动、急转镜头时重新验帧。',
+          [
+            [
+              '性能复测',
+              '最慢帧在什么位置',
+              '首次越过防波堤时出现 58 毫秒长帧，第二次经过已回到 21 毫秒。',
+              '用首次进港的记录做基线。',
+              ['帧捕获', '慢帧里谁占时最多', '主线程等待材质编译，三个水面变体同时创建。'],
+            ],
+            [
+              '渲染优化',
+              '预热所有材质行不行',
+              '全量预热会让标题页多等四秒。只预热港口共用变体即可。',
+              '把共用变体放入乘船过场。',
+            ],
+            [
+              '资源流送',
+              '分块边界为何触发两次',
+              '码头和灯塔两区在转角重叠，镜头转向时重复申请同一组贴图。',
+              '由港区公共层持有共享贴图。',
+            ],
+            [
+              '显存预算',
+              '合并后还差多少空间',
+              '低配机预算是 2,048 MiB，峰值 2,112 MiB，仍超出 64 MiB。',
+              '降低远处屋顶贴图驻留级别。',
+              ['贴图审计', '哪些贴图能推迟', '远景瓦片和不进镜头的船舱占 96 MiB，可推迟到靠岸后。'],
+            ],
+            [
+              '设备矩阵',
+              '只跑一次低配机够吗',
+              '还要覆盖首次加载、二次进港和镜头快速回转，分别记录峰值。',
+              '将三种路径分开报数，避免缓存掩盖问题。',
+            ],
+          ],
+        ],
+        [
+          '联机与存档',
+          '联机重连后为何任务卡在码头？',
+          '按房主已确认的阶段恢复，单独验证客机断线和旧档升级。',
+          [
+            [
+              '联机复现',
+              '谁先触发过场会卡住',
+              '客机先上船并在过场中断开，回到房间后船已经离港。',
+              '记录房主和客机各自看到的阶段。',
+              ['断线时序', '断开前保存到了哪一步', '客户端只收到了登船动画，未收到离港确认。'],
+            ],
+            [
+              '任务状态',
+              '重新播放过场能修好吗',
+              '重播会再次发放船票，房主的任务状态没有改变。',
+              '过场只重播表现，不重复发奖励。',
+            ],
+            [
+              '存档升级',
+              '旧档里有没有登船标记',
+              '旧版只保存船票数量。船票可能来自支线，不能据此认定已经登船。',
+              '缺少阶段时回到码头检查点。',
+            ],
+            [
+              '奖励校验',
+              '重连会多领几次船票',
+              '重连两次时本地提示出现三次，服务记录只有一次。',
+              '界面按已确认的奖励记录去重。',
+              ['背包复查', '船票实际变多了吗', '三次提示指向同一张船票，背包数量未增加。'],
+            ],
+            [
+              '组队复测',
+              '需要哪些存档对照',
+              '新档、旧档、客机中途加入，各做一次过场断线。',
+              '三条路径都应回到房主当前阶段。',
+            ],
+          ],
+        ],
+        [
+          '版本验收',
+          '试玩包 08 能否冻结？',
+          '保留候选包，字幕遮挡与低配机冷启动仍需复测，暂不冻结。',
+          [
+            [
+              '字幕本地化',
+              '长字幕遮挡了什么',
+              '双行字幕覆盖了登船倒计时，短文本语言没有出现。',
+              '把倒计时上移到字幕安全区外。',
+              ['字号对照', '放大字号还会重叠吗', '在 150% 字号下会占三行，仍需要增加底部留白。'],
+            ],
+            [
+              '手柄导航',
+              '取消设置后焦点在哪',
+              '关闭图形设置后焦点回到菜单顶部，玩家要再移动六次。',
+              '回到刚才选中的图形设置。',
+            ],
+            [
+              '音效复核',
+              '听不到航标声怎么办',
+              '风声峰值盖住方向音，关闭背景音后可以辨认。',
+              '为关键提示同时提供视觉反馈。',
+            ],
+            [
+              '构建差异',
+              '候选包带齐新灯位了吗',
+              '主资源表已经更新，旧分区包还保留上次的灯位。',
+              '重新打包受影响分区。',
+              ['资源清单', '哪些区块还在使用旧版', '北堤和栈桥两个区块仍引用旧资源表，海滩已是新版。'],
+            ],
+            [
+              '冻结清单',
+              '还缺哪两份报告',
+              '字幕放大复测和低配机冷启动记录都没回来。',
+              '保留当前候选，不把待测项目写成通过。',
+            ],
+          ],
+        ],
+      ],
+      [
+        [
+          '停航改线',
+          '第 3 天如果停航，怎么按时回到主行程？',
+          '早上八点按船班通知二选一。若停航，走室内路线，仍住湾口，第四天照常换镇。',
+          [
+            [
+              '海岛出行',
+              '几点前决定是否上岛',
+              '演示船班 09:30 开，若 08:00 仍未确认开航，就不去码头等。',
+              '把早八点设为路线切换点。',
+              [
+                '船票退改',
+                '错过退改时间怎么办',
+                '示例票约定 08:30 前可取消。08:00 决定可留出半小时操作。',
+              ],
+            ],
+            [
+              '雨天备选',
+              '取消出海后先去哪',
+              '海洋馆早场 10:00，离旅店步行 15 分钟。手作坊下午两点开始。',
+              '09:35 出门，预留十分钟排队。',
+            ],
+            [
+              '午餐衔接',
+              '海洋馆出来去哪吃饭',
+              '十二点离馆，隔壁面馆用餐约 45 分钟，步行去手作坊 20 分钟。',
+              '13:05 左右到街区，离开场还有 55 分钟。',
+            ],
+            [
+              '住宿与预算',
+              '停航要不要换住宿',
+              '晴雨路线都能在 18:00 前回到湾口，第三晚无需更换旅店。',
+              '保留第三晚，不重复订房。',
+              ['前台确认', '能否提前寄存次日行李', '前台只在退房当天收件，次日早上七点后再送行李。'],
+            ],
+            [
+              '次日换镇',
+              '第四天如何赶上车',
+              '08:30 退房，09:00 前到车站，09:25 乘车去松林镇。',
+              '把两套方案汇合点放在原旅店门口。',
+            ],
+          ],
+        ],
+        [
+          '预算调整',
+          '两个人 6,000 元还能覆盖临时改线吗？',
+          '把 800 元游玩与当地交通拆开核算，雨天少花 60 元，不同时计算两套路线。',
+          [
+            [
+              '房价拆分',
+              '六晚怎么控制在 2,400 元',
+              '湾口三晚每晚 360 元，松林镇三晚每晚 440 元，共 2,400 元。',
+              '住宿预算按双人房算，不再乘以二。',
+              ['早餐核对', '房费包括所有早餐吗', '湾口含双早，松林镇三天都不含，另在餐费中留 120 元。'],
+            ],
+            [
+              '往返交通',
+              '1,400 元包含换镇车吗',
+              '往返大交通两人各 700 元，镇间巴士不含在内。',
+              '把换镇车计入当地交通。',
+            ],
+            [
+              '餐饮清单',
+              '七天每天都按 200 元吗',
+              '第一天和最后一天各 150 元，中间五天各 220 元，合计 1,400 元。',
+              '未含早餐的三天从当天额度扣除。',
+            ],
+            [
+              '门票比价',
+              '晴天和雨天差多少',
+              '双人船票和上岛费合计 300 元，室内两项合计 240 元。',
+              '雨天比晴天少 60 元。',
+              ['重复扣款', '预订两套都要实际付钱吗', '示例早场可保留到八点十五，先确认船班再选一套。'],
+            ],
+            [
+              '机动金',
+              '换镇和市内车还剩多少',
+              '当地交通留 320 元，晴天活动 300 元，其余游玩留 180 元。',
+              '雨天将省下的 60 元单列，不安排额外消费。',
+            ],
+          ],
+        ],
+        [
+          '慢行与日落',
+          '第 5 天走不动，第二天还能看日落吗？',
+          '第五天午前可改走茶园短线，傍晚回镇。第六天保留西岸看日落的独立安排。',
+          [
+            [
+              '徒步安排',
+              '从山脊哪里可以提前折返',
+              '从松林入口步行 40 分钟到观景台，往返按两小时留量。',
+              '10:30 前决定折返还是继续。',
+              ['接驳时刻', '折返后要等多久', '演示接驳每半小时一班，错过 11:30 可乘 12:00。'],
+            ],
+            [
+              '茶园短线',
+              '不走山路怎么安排',
+              '上午在茶园做一小时体验，午后去书屋，步行路段不到一公里。',
+              '把茶园作为体力不足时的替代。',
+            ],
+            [
+              '集合地点',
+              '两个人分开走如何碰头',
+              '两条路线都能在下午三点前回到松林镇车站。',
+              '15:00 在车站东门汇合。',
+            ],
+            [
+              '西岸日落',
+              '何时去灯塔合适',
+              '模拟日落时间 18:20，计划 17:20 到达。车程 35 分钟。',
+              '16:30 出发，预留 15 分钟。',
+              [
+                '末班车',
+                '看完日落还能坐车回吗',
+                '示例末班车 19:10，灯塔步行到车站 20 分钟。18:45 前动身。',
+              ],
+            ],
+            [
+              '夜间返程',
+              '错过班车如何处理',
+              '约车只在游客中心上客，灯塔入口不能停车。',
+              '把游客中心写入离线行程卡。',
+            ],
+          ],
+        ],
+        [
+          '收尾与返程',
+          '最后一天怎样留足返程余量？',
+          '最后一晚住松林镇。退房前核对寄存单，午前到站，行程卡另留一份离线副本。',
+          [
+            [
+              '退房安排',
+              '最晚几点退房',
+              '旅店约定十一点前退房，计划 09:30 完成。',
+              '前一晚先结清额外消费。',
+              ['寄存凭证', '凭证放在哪里', '两件行李共用一个取件号，同行人也留一份。'],
+            ],
+            [
+              '车站路线',
+              '步行还是坐车去车站',
+              '拖箱步行约 35 分钟，巴士连等车按 30 分钟算。',
+              '雨天优先坐车，两种路线都留 45 分钟。',
+            ],
+            [
+              '伴手礼',
+              '还能留出时间买东西吗',
+              '旅店旁小店九点开，车站商铺十点半开。',
+              '只去旅店旁的小店，不跨街区。',
+            ],
+            [
+              '返程换乘',
+              '站内是否需要换楼',
+              '示例车次在北楼出发，巴士只到南楼，连廊步行 12 分钟。',
+              '到站后先去北楼再休息。',
+              ['无障碍电梯', '推箱子走哪边', '东侧连廊有电梯，西边只有楼梯。'],
+            ],
+            [
+              '离线清单',
+              '断网后还要查哪些内容',
+              '保存退房时间、取件号、北楼入口和返程班次。所有地点及时间都是示例。',
+              '出发前另核对真实预订和天气。',
+            ],
+          ],
+        ],
+      ],
+    ];
+    // 父子归属只用于目录。示例与新增对话一样通过 refs 进入工作图。
+    function populate(root, index) {
+      const topics = cases[index];
+      const scene = { root, topics, index };
+      root.scene = scene;
+      // 每项讨论开始时，明确选择主会话里要回看的那轮。
+      const sourceRounds = [
+        [0, 2, 0, 2],
+        [0, 2, 1, 2],
+        [1, 1, 0, 2],
+        [1, 0, 2, 4],
+      ][index];
+      const carry = [
+        [[], [[0, 2]], [[0, 0]], [[1, 4]]],
+        [
+          [],
+          [[0, 2]],
+          [[0, 3]],
+          [
+            [1, 3],
+            [2, 4],
+          ],
+        ],
+        [
+          [],
+          [],
+          [[0, 1]],
+          [
+            [0, 4],
+            [1, 4],
+          ],
+        ],
+        [[], [[0, 0]], [[0, 4]], [[2, 4]]],
+      ][index];
+      const confirmed = [];
+      const established = sessions.filter((s) => s !== root && s.project === root.project);
+      function child(parent, name) {
+        const s = established.find((o) => o.name === name) || create(root.project, name);
+        s.parent = parent;
+        s.scene = scene;
+        pane(s, 'header small').textContent = parent.name;
+        pane(s, 'header small').title = pathOf(s);
+        return s;
+      }
+      const source = (owner, i = owner.turns.length - 1, excerpt = false) => {
+        const text = owner.turns[i].text;
+        const cut = excerpt ? text.match(/^.+?。/)?.[0] : null;
+        return reference(
+          owner,
+          i,
+          cut && cut.length < text.length ? '选中文字' : '整条回复',
+          cut || text,
+        );
+      };
+
+      for (const [k, [topic, question, decision, checks]] of topics.entries()) {
+        const round = (s, title, ask, text, refs) => {
+          const t = { title, ask, text, refs, topic: k + 1 };
+          const i = s.turns.length;
+          s.turns.push(t);
+          s.log.querySelector('.blank')?.remove();
+          appendTurn(s, t, i);
+          return source(s, i, true);
+        };
+        const intro = round(
+          root,
+          topic,
+          question,
+          '先核对' +
+            checks
+              .slice(0, 3)
+              .map((t) => t[0])
+              .join('、') +
+            '，再结合' +
+            checks[3][0] +
+            '和' +
+            checks[4][0] +
+            '做决定。',
+          [source(root, sourceRounds[k]), ...carry[k].map(([group, item]) => confirmed[group][item])],
+        );
+        const reviews = [],
+          results = [];
+        for (const [j, [name, ask, answer, action, sub]] of checks.entries()) {
+          const owner = child(root, name);
+          owner.slot = k * 5 + j;
+          const inputs = [j === 2 ? results[1] : j === 4 ? reviews[2] : intro];
+          if (j === 4) inputs.push(reviews[3]);
+          const evidence = round(owner, ask, ask + '？', answer, inputs);
+          results.push(evidence);
+          const used = [evidence];
+          if (sub) {
+            const nested = child(owner, sub[0]);
+            used.push(round(nested, sub[1], sub[1] + '？', sub[2], [evidence]));
+          }
+          reviews.push(
+            round(
+              root,
+              name + ' · 核对',
+              [
+                '结合「' + name + '」，先改哪一步？',
+                name + '有了回复，原方案还适用吗？',
+                '请把「' + name + '」的结果写进安排。',
+                '这项例外对「' + topic + '」有什么影响？',
+                '按「' + name + '」给出最后一项建议。',
+              ][j],
+              action,
+              used,
+            ),
+          );
+        }
+        confirmed.push(reviews);
+        round(root, topic + ' · 结论', question, decision, reviews);
+        root.turns.at(-1).decision = true;
+      }
+    }
+    function pathOf(s) {
+      const names = [];
+      for (let cur = s; cur; cur = cur.parent) names.unshift(cur.name);
+      return [s.project, ...names].join(' / ');
+    }
+
+    const demos = [
+      {
+        title: '软件维护',
+        project: '星港订单平台',
+        turns: [
+          [
+            '发布评审',
+            '重复结算告警',
+            '两个订单页面显示不同金额，请核对问题范围。',
+            '网络超时重试后，同一订单在账本出现两笔记录。先分别核对客户端、服务端和账本。',
+          ],
+          [
+            '客户端排查',
+            '复现连续提交',
+            '客户端为什么提交了两次？',
+            '模拟超时后点击重试，客户端给同一订单生成了新的请求标识。',
+            [0],
+          ],
+          [
+            '结算服务',
+            '追踪请求标识',
+            '服务端有对相同订单去重吗？',
+            '服务只按请求标识去重。换标识后，两次请求都会进入写入流程。',
+            [0],
+          ],
+          [
+            '账本核对',
+            '核对两笔记录',
+            '差异来自显示还是写入？',
+            '两条账本记录都指向同一订单，创建时间相隔三秒，页面只是展示了差异。',
+            [0],
+          ],
+          [
+            '发布评审',
+            '确认修复范围',
+            '综合三份回复，应该在哪里修？',
+            '客户端重试要复用标识，服务端需要核对订单是否已记账，同时复查历史订单兼容性。',
+            [1, 2, 3],
+          ],
+          [
+            '客户端排查',
+            '超时重试验证',
+            '保留原请求标识再试一次。',
+            '模拟断网后重试，沿用首次请求标识，只显示一笔记录。',
+            [4],
+          ],
+          [
+            '结算服务',
+            '并发写入验证',
+            '检查两个请求同时到达的情况。',
+            '同一订单并发进入时，第二次返回首次记录，示例账本只有一笔。',
+            [4],
+          ],
+          [
+            '账本核对',
+            '旧订单回放',
+            '旧格式的数据能直接回放吗？',
+            '旧订单缺少请求标识，回放仍然失败。需要补充旧格式的处理规则。',
+            [4],
+          ],
+          [
+            '发布评审',
+            '暂缓发布',
+            '修复可以进入发布窗口吗？',
+            '客户端重试和并发验证已有结果。旧订单回放仍然失败，先补齐旧格式验证，再演练回滚。',
+            [5, 6, [7, '旧订单缺少请求标识，回放仍然失败。']],
+          ],
+        ],
+      },
+      {
+        title: '游戏开发',
+        project: '群岛计划',
+        turns: [
+          [
+            '关卡统筹',
+            '潮汐港试玩目标',
+            '做一段从海岸到港口的试玩。',
+            '支持栈桥捷径和海滩绕行。两条路线在码头汇合，低配机也要能流畅进入港区。',
+          ],
+          [
+            '关卡设计',
+            '栈桥捷径',
+            '如何让熟练玩家更快到达？',
+            '在栈桥留出一处可跳过的缺口。跳过缺口可以直达码头。',
+            [0],
+          ],
+          [
+            '环境美术',
+            '灯塔与航标',
+            '新玩家如何找到安全路线？',
+            '用灯塔引导玩家沿海滩绕行，在岔路口放置低位航标。',
+            [0],
+          ],
+          [
+            '渲染优化',
+            '港区分块加载',
+            '如何控制进港时的负载？',
+            '先加载码头碰撞体，再预载临近分区。静态场景已能稳定运行。',
+            [0],
+          ],
+          [
+            '关卡统筹',
+            '试玩包 07',
+            '这版交给试玩团队看哪些地方？',
+            '检查新玩家能否找到栈桥，比较两条路线到港时间，并记录低配机首次进港时的帧率。',
+            [1, 2, 3],
+          ],
+          [
+            '盲测记录',
+            '错过栈桥入口',
+            '第一次进港能找到捷径吗？',
+            '三位试玩者有两位错过了栈桥入口，低位航标被桅杆挡住了。',
+            [4],
+          ],
+          [
+            '性能复测',
+            '进港掉帧',
+            '旧设备的表现怎么样？',
+            '进港掉帧发生在水面反射同时加载时，静态测试没有覆盖这段过程。',
+            [4],
+          ],
+          [
+            '环境美术',
+            '调整灯位',
+            '根据盲测调整航标位置。',
+            '保留灯塔，把低位航标移到桅杆前方，等待新一轮盲测。',
+            [5],
+          ],
+          [
+            '渲染优化',
+            '延迟反射加载',
+            '如何分散进港时的渲染负载？',
+            '碰撞体加载结束后再分批加载水面反射，等待低配机实测。',
+            [6],
+          ],
+          [
+            '关卡统筹',
+            '试玩包 08',
+            '新版现在能冻结吗？',
+            '两条修改都已准备好。等待新版盲测和低配机复测，避免把修改完成当成验证通过。',
+            [7, 8],
+          ],
+        ],
+      },
+      {
+        title: '七天旅行',
+        project: '海边假期',
+        turns: [
+          [
+            '七天行程',
+            '第 1 天 · 抵达湾口',
+            '两人周一到达，周日返程，怎么开始？',
+            '午后入住湾口，傍晚去渔市。前三晚住湾口，后三晚住松林镇。',
+          ],
+          [
+            '住宿与预算',
+            '六晚住宿',
+            '换几次酒店合适？',
+            '只换一次。两人六晚住宿预留 2,400 元，往返交通 1,400 元，餐饮 1,400 元，游玩和当地交通 800 元，合计 6,000 元。',
+            [0],
+          ],
+          [
+            '七天行程',
+            '第 2 天 · 旧城步行',
+            '第二天走哪条路线？',
+            '早市、钟楼、滨海长廊依次步行，午后回湾口休息。第三天视天气决定是否出海。',
+            [0],
+          ],
+          [
+            '海岛出行',
+            '第 3 天 · 晴天',
+            '天气好怎么安排？',
+            '上午从湾口乘船前往蓝湾岛，午后环岛，傍晚回原旅店。',
+            [2],
+          ],
+          [
+            '雨天备选',
+            '第 3 天 · 雨天',
+            '如果下雨，还要改酒店吗？',
+            '上午去海洋馆，下午参加手作坊。晚饭后回湾口原旅店，不用更换住宿。',
+            [2],
+          ],
+          [
+            '七天行程',
+            '第 4 天 · 松林镇',
+            '从两条备选路线回到主行程。',
+            '两套方案都在湾口过夜。第四天上午乘车去松林镇，午后入住，晚上逛镇中心。',
+            [3, 4, [1, '只换一次。']],
+          ],
+          [
+            '徒步安排',
+            '第 5 天 · 山脊看海',
+            '体力充足时玩什么？',
+            '上午沿山脊轻装徒步，下午回镇上休息。',
+            [5],
+          ],
+          [
+            '雨天备选',
+            '第 5 天 · 茶园',
+            '第五天想休息怎么办？',
+            '把山脊徒步换成茶园和书屋，留半天空闲。',
+            [5],
+          ],
+          [
+            '七天行程',
+            '第 6 天 · 西岸日落',
+            '最后一个整天想看日落。',
+            '两条路线都回松林镇。上午休整，傍晚到西岸灯塔看日落。',
+            [6, 7],
+          ],
+          [
+            '七天行程',
+            '第 7 天 · 返程',
+            '返程前留多少时间？',
+            '上午退房，午前出发去车站，下午返程。地点为虚构示例，未查实际班次。',
+            [8],
+          ],
+        ],
+      },
+    ];
+    function reference(owner, round, scope, text) {
+      return {
+        sessionId: owner.id,
+        round,
+        source: owner.project + ' / ' + owner.name + ' · 第 ' + (round + 1) + ' 轮',
+        scope,
+        text,
+      };
+    }
+    function sample(index) {
+      if (index === 0) {
+        openSession(budget);
+        show(budget, 'graph', true);
+        return;
+      }
+      const d = demos[index - 1];
+      if (!d.main) {
+        const people = new Map(),
+          prior = [];
+        for (const [name, title, ask, text, used = []] of d.turns) {
+          if (!people.has(name))
+            people.set(name, {
+              id: sessions.length + people.size,
+              name,
+              project: d.project,
+              turns: [],
+            });
+          const owner = people.get(name);
+          const refs = used.map((k) => {
+            const [id, part] = Array.isArray(k) ? k : [k];
+            const r = prior[id];
+            if (part && !r.text.includes(part)) throw Error('示例摘录与原文不一致');
+            return reference(r.owner, r.round, part ? '选中文字' : '整条回复', part || r.text);
+          });
+          prior.push({ owner, round: owner.turns.length, text });
+          owner.turns.push({ title, ask, text, refs });
+        }
+        const group = [...people.values()].map((p) =>
+          create(p.project, p.name, p.turns, '合成会话 · 仅在本页演示'),
+        );
+        d.main = group[0];
+        d.other = group.find((p) => p.name === ['账本核对', '盲测记录', '雨天备选'][index - 1]);
+        populate(d.main, index);
+        makeGroup(d.main, d.other);
+        show(d.main, 'graph', true);
+      } else {
+        openSession(d.main);
+        if (d.main.view !== 'graph') show(d.main, 'graph', true);
+      }
+    }
+    function updateGraphs() {
+      for (const s of sessions) s.graph?.refresh();
+    }
+
+    // 画布只保存展示修改。原始节点和关系始终从本会话的记录生成。
+    function workGraph(s) {
+      const W = 196,
+        H = 100;
+      const root = document.createElement('div');
+      root.className = 'board';
+      pane(s, '.extra').append(root);
+      const tool = (id, title, ico, txt = '', cl = '') =>
+        '<button type="button" data-g="' +
+        id +
+        '" aria-label="' +
+        esc(title) +
+        '" title="' +
+        esc(title) +
+        '" class="' +
+        (txt ? cl : 'icon ' + cl) +
+        '">' +
+        icon(ico) +
+        txt +
+        '</button>';
+      root.innerHTML = `<div class="ghead"><b class="extraName cut">${label(s)}</b>
+ ${tool('sessions', '按会话查看', 'folder', '会话')}${tool('rounds', '按轮次查看', 'chat', '轮次')}
+ <div class="grow"></div><span class="total"></span>${tool('orient', '切换横向或纵向排布', 'route')}${tool('find', '查找节点或连线', 'search')}${tool('expand', '展开画布', 'open')}</div>
+ <div class="gscope"></div><div class="gview" tabindex="0" role="region" aria-label="工作图，可用方向键平移，加减键缩放，按 0 查看全图"><div class="world"></div></div>
+ <div class="ginfo" hidden></div>
+ <div class="gdock">${tool('minus', '缩小', 'minus')}<span></span>${tool('plus', '放大', 'plus')}<div class="sep"></div>${tool('fit', '适应窗口 · 0', 'fit', '全图')}${tool('center', '聚焦选中对象 · F', 'target')}</div>
+ <div class="gmini" title="点击小地图定位"></div>
+ <div class="gkey">拖动画布平移 · 滚轮缩放</div>
+ <div class="gmessage" role="status" hidden></div>`;
+      const grab = (selector) => root.querySelector(selector),
+        control = (id) => grab('[data-g="' + id + '"]');
+      const view = grab('.gview'),
+        world = grab('.world'),
+        info = grab('.ginfo'),
+        mini = grab('.gmini'),
+        msg = grab('.gmessage');
+      const positions = {},
+        notes = {};
+      let nodes,
+        edges,
+        byId,
+        selected = null,
+        drag = null,
+        returnTo = null;
+      let horizontal = false,
+        grouped = false,
+        lens = null,
+        expanded;
+      const layoutKey = () => scope + ':' + (grouped ? 's' : horizontal ? 'h' : 'v');
+      let cam = { x: 0, y: 0, z: 1, auto: true };
+      const center = (n) => ({ x: n.x + W / 2, y: n.y + H / 2 });
+      const title = (n) => n.name;
+      const currentItem = () => byId.get(selected);
+      const coord = (x, y) => ({ x: (x - cam.x) / cam.z, y: (y - cam.y) / cam.z });
+      const scene = s.scene;
+      grouped = !!scene && scene.root === s && scene.index !== 0;
+      let scope = grouped ? -1 : s.parent ? s.turns.find((t) => t.topic)?.topic || 0 : 0;
+      const scopeNames = scene ? ['主线', ...scene.topics.map((t) => t[0])] : [];
+      const strip = grab('.gscope');
+      if (scene) {
+        const choices = [[-1, '全部'], ...scopeNames.map((name, i) => [i, name])];
+        strip.innerHTML =
+          choices.map(([id, name]) => tool('scope:' + id, name, '', name)).join('') +
+          '<select aria-label="查看范围">' +
+          choices.map(([id, name]) => '<option value="' + id + '">' + name + '</option>').join('') +
+          '</select>';
+        grab('.gscope select').onchange = (e) => action('scope:' + e.target.value);
+      }
+
+      function records() {
+        const all = new Map(),
+          links = [];
+        const key = (owner, i) => 'r' + owner.id + '_' + i;
+        for (const owner of sessions) {
+          owner.turns.forEach((t, i) => {
+            const id = key(owner, i);
+            const name = t.title || (t.error ? '中断 · 未生成成果' : t.ask);
+            all.set(id, {
+              id,
+              owner,
+              round: i,
+              name,
+              topic: t.topic || 0,
+              kind: owner.name + ' · ' + (t.local ? '本页记录' : '第 ' + (i + 1) + ' 轮'),
+              sub: t.text || t.error || t.ask,
+              ico: t.error ? 'roll' : t.local ? 'edit' : 'chat',
+              tone: t.error
+                ? 'amber'
+                : owner === s
+                  ? 'violet'
+                  : ['blue', 'mint', 'rose', 'slate'][owner.id % 4],
+              result: t.decision || (owner === s && i === s.turns.length - 1),
+              level: 0,
+            });
+            if (i < (owner.inherited || 0)) return;
+            (t.refs || []).forEach((r, j) => {
+              links.push({
+                id: 'ref' + id + '_' + j,
+                from: 'r' + r.sessionId + '_' + r.round,
+                to: id,
+                name: r.start ? '起稿' : r.scope === '选中文字' ? '选段' : '引用',
+                ref: r,
+                detail: r.text,
+              });
+            });
+          });
+          for (const n of owner.files) {
+            const f = files[n],
+              i = f.round - 1,
+              id = 'f' + owner.id + '_' + n;
+            all.set(id, {
+              id,
+              owner,
+              round: i,
+              file: n,
+              name: f.name,
+              kind: f.type + ' · 第 ' + f.round + ' 轮',
+              sub: owner.name,
+              ico: 'panel',
+              tone: 'blue',
+              level: 0,
+            });
+            links.push({
+              id: 'file' + id,
+              from: key(owner, i),
+              to: id,
+              name: '产出',
+              detail: '第 ' + f.round + ' 轮产生的' + f.type + '预览。',
+            });
+          }
+          if (owner.originId != null) {
+            const id = 'branch' + owner.id;
+            all.set(id, {
+              id,
+              owner,
+              round: owner.originRound,
+              topic: owner.turns[owner.originRound]?.topic || 0,
+              name: owner.name,
+              kind: '会话分支',
+              sub: '截至第 ' + (owner.originRound + 1) + ' 轮',
+              ico: 'branch',
+              tone: 'rose',
+              child: owner.id,
+              level: 0,
+            });
+            links.push({
+              id: 'fork' + id,
+              from: 'r' + owner.originId + '_' + owner.originRound,
+              to: id,
+              name: '分支',
+              detail: '新会话只带到选定轮次为止的示例历史。',
+            });
+          }
+        }
+        // 从当前会话的各轮出发，沿真实引用找上下游。不能靠回复顺序、同项目或同名补线。
+        const included = new Set(
+          [...all.values()].filter((n) => n.owner === s && n.child == null).map((n) => n.id),
+        );
+        const adjacent = new Map([...all.keys()].map((id) => [id, []]));
+        for (const e of links) {
+          if (!all.has(e.from) || !all.has(e.to)) continue;
+          adjacent.get(e.from).push(e.to);
+          adjacent.get(e.to).push(e.from);
+        }
+        for (const id of included) for (const other of adjacent.get(id)) included.add(other);
+        const connected = [...included].map((id) => all.get(id));
+        const totalRounds = connected.filter((n) => n.file == null && n.child == null).length;
+        const totalSessions = new Set(connected.map((n) => n.owner)).size;
+        grab('.total').textContent = totalSessions + ' 会话 · ' + totalRounds + ' 轮';
+        if (scene) {
+          for (const btn of strip.querySelectorAll('button'))
+            btn.ariaPressed = btn.dataset.g === 'scope:' + scope;
+          grab('.gscope select').value = scope;
+        }
+        // 每个专题只向前带入直接引用的外部材料；不为同一父会话的所有子项补关系。
+        const keep = new Set(
+          connected.filter((n) => !scene || scope === -1 || (n.topic ?? 0) === scope).map((n) => n.id),
+        );
+        const shown = links.filter((e) => keep.has(e.to) && included.has(e.from));
+        for (const e of shown) keep.add(e.from);
+        nodes = connected.filter((n) => keep.has(n.id));
+        edges = shown;
+
+        const incoming = new Map(nodes.map((n) => [n.id, 0])),
+          outgoing = new Map(nodes.map((n) => [n.id, []]));
+        for (const e of edges) {
+          incoming.set(e.to, incoming.get(e.to) + 1);
+          outgoing.get(e.from).push(all.get(e.to));
+        }
+        const queue = nodes.filter((n) => !incoming.get(n.id));
+        for (const n of queue)
+          for (const next of outgoing.get(n.id)) {
+            next.level = Math.max(next.level, n.level + 1);
+            incoming.set(next.id, incoming.get(next.id) - 1);
+            if (!incoming.get(next.id)) queue.push(next);
+          }
+        // 让材料尽量贴近首个使用处，减少连线穿过中间层。
+        for (const n of queue.reverse()) {
+          const targets = outgoing.get(n.id);
+          if (targets.length) n.level = Math.max(n.level, Math.min(...targets.map((o) => o.level)) - 1);
+        }
+        if (grouped) {
+          const groups = new Map(),
+            pairs = new Map();
+          for (const n of nodes) {
+            const id = 's' + n.owner.id;
+            if (!groups.has(id))
+              groups.set(id, {
+                id,
+                owner: n.owner,
+                name: n.owner.name,
+                kind: n.owner.project,
+                ico: 'folder',
+                tone: n.owner === s ? 'violet' : 'blue',
+                members: [],
+                result: n.owner === s,
+              });
+            groups.get(id).members.push(n);
+          }
+          for (const e of edges) {
+            const from = 's' + all.get(e.from).owner.id,
+              to = 's' + all.get(e.to).owner.id;
+            if (from === to) continue;
+            const id = from + '_' + to;
+            if (!pairs.has(id)) pairs.set(id, { id, from, to, items: [] });
+            pairs.get(id).items.push(e);
+          }
+          nodes = [...groups.values()];
+          edges = [...pairs.values()];
+          nodes.sort((a, b) => (a.owner === s ? -1 : b.owner === s ? 1 : a.owner.id - b.owner.id));
+          nodes.forEach((n, i) => {
+            const count = new Set(n.members.map((m) => m.round)).size;
+            n.sub = count + ' 轮相关对话';
+            const parent = n.owner.parent;
+            if (scene && parent) {
+              n.kind = parent.name + ' / 子会话';
+              n.tone = parent.parent
+                ? 'blue'
+                : ['mint', 'violet', 'amber', 'rose'][Math.floor(n.owner.slot / 5)] || 'slate';
+            }
+            const angle = ((i - 1) * 2 * Math.PI) / Math.max(1, nodes.length - 1) - Math.PI / 2;
+            const r = nodes.length === 2 ? 235 : Math.max(336, 62 * nodes.length);
+            n.x = i ? Math.round(r * Math.cos(angle)) : 0;
+            n.y = i ? Math.round(r * 0.86 * Math.sin(angle)) : 0;
+          });
+          if (grouped && scene && scope === -1) {
+            // 让同一组的父子会话相邻摆放。连线仍只取引用和分支记录。
+            const main = groups.get('s' + scene.root.id);
+            if (main) {
+              main.x = 0;
+              main.y = 0;
+            }
+            const peers = nodes.filter(
+              (n) =>
+                n !== main &&
+                (!n.owner.parent ||
+                  n.owner.parent === scene.root ||
+                  !groups.has('s' + n.owner.parent.id)),
+            );
+            peers.sort((a, b) => (a.owner.slot ?? 100) - (b.owner.slot ?? 100));
+            const columns = [
+              peers.slice(0, Math.ceil(peers.length / 2)),
+              peers.slice(Math.ceil(peers.length / 2)),
+            ];
+            columns.forEach((col, k) =>
+              col.forEach((n, i) => {
+                const direction = k === 0 ? -1 : 1;
+                n.x = direction * 380;
+                n.y = Math.round((i - (col.length - 1) / 2) * 158);
+                nodes
+                  .filter((c) => c.owner.parent === n.owner)
+                  .forEach((sub, j) => {
+                    sub.x = direction * (686 + j * 249);
+                    sub.y = n.y;
+                  });
+              }),
+            );
+          }
+          for (const e of edges)
+            e.name = e.items.length === 1 ? e.items[0].name : e.items.length + ' 条';
+        } else {
+          const layers = new Map();
+          for (const n of nodes) {
+            if (!layers.has(n.level)) layers.set(n.level, []);
+            layers.get(n.level).push(n);
+          }
+          for (const layer of layers.values())
+            layer.forEach((n, i) => {
+              n.x = (i - (layer.length - 1) / 2) * 260;
+              n.y = n.level * 176;
+            });
+        }
+        if (!grouped) {
+          if (scene && scope === -1) {
+            // 全部轮次按讨论主题分区。每区重新使用真实引用拓扑计算出的层级。
+            const bands = [0, 1, 2, 3, 4].map((topic) => nodes.filter((n) => n.topic === topic));
+            let top = 0;
+            for (const band of bands) {
+              if (!band.length) continue;
+              const levels = [...new Set(band.map((n) => n.level))].sort((a, b) => a - b);
+              const rows = levels.map((l) => band.filter((n) => n.level === l));
+              const height = Math.max(...rows.map((row) => row.length));
+              rows.forEach((row, j) =>
+                row.forEach((n, i) => {
+                  n.x = j * 306;
+                  n.y = top + ((height - row.length) / 2 + i) * 141;
+                }),
+              );
+              top += height * 141 + 100;
+            }
+          }
+        }
+        for (const n of nodes) {
+          if (horizontal && !grouped) [n.x, n.y] = [n.y * 1.66, n.x / 1.66];
+          Object.assign(n, positions[layoutKey() + n.id]);
+        }
+        byId = new Map([...nodes, ...edges].map((n) => [n.id, n]));
+        for (const n of byId.values()) n.note = notes[n.id];
+      }
+      function bounds(items) {
+        const left = Math.min(...items.map((n) => n.x)),
+          top = Math.min(...items.map((n) => n.y));
+        const right = Math.max(...items.map((n) => n.x + W)),
+          bottom = Math.max(...items.map((n) => n.y + H));
+        return { left, top, right, bottom, w: right - left, h: bottom - top };
+      }
+      function place(items, auto) {
+        if (!items.length || !view.clientWidth || !view.clientHeight) return;
+        const b = bounds(items);
+
+        const w = view.clientWidth,
+          h = view.clientHeight - (info.hidden ? 57 : info.offsetHeight + 18);
+        const z = Math.max(0.04, Math.min(auto ? 1.16 : 1.45, (w - 34) / b.w, (h - 44) / b.h));
+        cam = { x: (w - (b.left + b.right) * z) / 2, y: (h - (b.top + b.bottom) * z) / 2 + 8, z, auto };
+      }
+      function position() {
+        const { x, y, z } = cam;
+        world.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + z + ')';
+        view.style.backgroundPosition = x + 'px ' + y + 'px';
+        grab('.gdock span').textContent = Math.round(z * 100) + '%';
+        root.classList.toggle('compact', z < 0.67);
+        root.classList.toggle('micro', z < 0.38);
+        root.classList.toggle('metro', grouped && z < 0.62);
+        const rect = mini.querySelector('rect.viewport');
+        if (rect) {
+          rect.setAttribute('x', -x / z);
+          rect.setAttribute('y', -y / z);
+          rect.setAttribute('width', view.clientWidth / z);
+          rect.setAttribute('height', view.clientHeight / z);
+        }
+      }
+      function zoom(factor, x = view.clientWidth / 2, y = view.clientHeight / 2) {
+        const p = coord(x, y),
+          z = Math.max(Math.min(0.16, cam.z), Math.min(2.6, cam.z * factor));
+        cam = { x: x - p.x * z, y: y - p.y * z, z, auto: false };
+        position();
+      }
+      function route(e) {
+        const a = center(byId.get(e.from)),
+          b = center(byId.get(e.to));
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const sx = Math.sign(dx) || 1,
+          sy = Math.sign(dy) || 1;
+        const vertical =
+          Math.abs(dy) > H + 18 &&
+          (grouped
+            ? Math.abs(dx) < W + 30
+            : (scope === -1 ? horizontal : !horizontal) || Math.abs(dx) < W + 24);
+        const ax = a.x + (vertical ? 0 : (sx * W) / 2),
+          ay = a.y + (vertical ? (sy * H) / 2 : 0);
+        const bx = b.x - (vertical ? 0 : sx * (W / 2 + 6)),
+          by = b.y - (vertical ? sy * (H / 2 + 6) : 0);
+        const bend = edges.filter(
+          (o) =>
+            o !== e &&
+            ((o.from === e.to && o.to === e.from) ||
+              (o.from === e.from && o.to === e.to && o.id < e.id)),
+        ).length;
+        const offset = bend * 55 * (vertical ? sy : sx);
+        const x = (ax + bx) / 2,
+          y = (ay + by) / 2;
+        const curve = vertical
+          ? `${ax + offset} ${y} ${bx + offset} ${y}`
+          : `${x} ${ay + offset} ${x} ${by + offset}`;
+        return {
+          d: `M${ax} ${ay} C${curve} ${bx} ${by}`,
+          x: x + (vertical ? offset * 0.75 : 0),
+          y: y + (vertical ? 0 : offset * 0.75),
+        };
+      }
+      function related() {
+        const set = new Set([selected]);
+        if (lens) {
+          const queue = [selected];
+          while (queue.length) {
+            const id = queue.pop();
+            for (const e of edges) {
+              const [from, to] = lens === 'up' ? [e.to, e.from] : [e.from, e.to];
+              if (id !== from) continue;
+              set.add(e.id);
+              if (!set.has(to)) {
+                set.add(to);
+                queue.push(to);
+              }
+            }
+          }
+        }
+        return set;
+      }
+      function draw() {
+        const active = related();
+        if (s.view === 'graph' && !s.el.hidden) {
+          const picked = currentItem();
+          const relatedOwners = picked?.from
+            ? [byId.get(picked.from).owner, byId.get(picked.to).owner]
+            : [picked?.owner];
+          side
+            .querySelectorAll('.group')
+            .forEach((el) =>
+              el.classList.toggle('mapped', relatedOwners.includes(sessions[el.dataset.session])),
+            );
+        }
+        for (const e of edges)
+          if (!lens && [e.id, e.from, e.to].includes(selected)) {
+            active.add(e.from);
+            active.add(e.to);
+            active.add(e.id);
+          }
+        root.classList.toggle('trace', !!lens);
+        control('center').disabled = !selected;
+        const shade = (n) =>
+          n.id === selected ? ' chosen' : selected && !active.has(n.id) ? ' dim' : '';
+        const arrow = 'arr' + s.id;
+        let wires =
+          '<defs>' +
+          ['#91a2be', '#5144c7']
+            .map(
+              (fill, i) =>
+                `<marker id="${arrow + i}" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto"><polygon points="0,0 5,3 0,6" fill="${fill}"/></marker>`,
+            )
+            .join('') +
+          '</defs>';
+        let labels = '';
+        for (const e of edges) {
+          const path = route(e),
+            lit = active.has(e.id);
+          wires += `<g opacity="${selected && !lit ? (lens ? 0.08 : 0.36) : 1}"><path d="${path.d}" class="${lit ? 'activeWire' : ''} " stroke="${lit ? '#5144c7' : '#91a2be'}" marker-end="url(#${arrow + Number(lit)})"/><path class="hit" data-edge="${e.id}" d="${path.d}"/></g>`;
+          labels += `<button class="edge ${shade(e)}" data-item="${e.id}" title="${esc(title(byId.get(e.from)) + ' → ' + title(byId.get(e.to)))}" aria-label="${esc(title(e) + ' · ' + title(byId.get(e.from)) + ' → ' + title(byId.get(e.to)))}" style="left:${path.x}px;top:${path.y}px"><span class="cut">${esc(title(e))}</span></button>`;
+        }
+        world.innerHTML =
+          '<svg class="wires" aria-hidden="true">' +
+          wires +
+          '</svg>' +
+          nodes
+            .map(
+              (n) => `
+  <div class="gitem ${n.result ? 'result' : ''}${shade(n)}" data-tone="${n.tone}" style="width:${W}px;height:${H}px;left:${n.x}px;top:${n.y}px">
+  <button class="node" data-item="${n.id}" aria-pressed="${selected === n.id}" title="${esc(title(n))}">
+  <span class="kind"><i>${icon(n.ico)}</i>${esc(n.kind)}</span>
+  <strong class="cut">${esc(title(n))}</strong><small class="cut">${esc(n.note || n.sub)}</small></button>
+</div>`,
+            )
+            .join('') +
+          labels;
+        mini.hidden = !nodes.length;
+        if (nodes.length) {
+          const box = bounds(nodes);
+          mini.innerHTML = `<svg viewBox="${box.left - 20} ${box.top - 20} ${box.w + 40} ${box.h + 40}">${nodes.map((n) => `<rect x="${n.x}" y="${n.y}" width="${W}" height="${H}" rx="20" fill="${n.id === selected ? '#5144c7' : '#b5c1d8'}"/>`).join('')}<rect class="viewport" fill="#5545ce15" stroke="#6755dc" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+        } else world.innerHTML = '';
+        position();
+      }
+      function inspector() {
+        const n = currentItem();
+        info.hidden = !n;
+        if (!n) {
+          info.innerHTML = '';
+          return;
+        }
+        const edge = !!n.from,
+          bulk = n.members || n.items,
+          t = n.owner?.turns[n.round];
+        const at = (o) =>
+          o.owner.name +
+          ' · ' +
+          (o.owner.turns[o.round].local ? '本页记录' : '第 ' + (o.round + 1) + ' 轮');
+        const goto = (id, label) => tool('go:' + id, label, 'target', esc(label));
+        const locateText = (o) =>
+          o.owner.turns[o.round].local ? '定位到本页记录' : '定位到第 ' + (o.round + 1) + ' 轮';
+        const relatedList =
+          n.members?.map((m) =>
+            tool(
+              'detail:' + m.id,
+              at(m),
+              'chat',
+              esc((m.file != null ? '预览' : at(m)) + ' · ' + m.name),
+            ),
+          ) ||
+          n.items?.map((e) =>
+            tool('detail:' + e.id, e.name, 'route', esc(e.name + ' · ' + e.detail.slice(0, 28))),
+          );
+        let summary = '',
+          actions = '';
+        if (bulk) {
+          const neighbors = n.members
+            ? edges
+                .filter((e) => e.from === n.id || e.to === n.id)
+                .map((e) => {
+                  const label =
+                    byId.get(e.from).name +
+                    ' → ' +
+                    byId.get(e.to).name +
+                    ' · ' +
+                    e.items.length +
+                    ' 条';
+                  return tool('pair:' + e.id, label, 'route', esc(label));
+                })
+            : [];
+          summary =
+            (neighbors.length ? '<div class="row neighbors">' + neighbors.join('') + '</div>' : '') +
+            '<div class="row">' +
+            relatedList.join('') +
+            '</div>';
+        } else if (edge) {
+          const a = byId.get(n.from),
+            b = byId.get(n.to);
+          summary =
+            '<p>' +
+            esc(at(a)) +
+            ' → ' +
+            esc(b.child != null || b.file != null ? b.name : at(b)) +
+            '</p>' +
+            (n.ref
+              ? '<small>' +
+                n.ref.scope +
+                ' · ' +
+                (b.owner.turns[b.round].local ? '已记入本页，未发给助手' : '示例中的引用内容') +
+                '</small>'
+              : '') +
+            '<blockquote>' +
+            esc(n.detail) +
+            '</blockquote>';
+          actions =
+            goto(a.id, '来源 · ' + locateText(a)) +
+            (b.file != null
+              ? tool('file:' + b.id, '打开预览', 'panel', '打开预览')
+              : b.child != null
+                ? goto(b.id, '打开分支')
+                : goto(b.id, '去向 · ' + locateText(b)));
+        } else {
+          const available = (k) => edges.some((e) => e[k] === n.id);
+          summary = '<p>' + esc(n.file != null ? n.sub : t.error || t.text || t.ask) + '</p>';
+          actions =
+            (available('to')
+              ? tool('up', '追溯来源', 'route', '追溯来源', lens === 'up' ? 'on' : '')
+              : '') +
+            (available('from')
+              ? tool('down', '查看下游', 'branch', '查看下游', lens === 'down' ? 'on' : '')
+              : '') +
+            goto(n.id, n.child != null ? '打开分支' : locateText(n)) +
+            (n.file != null ? tool('file:' + n.id, '打开预览', 'panel', '打开预览', 'primary') : '') +
+            (t.text && n.child == null && n.file == null
+              ? tool('cite', '引用到' + esc(s.name), 'quote', '引用') +
+                tool('branch', '从这轮分支', 'branch', '从这轮分支')
+              : '');
+        }
+        info.innerHTML = `<div class="row"><span class="title">${esc(bulk ? '会话概览' : edge ? '关系详情' : n.owner.project + ' / ' + at(n))}</span><div class="grow"></div>${tool('fit', '全图', 'fit', '全图')}${tool('center', '聚焦', 'target', '聚焦')}${bulk ? '' : tool('note', '编辑批注', 'edit', '批注')}${tool('dismiss', '关闭详情', 'close')}</div>
+  <b>${esc(n.name)}</b>${summary}${n.note ? '<p>批注 · ' + esc(n.note) + '</p>' : ''}<div class="row">${actions}</div>`;
+      }
+      function refresh() {
+        records();
+        if (!byId.has(selected)) {
+          selected = null;
+          lens = null;
+        }
+        msg.hidden = nodes.length > 0;
+        msg.textContent = '还没有对话记录，先在对话里写下问题。';
+        grab('.gkey').textContent =
+          (grouped ? '按会话' : '按轮次') + ' · ' + nodes.length + ' 项 · ' + edges.length + ' 条关系';
+        if (scene) {
+          const status = grab('.gkey'),
+            stats = status.textContent;
+          status.innerHTML = '<span class="gstat">' + stats + '</span>';
+          if (
+            scope > 0 &&
+            nodes.some((n) =>
+              [n, ...(n.members || [])].some(
+                (o) => o.owner === scene.root && o.owner.turns[o.round]?.decision && o.topic === scope,
+              ),
+            )
+          ) {
+            status.innerHTML +=
+              '<strong>' +
+              esc(scene.topics[scope - 1][1]) +
+              '</strong>' +
+              tool('decision', '查看结论', 'target', '查看结论');
+          }
+        }
+        control('orient').hidden = grouped;
+        for (const name of ['sessions', 'rounds'])
+          control(name).ariaPressed = (name === 'sessions') === grouped;
+        inspector();
+        if (cam.auto) place(nodes, true);
+        draw();
+      }
+      function select(id) {
+        selected = id;
+        lens = null;
+        returnTo ??= { ...cam };
+        cam.auto = false;
+        refresh();
+        const n = currentItem();
+        if (!n) return;
+        const p = n.from ? route(n) : center(n);
+        const y = p.y * cam.z + cam.y;
+        const limit = view.clientHeight - info.offsetHeight - 18;
+        if (y + 54 * cam.z > limit) {
+          cam.y = Math.max(58 * cam.z, limit / 2) - p.y * cam.z;
+          position();
+        }
+      }
+      function clear() {
+        if (returnTo) cam = returnTo;
+        returnTo = null;
+        lens = null;
+        selected = null;
+        refresh();
+        view.focus({ preventScroll: true });
+      }
+      function focusItem() {
+        const n = currentItem();
+        if (!n) return;
+        returnTo ??= { ...cam };
+        place(n.from ? [byId.get(n.from), byId.get(n.to)] : [n], false);
+        position();
+      }
+      function fit() {
+        returnTo = null;
+        lens = null;
+        selected = null;
+        cam.auto = true;
+        refresh();
+      }
+      function annotate(n) {
+        dialog(
+          '编辑' + (n.from ? '连线' : '节点') + '批注',
+          '<label>' +
+            esc(n.name) +
+            '<textarea id="graphNote" maxlength="800">' +
+            esc(n.note || '') +
+            '</textarea></label><small>只在本页显示。原对话、引用内容和出处保持不变。</small>',
+          '保存',
+          () => {
+            notes[n.id] = $('#graphNote').value.trim();
+            refresh();
+            view.focus({ preventScroll: true });
+          },
+        );
+      }
+      function search() {
+        dialog(
+          '查找节点或连线',
+          '<input type="search" id="graphTitle" placeholder="名称、批注或原文" aria-label="查找"><select id="matches" size="7" aria-label="查找结果"></select>',
+          '定位',
+          () => {
+            selected = $('#matches').value;
+            lens = null;
+            refresh();
+            focusItem();
+            view.focus();
+          },
+        );
+        const filter = () => {
+          const key = $('#graphTitle').value.trim().toLowerCase();
+          $('#matches').innerHTML = [...byId.values()]
+            .filter((n) =>
+              [n.name, n.kind, n.note, n.sub, n.detail, n.owner?.turns[n.round]?.text]
+                .join(' ')
+                .toLowerCase()
+                .includes(key),
+            )
+            .map(
+              (n) =>
+                '<option value="' +
+                n.id +
+                '">' +
+                (n.from ? '连线' : n.kind) +
+                ' · ' +
+                esc(title(n)) +
+                '</option>',
+            )
+            .join('');
+          $('#matches').selectedIndex = 0;
+          modal.querySelector('[data-act=confirm]').disabled = !$('#matches').value;
+        };
+        $('#graphTitle').oninput = filter;
+        filter();
+        $('#graphTitle').focus();
+      }
+      function expand() {
+        if (!expanded) {
+          expanded = { cam: { ...cam }, focus: document.activeElement, horizontal, returnTo };
+          if (
+            !grouped &&
+            scope !== -1 &&
+            nodes.length >= 7 &&
+            !selected &&
+            !horizontal &&
+            innerWidth > innerHeight * 1.3
+          )
+            horizontal = true;
+          // 移到顶层，避免会话容器裁切画布。
+          document.body.append(root);
+          root.classList.add('big');
+          for (const el of [side, $('main')]) el.inert = true;
+          control('expand').title = control('expand').ariaLabel = '收起画布';
+          control('expand').innerHTML = icon('fit');
+          if (selected) focusItem();
+          else {
+            cam.auto = true;
+            refresh();
+          }
+          view.focus({ preventScroll: true });
+        } else {
+          for (const el of [side, $('main')]) el.inert = false;
+          root.classList.remove('big');
+          pane(s, '.extra').append(root);
+          control('expand').title = control('expand').ariaLabel = '展开画布';
+          control('expand').innerHTML = icon('open');
+          horizontal = expanded.horizontal;
+          cam = expanded.cam;
+          returnTo = expanded.returnTo;
+          expanded.focus?.focus({ preventScroll: true });
+          expanded = null;
+          refresh();
+        }
+      }
+      function action(key) {
+        const [op, id] = key.split(':'),
+          n = currentItem();
+        if (['go', 'cite', 'branch', 'file'].includes(op) && expanded) expand();
+        switch (op) {
+          case 'decision': {
+            if (grouped) {
+              grouped = false;
+              fit();
+            }
+            const result = nodes.find(
+              (o) => o.owner === scene.root && o.owner.turns[o.round]?.decision && o.topic === scope,
+            );
+            if (result) {
+              select(result.id);
+              focusItem();
+            }
+            break;
+          }
+          case 'scope':
+            scope = Number(id);
+            horizontal = false;
+            fit();
+            break;
+          case 'sessions':
+          case 'rounds':
+            if (scene && op === 'sessions' && !grouped && scope === 0) scope = -1;
+            grouped = op === 'sessions';
+            fit();
+            break;
+          case 'pair':
+            selected = id;
+            refresh();
+            focusItem();
+            break;
+          case 'detail':
+            if (scene && scope === -1) {
+              const node = n.items?.find((x) => x.id === id);
+              const target = node?.to || id;
+              scope = nodes.flatMap((o) => o.members).find((m) => m.id === target)?.topic || 0;
+              horizontal = false;
+            }
+            grouped = false;
+            selected = id;
+            lens = null;
+            refresh();
+            focusItem();
+            break;
+          case 'note':
+            annotate(n);
+            break;
+          case 'orient':
+            horizontal = !horizontal;
+            fit();
+            break;
+          case 'up':
+          case 'down': {
+            returnTo ??= { ...cam };
+            lens = lens === op ? null : op;
+            inspector();
+            if (lens) {
+              const active = related();
+              place(
+                nodes.filter((node) => active.has(node.id)),
+                false,
+              );
+            } else cam = returnTo;
+            draw();
+            view.focus();
+            break;
+          }
+          case 'dismiss':
+            clear();
+            break;
+          case 'plus':
+            zoom(1.22);
+            break;
+          case 'minus':
+            zoom(1 / 1.22);
+            break;
+          case 'fit':
+            fit();
+            break;
+          case 'center':
+            focusItem();
+            break;
+          case 'expand':
+            expand();
+            break;
+          case 'find':
+            search();
+            break;
+          case 'go':
+          case 'file': {
+            const obj = byId.get(id),
+              owner = obj.owner;
+            if (focused && focused !== owner) focusPane(focused);
+            if (!current?.items.includes(owner)) openSession(owner);
+            if (op === 'file') openFile(owner, obj.file);
+            else {
+              locate(owner, obj.round, n?.from === id ? n.ref : null);
+              if (n?.ref && n.to === id) {
+                const citation = pane(owner, 'article.located').querySelectorAll('.citation')[
+                  owner.turns[obj.round].refs.indexOf(n.ref)
+                ];
+                if (citation) {
+                  citation.open = true;
+                  citation.scrollIntoView({ block: 'nearest' });
+                }
+              }
+            }
+            break;
+          }
+          case 'branch':
+            branch(n.owner, n.round);
+            break;
+          case 'cite':
+            cite(n.owner, n.round, s, null);
+            break;
+        }
+      }
+      root.onclick = (e) => {
+        const button = e.target.closest('[data-g]');
+        if (button) action(button.dataset.g);
+        else if (e.detail === 0 && e.target.closest('[data-item]')) {
+          select(e.target.closest('[data-item]').dataset.item);
+          view.focus();
+        }
+      };
+      mini.onclick = (e) => {
+        const svg = mini.querySelector('svg');
+        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+        cam = {
+          ...cam,
+          x: view.clientWidth / 2 - p.x * cam.z,
+          y: view.clientHeight / 2 - p.y * cam.z,
+          auto: false,
+        };
+        position();
+      };
+      const mouse = (e) => {
+        const r = view.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+      };
+      view.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault();
+          const p = mouse(e);
+          zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), p.x, p.y);
+        },
+        { passive: false },
+      );
+      view.onpointerdown = (e) => {
+        if (e.button !== 0 || drag) return;
+        const item = e.target.closest('[data-item],[data-edge]')?.dataset;
+        const id = item?.item || item?.edge;
+        const n = byId.get(id);
+        drag = { ...mouse(e), pid: e.pointerId, id, n: n && { ...n }, cam: { ...cam } };
+        view.setPointerCapture(e.pointerId);
+        view.focus({ preventScroll: true });
+        e.preventDefault();
+      };
+      view.onpointermove = (e) => {
+        if (!drag || drag.pid !== e.pointerId) return;
+        const p = mouse(e),
+          dx = p.x - drag.x,
+          dy = p.y - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+        drag.moved = true;
+        const n = drag.n;
+        if (!n) {
+          view.classList.add('drag');
+          cam = { ...cam, x: drag.cam.x + dx, y: drag.cam.y + dy, auto: false };
+          position();
+        } else if (!n.from) {
+          const obj = byId.get(n.id);
+          obj.x = Math.round(n.x + dx / cam.z);
+          obj.y = Math.round(n.y + dy / cam.z);
+          draw();
+        }
+      };
+      let lastClick;
+      view.onpointerup = (e) => {
+        if (!drag || drag.pid !== e.pointerId) return;
+        const d = drag;
+        drag = null;
+        view.classList.remove('drag');
+        view.releasePointerCapture(e.pointerId);
+        if (d.moved) {
+          if (d.n && !d.n.from) {
+            const { x, y } = byId.get(d.id);
+            cam.auto = false;
+            positions[layoutKey() + d.id] = { x, y };
+          }
+          return;
+        }
+        const dbl =
+          lastClick &&
+          lastClick.id === d.id &&
+          performance.now() - lastClick.time < 360 &&
+          Math.hypot(d.x - lastClick.x, d.y - lastClick.y) < 8;
+        lastClick = { ...d, time: performance.now() };
+        if (!d.id) {
+          clear();
+          return;
+        }
+        if (dbl && selected === d.id) focusItem();
+        else select(d.id);
+      };
+      view.onlostpointercapture = () => {
+        if (drag) {
+          drag = null;
+          view.classList.remove('drag');
+          refresh();
+        }
+      };
+      root.onkeydown = (e) => {
+        if (e.isComposing || modal.open) return;
+        const k = e.key,
+          cmd = e.ctrlKey || e.metaKey;
+        if (k === 'Escape') {
+          if (lens) clear();
+          else if (expanded) expand();
+          else if (selected || returnTo) clear();
+          else return;
+        } else if (cmd && k.toLowerCase() === 'f') search();
+        else if (cmd) return;
+        else if (k === '+' || k === '=') zoom(1.2);
+        else if (k === '-') zoom(1 / 1.2);
+        else if (k === '0') fit();
+        else if (k.toLowerCase() === 'f') focusItem();
+        else if (k.toLowerCase() === 'e' && selected && !grouped) annotate(currentItem());
+        else if (k.startsWith('Arrow')) {
+          const dx = k === 'ArrowRight' ? 1 : k === 'ArrowLeft' ? -1 : 0,
+            dy = k === 'ArrowDown' ? 1 : k === 'ArrowUp' ? -1 : 0;
+          const n = currentItem();
+          cam.auto = false;
+          if (e.shiftKey && n && !n.from) {
+            positions[layoutKey() + n.id] = { x: n.x + dx * 12, y: n.y + dy * 12 };
+            refresh();
+          } else {
+            cam.x -= dx * 36;
+            cam.y -= dy * 36;
+            position();
+          }
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      view.addEventListener('focusin', (e) => {
+        const id = e.target.closest('[data-item]')?.dataset;
+        if (!id) return;
+        const n = byId.get(id.item),
+          p = n.from ? route(n) : center(n);
+        const x = p.x * cam.z + cam.x,
+          y = p.y * cam.z + cam.y;
+        const h = view.clientHeight - (info.hidden ? 60 : info.offsetHeight + 16);
+        if (x < 40 || x > view.clientWidth - 40 || y < 25 || y > h - 25) {
+          cam = { ...cam, x: view.clientWidth / 2 - p.x * cam.z, y: h / 2 - p.y * cam.z, auto: false };
+          position();
+        }
+      });
+      const observer = new ResizeObserver(() => {
+        if (!view.clientWidth) return;
+        if (cam.auto) place(nodes, true);
+        position();
+      });
+      refresh();
+      observer.observe(view);
+      return { root, refresh };
+    }
+
+    q[0].title = '场地报价 800 元';
+    q[1].title = '调价至 950 元';
+    const venue = create(place, '场地报价', q);
+    b[0].title = '首份预算 1,000 元';
+    b[2].title = '新预算 1,150 元';
+    b[0].refs = [reference(venue, 0, '选中文字', '整场 800 元。')];
+    b[2].refs = [reference(venue, 1, '选中文字', '最新报价是 950 元')];
+    b[2].refs.push(
+      reference(
+        { id: sessions.length, project: eventName, name: '读书会预算' },
+        0,
+        '整条回复',
+        b[0].text,
+      ),
+    );
+    const budget = create(eventName, '读书会预算', b);
+    populate(budget, 0);
+    makeGroup(venue, budget);
+    function openExample() {
+      const index = ['#graph', '#software', '#game', '#trip'].indexOf(location.hash);
+      if (index >= 0) sample(index);
+    }
+    window.addEventListener('hashchange', openExample);
+    openExample();
+    function bindHint(s) {
+      s.button.onfocus = s.button.onmouseenter = () => {
+        if (previewOwner || !s.files.length) return;
+        const r = s.button.getBoundingClientRect();
+        hint.textContent = '最新 · ' + files[s.files.at(-1)].name;
+        hint.hidden = false;
+        hint.style.left = Math.max(4, r.right - hint.offsetWidth) + 'px';
+        hint.style.top = r.bottom + 4 + 'px';
+      };
+      s.button.onblur = s.button.onmouseleave = () => (hint.hidden = true);
+    }
+    document.addEventListener('focusin', (e) => {
+      if (previewOwner && !list.contains(e.target) && e.target !== previewOwner.button) closeMenu();
+    });
+  </script>
+</html>
